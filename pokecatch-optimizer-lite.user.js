@@ -2,7 +2,7 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.19
+// @version      1.20.9-lite.20
 // @description  精简稳定全能版：支持 GitHub Pages 联网自动检测更新与一键更新；将进阶仪表盘整合进「🧰 全能挂机与日常助手」6页签统一面板；道具刷取支持「🧬 基格尔德细胞(100)」「👻 花岩怪灵魂(108)+夜晚灵魂之塔抓花岩怪」一键截断循环；清晰超级石中心（中文石名+超级形态+精确开放时间+搜索筛选+单击开打/开刷/排队列）；内置统一优先级总控调度器、地下/孵蛋/伙伴/树果自动化、糖果工厂与方块Boss优化器。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.19';
+  const SCRIPT_VER = '1.20.9-lite.20';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -4462,7 +4462,8 @@
       const save = readSave();
       const guard = guards ? guards(save, ch) : null;
       if (dead()) { state.waiting = null; return { save, guard: null, aborted: true }; }
-      if (restartStep(guard, !!save?.adv?.battle, !document.hidden) !== 'wait') { state.waiting = null; return { save, guard }; }
+      const battling = !!save?.adv?.battle && !(guards?.skipTrainer && save.adv.battle.kind === 'trainer');
+      if (restartStep(guard, battling, !document.hidden) !== 'wait') { state.waiting = null; return { save, guard }; }
       if (Date.now() - t0 >= BATTLE_SETTLE_MAX_MS) { state.waiting = null; return { save, guard, timedOut: true }; }
       state.waiting = '循环：等待当前战斗结束…';
       await sleep(BATTLE_SETTLE_MS);
@@ -5036,10 +5037,12 @@
       const cNeed = C.need || 100;
       const cDone = cHeld >= cNeed || !!save.dex?.[718];
       if (kalosChs.length && !cDone) {
-        // 自动挑卡洛斯截断野怪效率最高的前缀（跳过道馆！例：岩壁徽章 8号路→闪耀洞窟 12野/6训）
+        // 自动挑卡洛斯截断野怪效率最高的前缀（跳过道馆！例：超能徽章 15号路→16号路→荒废酒店 9野/3训，野训比3.0:1且自动跳过尾部训练家）
         let best = null;
+        const firstKalos = kalosChs[0];
         for (const ch of kalosChs) {
           const steps = data.chapters[ch]?.steps || [];
+          const trWeight = (ch - firstKalos) <= 1 ? 1.55 : 1.95; // 前两章训练家均1.5只怪，后续章节均2.0只怪
           let wilds = 0, trainers = 0;
           const zList = [];
           for (let i = 0; i < steps.length; i++) {
@@ -5049,8 +5052,8 @@
               wilds += st.wild || 0;
               trainers += st.trainers || 0;
               if (st.name && !zList.includes(st.name)) zList.push(st.name);
-              if (wilds >= 10) {
-                const eff = wilds / (wilds + trainers * 1.5);
+              if (wilds >= 8) {
+                const eff = wilds / (wilds + trainers * trWeight + 1.1);
                 if (!best || eff > best.eff + 1e-6 || (Math.abs(eff - best.eff) <= 1e-6 && wilds > best.wilds)) {
                   best = { ch, zones: zList.slice(), wilds, trainers, eff };
                 }
@@ -5070,7 +5073,7 @@
           zones: best.zones, steps: (data.chapters[best.ch]?.steps || []).filter(s => best.zones.includes(s.name)),
           conds: [], phase: false, done: false, blocked: missOwns.length > 0,
           why: missOwns.length ? ('需同时拥有 ' + missOwns.join(' 与 ')) : '',
-          note: `野生 ${Math.round((C.rate || 0.05) * 100)}% 掉落 · 本章截断 ${best.wilds} 野/${best.trainers} 训（跳过道馆）`
+          note: `野生 ${Math.round((C.rate || 0.05) * 100)}% 掉落 · 截断 ${best.wilds} 野/${best.trainers} 训（打完末只野生即跳尾训重启；睡前离线可挂第85章虫虫徽章）`
         });
       }
     }
@@ -5102,7 +5105,7 @@
             zones: farmZones, steps: (data.chapters[farmCh]?.steps || []).filter(s => farmZones.includes(s.name)),
             conds: [], phase: false, done: false, blocked: missGhosts.length > 0,
             why: missGhosts.length ? (`需先集齐神奥前全部幽灵系（还缺 ${missGhosts.length} 只：${missGhosts.slice(0, 3).map(displayName).join('、')}）`) : '',
-            note: usePav ? '神奥幽灵 20% 掉落 · 截断刷 209号路→迷失塔（跳过后半章与道馆，最快！）' : '神奥幽灵 20% 掉落 · 刷至森之洋馆（100%幽灵）后立刻重启'
+            note: usePav ? '神奥幽灵 20% 掉落 · 截断 209号路→迷失塔（自动跳过尾训；夜晚+樱子果提速+73%；睡前离线可挂第50章森林徽章）' : '神奥幽灵 20% 掉落 · 刷至森之洋馆（100%幽灵）后立刻重启'
           });
         } else if (spiritCh >= 0) {
           out.unshift({
@@ -5152,7 +5155,12 @@
       : target.kind === 'spiritomb' ? !gameNight(data, save, now) : false;
     const cool = target.kind === 'gem-spot' ? gemSpotCool(save, target) : 0;
     const teamOff = target.kind === 'gem-spot' ? !gemTeamOk(data, save, target.needTeam) : false;
-    return { zoneIdxs, restartNode: zoneIdxs.length ? zoneIdxs[zoneIdxs.length - 1] + 1 : 0,
+    let restartNode = zoneIdxs.length ? zoneIdxs[zoneIdxs.length - 1] + 1 : 0;
+    if (zoneIdxs.length && (target.kind === 'cell' || target.kind === 'soul')) {
+      const wildZoneIdxs = zoneIdxs.filter(i => nodes[i]?.type === 'wild');
+      if (wildZoneIdxs.length) restartNode = wildZoneIdxs[wildZoneIdxs.length - 1] + 1;
+    }
+    return { zoneIdxs, restartNode,
       canYield, done, doneWhy, weatherOff, cool, teamOff };
   }
   function loopDecision(save, loop, plan, now = Date.now()) {
@@ -5303,10 +5311,12 @@
       this.status = 'restarting';
       this.last = reason || `正在重启章节 ${ch}`;
       refreshUi();
-      const res = await restartChapterViaMap(ch, null, () => gen === this.gen, first ? null : (save => {
+      const guardFn = first ? null : (save => {
         if (save?.adv?.event || save?.adv?.zone || save?.adv?.league || save?.adv?.tower) return { why: 'event' };
         return null;
-      }));
+      });
+      if (guardFn && (this.target?.kind === 'cell' || this.target?.kind === 'soul')) guardFn.skipTrainer = true;
+      const res = await restartChapterViaMap(ch, null, () => gen === this.gen, guardFn);
       if (gen !== this.gen) return;
       if (res.loopSet != null) this.loopOn = res.loopSet;
       else if (res.loopWas && HUNT_LOOPS.has(ch)) this.loopOn = ch;
