@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.19",
-  "updatedAt": "2026-12-25T02:44:43.186Z",
-  "note": "支持 GitHub Pages 联网自动检查更新与顶栏一键更新提示；包含统一6页签面板、细胞/灵魂一键截断循环、清晰超级石中心与极速启停修复",
+  "version": "1.20.9-lite.20",
+  "updatedAt": "2026-12-25T03:00:04.252Z",
+  "note": "优化基格尔德细胞截断(超能徽章荒废酒店9野3训)与细胞/灵魂动态跳过尾部训练家，自动免等尾训提速+13%",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
