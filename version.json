@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.21",
-  "updatedAt": "2026-12-25T03:06:25.812Z",
-  "note": "给「道具与特殊宠」里的收集道具与特殊宝可梦两大区块新增独立折叠开关与记忆，折叠态仍显示灵魂/细胞/可抓实时进度",
+  "version": "1.20.9-lite.22",
+  "updatedAt": "2026-12-25T07:29:21.568Z",
+  "note": "新增「🛡️ 温和拟人节流 + 自动作息暂停」开关（可调每小时重启上限/随机自然停顿/连挂定时自动休眠与恢复）",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
