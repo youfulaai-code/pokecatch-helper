@@ -2,7 +2,7 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.20
+// @version      1.20.9-lite.21
 // @description  精简稳定全能版：支持 GitHub Pages 联网自动检测更新与一键更新；将进阶仪表盘整合进「🧰 全能挂机与日常助手」6页签统一面板；道具刷取支持「🧬 基格尔德细胞(100)」「👻 花岩怪灵魂(108)+夜晚灵魂之塔抓花岩怪」一键截断循环；清晰超级石中心（中文石名+超级形态+精确开放时间+搜索筛选+单击开打/开刷/排队列）；内置统一优先级总控调度器、地下/孵蛋/伙伴/树果自动化、糖果工厂与方块Boss优化器。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.20';
+  const SCRIPT_VER = '1.20.9-lite.21';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -6752,6 +6752,8 @@
     tbUpdStatus: '',
     tbUpdDismiss: (() => { try { return localStorage.getItem('pcopt-upd-dismiss') || ''; } catch { return ''; } })(),
     tbTab: (() => { try { const v = localStorage.getItem('pcopt-tb-tab'); return ['sched', 'daily', 'elite', 'farm', 'mega', 'dex'].includes(v) ? v : 'sched'; } catch { return 'sched'; } })(),
+    tbFarmFoldItems: (() => { try { return localStorage.getItem('pcopt-farm-fold-items') === '1'; } catch { return false; } })(),
+    tbFarmFoldPoke: (() => { try { const v = localStorage.getItem('pcopt-farm-fold-poke'); return v == null ? true : v === '1'; } catch { return true; } })(),
     tbLogs: []
   };
   const startRun = () => { state.busy = true; state.busySince = Date.now(); state.errors = []; refreshUi(); };
@@ -13757,23 +13759,48 @@
       ? `🟢 捕捉运行中：${esc(zhStatus(pokeRun.status))} · ${esc(pokeName(data, pokeRun.target?.id))}${pokeRun.attempts ? ' · 第 ' + pokeRun.attempts + ' 轮' : ''}${pokeRun.last ? ' · ' + esc(pokeRun.last) : ''}`
       : (pokeRun?.last ? `上次状态：${esc(pokeRun.last)}` : '缺失的天气/时段限定宝可梦，点击「▶ 一键捕捉」自动切图循环');
 
+    const foldItems = !!state.tbFarmFoldItems;
+    const foldPoke = !!state.tbFarmFoldPoke;
+    const cellItem = farmLeft.find(t => t.kind === 'cell');
+    const soulItem = farmLeft.find(t => t.kind === 'soul');
+    const itemPills = [];
+    if (loop?.running && loop.target && loop.target.kind !== 'gem' && loop.target.kind !== 'gem-spot') {
+      const rName = loop.target.kind === 'cell' ? '细胞' : loop.target.kind === 'soul' ? '灵魂' : loop.target.kind === 'spiritomb' ? '花岩怪' : displayItem(loop.target.item);
+      itemPills.push(`<span class="pcopt-tag ok">🟢 刷${esc(rName)}·第${Math.max(1, loop.attempts)}轮</span>`);
+    }
+    if (foldItems) {
+      if (soulItem) itemPills.push(`<span class="pcopt-tag wild">👻 ${itemCount(save, soulItem.item)}/${soulItem.upTo || 108}</span>`);
+      if (cellItem) itemPills.push(`<span class="pcopt-tag wild">🧬 ${keyHeld(save, cellItem.item)}/${cellItem.upTo || 100}</span>`);
+    }
+    const openPokeCnt = poke.filter(t => t.window && t.window.from <= now && !t.blocked).length;
+    const pokePills = [];
+    if (pokeRun?.running) {
+      pokePills.push(`<span class="pcopt-tag ok">🟢 捕捉中:${esc(pokeName(data, pokeRun.target?.id))}</span>`);
+    } else if (foldPoke && openPokeCnt > 0) {
+      pokePills.push(`<span class="pcopt-tag ok">🟢 当前可抓 ${openPokeCnt} 只</span>`);
+    }
+
     return `<div style="display:flex;flex-direction:column;gap:8px">
       ${lockNote}
       <div class="pcopt-tb-card">
-        <div class="pcopt-tb-h">
-          <span>🎒 收集素材 & 剧情道具一键刷取（待刷 ${farmLeft.length} 项）</span>
-          ${loop?.running ? '<button class="btn small" data-act="stop-loop">⏹ 停止当前循环</button>' : ''}
+        <div class="pcopt-tb-h" data-farm-fold="items" style="cursor:pointer;user-select:none" title="点击折叠或展开本区块">
+          <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap"><span>${foldItems ? '▶' : '▼'}</span><span>🎒 收集素材 & 剧情道具一键刷取（待刷 ${farmLeft.length} 项）</span>${itemPills.join('')}</span>
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            ${loop?.running ? '<button class="btn small" data-act="stop-loop">⏹ 停止当前循环</button>' : ''}
+            <span class="pcopt-mut" style="font-weight:400;font-size:11px">${foldItems ? '展开' : '收起'}</span>
+          </span>
         </div>
-        <div class="pcopt-mut" style="font-size:11.5px">${loopStatusLine}${adv?.paused ? ' · ⚠ 冒险已暂停' : ''}</div>
-        ${itemCards}
+        ${foldItems ? '' : `<div class="pcopt-mut" style="font-size:11.5px">${loopStatusLine}${adv?.paused ? ' · ⚠ 冒险已暂停' : ''}</div>${itemCards}`}
       </div>
       <div class="pcopt-tb-card">
-        <div class="pcopt-tb-h">
-          <span>✨ 特殊天气 / 时段宝可梦捕捉器（缺失 ${poke.length} 只）</span>
-          ${pokeRun?.running ? '<button class="btn small" data-act="stop-poke">⏹ 停止捕捉</button>' : ''}
+        <div class="pcopt-tb-h" data-farm-fold="poke" style="cursor:pointer;user-select:none" title="点击折叠或展开本区块">
+          <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap"><span>${foldPoke ? '▶' : '▼'}</span><span>✨ 特殊天气 / 时段宝可梦捕捉器（缺失 ${poke.length} 只）</span>${pokePills.join('')}</span>
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            ${pokeRun?.running ? '<button class="btn small" data-act="stop-poke">⏹ 停止捕捉</button>' : ''}
+            <span class="pcopt-mut" style="font-weight:400;font-size:11px">${foldPoke ? '展开' : '收起'}</span>
+          </span>
         </div>
-        <div class="pcopt-mut" style="font-size:11.5px">${pokeStatusLine}</div>
-        ${pokeCards}
+        ${foldPoke ? '' : `<div class="pcopt-mut" style="font-size:11.5px">${pokeStatusLine}</div>${pokeCards}`}
       </div>
     </div>`;
   }
@@ -14537,6 +14564,7 @@
       </details>`;
     const farmSig = curTab === 'farm' && hasData
       ? [keyHeld(save, 'zygarde-cell'), itemCount(save, 'soul'), !!save.adv?.gifts?.spiritomb,
+          !!state.tbFarmFoldItems, !!state.tbFarmFoldPoke,
           state.loop?.running, state.loop?.target && farmKey(state.loop.target), state.loop?.attempts, state.loop?.status, state.loop?.last,
           state.poke?.running, state.poke?.target && pokeKey(state.poke.target), state.poke?.attempts, state.poke?.status, state.poke?.last,
           Math.floor(nowMs / 60000)]
@@ -14597,6 +14625,19 @@
       el.querySelectorAll('[data-farm-pick]').forEach(b => b.onclick = () => {
         const pick = FARM_SECTIONS.flatMap(s => s.picks).find(p => p.key === b.dataset.farmPick);
         if (pick) setFarmLoop(pick).catch(e => logError('farm: set loop', e));
+      });
+      // 🎒 道具与特殊宠两区块折叠切换（自动记忆至 localStorage）
+      el.querySelectorAll('[data-farm-fold]').forEach(h => h.onclick = e => {
+        if (e.target && e.target.closest?.('button')) return;
+        const which = h.dataset.farmFold;
+        if (which === 'items') {
+          state.tbFarmFoldItems = !state.tbFarmFoldItems;
+          try { localStorage.setItem('pcopt-farm-fold-items', state.tbFarmFoldItems ? '1' : '0'); } catch {}
+        } else if (which === 'poke') {
+          state.tbFarmFoldPoke = !state.tbFarmFoldPoke;
+          try { localStorage.setItem('pcopt-farm-fold-poke', state.tbFarmFoldPoke ? '1' : '0'); } catch {}
+        }
+        refreshUi();
       });
       // 🎒 道具与特殊宠一键开刷/停刷
       el.querySelectorAll('[data-item-go]').forEach(b => b.onclick = () => {
