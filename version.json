@@ -1,0 +1,7 @@
+{
+  "version": "1.20.9-lite.19",
+  "updatedAt": "2026-12-25T10:30:00+08:00",
+  "note": "支持 GitHub Pages 联网自动检查更新与顶栏一键更新提示；包含统一6页签面板、细胞/灵魂一键截断循环、清晰超级石中心与极速启停修复",
+  "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
+  "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
+}
