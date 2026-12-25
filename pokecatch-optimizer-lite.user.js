@@ -2,7 +2,7 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.21
+// @version      1.20.9-lite.22
 // @description  精简稳定全能版：支持 GitHub Pages 联网自动检测更新与一键更新；将进阶仪表盘整合进「🧰 全能挂机与日常助手」6页签统一面板；道具刷取支持「🧬 基格尔德细胞(100)」「👻 花岩怪灵魂(108)+夜晚灵魂之塔抓花岩怪」一键截断循环；清晰超级石中心（中文石名+超级形态+精确开放时间+搜索筛选+单击开打/开刷/排队列）；内置统一优先级总控调度器、地下/孵蛋/伙伴/树果自动化、糖果工厂与方块Boss优化器。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.21';
+  const SCRIPT_VER = '1.20.9-lite.22';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -4370,23 +4370,59 @@
   const HUNT_RESTART_WINDOW_MS = 12000;      // 10-14 s window, drawn once per restart
   const HUNT_RESTARTS_PER_HOUR = 120;
   const HUNT_REST_MS = 10 * 60 * 1000;
+  function tbSafeIsBreaking(now = Date.now()) {
+    return typeof state !== 'undefined' && !!(state.tbSafeBreakUntil && state.tbSafeBreakUntil > now);
+  }
+  function tbSafeHumanDelayMs() {
+    if (typeof state === 'undefined' || !state.tbSafeHuman) return 0;
+    return Math.round(1800 + Math.random() * 3000);
+  }
+  async function tbSafeWaitHuman(alive = null) {
+    const ms = tbSafeHumanDelayMs();
+    if (ms <= 0) return true;
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (alive && !alive()) return false;
+      await sleep(Math.min(200, Math.max(20, end - Date.now())));
+    }
+    return !alive || !!alive();
+  }
+  function tbPaceText(pace, now = Date.now()) {
+    if (pace?.why === 'safe-break') {
+      const left = pace.until ? mmss(Math.max(0, pace.until - now)) : '';
+      return { resting: true, status: 'resting (自动作息)', last: '🛡️ 自动作息休眠中' + (left ? '，剩余 ' + left + ' 后恢复' : '') };
+    }
+    if (pace?.why === 'rest') {
+      const left = pace.until ? mmss(Math.max(0, pace.until - now)) : '10:00';
+      return { resting: true, status: 'resting (server pacing)', last: '🛡️ 已达每小时节流上限，剩余 ' + left + ' 后恢复' };
+    }
+    return { resting: false, status: 'waiting', last: (typeof state !== 'undefined' && state.tbSafeHuman) ? '🛡️ 等待温和节流窗口' : '等待服务器限速窗口' };
+  }
   const huntPacing = {
     lastRestartAt: 0,
     nextAllowedAt: 0,
     restarts: [],
     restUntil: 0,
-    canRestart(now = Date.now()) {
+    canRestart(now = Date.now(), { manual = false } = {}) {
+      if (tbSafeIsBreaking(now)) {
+        return { ok: false, why: 'safe-break', until: state.tbSafeBreakUntil };
+      }
       if (this.restUntil) {
         if (now < this.restUntil) return { ok: false, why: 'rest', until: this.restUntil };
         this.restUntil = 0;
       }
       this.restarts = this.restarts.filter(t => now - t < 3600000);
-      if (this.restarts.length >= HUNT_RESTARTS_PER_HOUR) {
-        this.restUntil = now + HUNT_REST_MS;
+      const human = typeof state !== 'undefined' && !!state.tbSafeHuman;
+      const cap = human ? Math.max(20, Math.min(HUNT_RESTARTS_PER_HOUR, +state.tbSafeMaxHr || 60)) : HUNT_RESTARTS_PER_HOUR;
+      if (this.restarts.length >= cap) {
+        const restMs = human ? Math.round((12 + Math.random() * 6) * 60 * 1000) : HUNT_REST_MS;
+        this.restUntil = now + restMs;
         return { ok: false, why: 'rest', until: this.restUntil };
       }
-      if (now < this.nextAllowedAt) return { ok: false, why: 'gap', waitMs: Math.ceil(this.nextAllowedAt - now) };
-      const gap = HUNT_RESTART_WINDOW_MS + (Math.random() * 4000 - 2000);
+      if (!manual && now < this.nextAllowedAt) return { ok: false, why: 'gap', waitMs: Math.ceil(this.nextAllowedAt - now) };
+      const gap = human
+        ? Math.max(16000, Math.round(3600000 / cap * 0.45)) + Math.round(Math.random() * 8000)
+        : HUNT_RESTART_WINDOW_MS + (Math.random() * 4000 - 2000);
       this.lastRestartAt = now;
       this.nextAllowedAt = now + gap;
       this.restarts.push(now);
@@ -4398,8 +4434,8 @@
         lastRestartAt: this.lastRestartAt,
         nextAllowedAt: this.nextAllowedAt,
         restartsLastHour: this.restarts.length,
-        resting: this.restUntil > now,
-        restUntil: this.restUntil > now ? this.restUntil : 0,
+        resting: this.restUntil > now || tbSafeIsBreaking(now),
+        restUntil: Math.max(this.restUntil > now ? this.restUntil : 0, tbSafeIsBreaking(now) ? state.tbSafeBreakUntil : 0),
       };
     },
   };
@@ -4877,20 +4913,25 @@
       }
     }
     paced(pace) {
-      const resting = pace.why === 'rest';
-      const status = resting ? 'resting (server pacing)' : 'waiting';
-      const last = resting ? '10分钟后自动恢复' : '等待服务器限速窗口';
+      const { resting, status, last } = tbPaceText(pace);
       if (this.status === status && this.last === last) return;
       this.status = status;
       this.last = last;
-      log('info', resting ? 'hunt: resting (server pacing)' : 'hunt: waiting for the server pacing window', { id: this.id });
+      log('info', resting ? 'hunt: resting (' + pace.why + ')' : 'hunt: waiting for pacing window', { id: this.id });
       refreshUi();
     }
     async restart(ch, first = false, gen = this.gen, paced = false) {
       if (!this.running || gen !== this.gen) return;
       if (!paced) {
-        const pace = huntPacing.canRestart();
+        const pace = huntPacing.canRestart(Date.now(), { manual: first });
         if (!pace.ok) { this.paced(pace); return; }
+      }
+      if (!first && state?.tbSafeHuman) {
+        this.status = 'waiting';
+        this.last = '🛡️ 拟人停顿后重启…';
+        refreshUi();
+        if (!await tbSafeWaitHuman(() => this.running && gen === this.gen)) return;
+        if (tbSafeIsBreaking()) { this.paced({ ok: false, why: 'safe-break', until: state.tbSafeBreakUntil }); return; }
       }
       this.status = 'restarting';
       this.last = `正在重启章节 ${ch}`;
@@ -5292,20 +5333,25 @@
       refreshUi();
     }
     paced(pace) {
-      const resting = pace.why === 'rest';
-      const status = resting ? 'resting (server pacing)' : 'waiting';
-      const last = resting ? '10分钟后自动恢复' : '等待服务器限速窗口';
+      const { resting, status, last } = tbPaceText(pace);
       if (this.status === status && this.last === last) return;
       this.status = status;
       this.last = last;
-      log('info', resting ? 'loop: resting (server pacing)' : 'loop: waiting for the server pacing window', { ch: this.target?.ch });
+      log('info', resting ? 'loop: resting (' + pace.why + ')' : 'loop: waiting for pacing window', { ch: this.target?.ch });
       refreshUi();
     }
     async restart(ch, first = false, gen = this.gen, paced = false, reason = null) {
       if (!this.running || gen !== this.gen) return;
       if (!paced) {
-        const pace = huntPacing.canRestart();
+        const pace = huntPacing.canRestart(Date.now(), { manual: first });
         if (!pace.ok) { this.paced(pace); return; }
+      }
+      if (!first && state?.tbSafeHuman) {
+        this.status = 'waiting';
+        this.last = '🛡️ 拟人停顿后重启…';
+        refreshUi();
+        if (!await tbSafeWaitHuman(() => this.running && gen === this.gen)) return;
+        if (tbSafeIsBreaking()) { this.paced({ ok: false, why: 'safe-break', until: state.tbSafeBreakUntil }); return; }
       }
       this.attempts++;
       this.status = 'restarting';
@@ -5795,20 +5841,25 @@
       refreshUi();
     }
     paced(pace) {
-      const resting = pace.why === 'rest';
-      const status = resting ? 'resting (server pacing)' : 'waiting';
-      const last = resting ? '10分钟后自动恢复' : '等待服务器限速窗口';
+      const { resting, status, last } = tbPaceText(pace);
       if (this.status === status && this.last === last) return;
       this.status = status;
       this.last = last;
-      log('info', resting ? 'poke: resting (server pacing)' : 'poke: waiting for the server pacing window', { id: this.target?.id });
+      log('info', resting ? 'poke: resting (' + pace.why + ')' : 'poke: waiting for pacing window', { id: this.target?.id });
       refreshUi();
     }
     async restart(ch, first = false, gen = this.gen, paced = false) {
       if (!this.running || gen !== this.gen) return;
       if (!paced) {
-        const pace = huntPacing.canRestart();
+        const pace = huntPacing.canRestart(Date.now(), { manual: first });
         if (!pace.ok) { this.paced(pace); return; }
+      }
+      if (!first && state?.tbSafeHuman) {
+        this.status = 'waiting';
+        this.last = '🛡️ 拟人停顿后重启…';
+        refreshUi();
+        if (!await tbSafeWaitHuman(() => this.running && gen === this.gen)) return;
+        if (tbSafeIsBreaking()) { this.paced({ ok: false, why: 'safe-break', until: state.tbSafeBreakUntil }); return; }
       }
       this.status = 'restarting';
       this.last = `正在重启章节 ${ch}`;
@@ -6754,6 +6805,17 @@
     tbTab: (() => { try { const v = localStorage.getItem('pcopt-tb-tab'); return ['sched', 'daily', 'elite', 'farm', 'mega', 'dex'].includes(v) ? v : 'sched'; } catch { return 'sched'; } })(),
     tbFarmFoldItems: (() => { try { return localStorage.getItem('pcopt-farm-fold-items') === '1'; } catch { return false; } })(),
     tbFarmFoldPoke: (() => { try { const v = localStorage.getItem('pcopt-farm-fold-poke'); return v == null ? true : v === '1'; } catch { return true; } })(),
+    // 🛡️ 温和拟人节流 + 自动作息暂停（降频、自然随机停顿、定时休眠，不碰任何游戏检测逻辑）
+    tbSafeHuman: (() => { try { const v = localStorage.getItem('pcopt-safe-human'); return v == null ? true : v === '1'; } catch { return true; } })(),
+    tbSafeMaxHr: (() => { try { const n = +localStorage.getItem('pcopt-safe-maxhr'); return [45, 60, 80, 120].includes(n) ? n : 60; } catch { return 60; } })(),
+    tbSafeRestOn: (() => { try { const v = localStorage.getItem('pcopt-safe-rest-on'); return v == null ? true : v === '1'; } catch { return true; } })(),
+    tbSafeWorkMin: (() => { try { const n = +localStorage.getItem('pcopt-safe-workmin'); return [60, 120, 150, 180, 240].includes(n) ? n : 150; } catch { return 150; } })(),
+    tbSafeBreakMin: (() => { try { const n = +localStorage.getItem('pcopt-safe-breakmin'); return [15, 25, 35, 45].includes(n) ? n : 25; } catch { return 25; } })(),
+    tbSafeWorkMs: 0,
+    tbSafeWorkLimitMs: 0,
+    tbSafeBreakUntil: 0,
+    tbSafeLastTick: 0,
+    tbSafeBgJitterMs: 0,
     tbLogs: []
   };
   const startRun = () => { state.busy = true; state.busySince = Date.now(); state.errors = []; refreshUi(); };
@@ -13531,7 +13593,80 @@
     }
   }
 
-  // 主稳定协调心跳（看门狗 + 清弹窗 + 宝石雷达 + 自动续树果 + 后台零打扰服务 + 总控优先级调度/独立模式）
+  // 🛡️ 温和拟人节流 & 自动作息暂停核心时钟
+  function tbAnyAutomationRunning() {
+    return !!(state.tbSchedRunning || state.hunt?.running || state.loop?.running || state.poke?.running
+      || state.tbLegRunning || state.tbEliteRunning || state.tbMegaStoneRunning
+      || state.tbMegaRaidAuto || state.tbRoamAuto || state.tbDailyAuto || state.tbRedGyaraAuto
+      || state.tbAutoUnder || state.tbAutoHatch || state.tbAutoBuddy || state.tbAutoTrainSwap);
+  }
+  function tbSafeStartManualBreak(now = Date.now()) {
+    const bMin = Math.max(5, +state.tbSafeBreakMin || 25);
+    const durMs = Math.round(bMin * 60000 * (0.9 + Math.random() * 0.2));
+    state.tbSafeBreakUntil = now + durMs;
+    state.tbSafeLastTick = now;
+    tbAddLog(`🛡️ 已手动进入自动作息休眠（约 ${Math.round(durMs / 60000)} 分钟，期间停止切图/重启/收菜）`);
+    refreshUi();
+    return durMs;
+  }
+  function tbSafeEndBreak(now = Date.now()) {
+    const was = tbSafeIsBreaking(now);
+    state.tbSafeBreakUntil = 0;
+    state.tbSafeWorkMs = 0;
+    state.tbSafeWorkLimitMs = 0;
+    state.tbSafeLastTick = now;
+    if (was) tbAddLog('🛡️ 已提前结束休眠，平滑恢复自动挂机');
+    refreshUi();
+  }
+  function tbSafeResetClock(now = Date.now()) {
+    state.tbSafeWorkMs = 0;
+    state.tbSafeWorkLimitMs = 0;
+    state.tbSafeLastTick = now;
+    tbAddLog('🛡️ 已归零连续挂机作息计时');
+    refreshUi();
+  }
+  function tbSafeUpdateClock(now = Date.now(), inCritical = false) {
+    if (state.tbSafeBreakUntil > 0) {
+      if (now >= state.tbSafeBreakUntil) {
+        state.tbSafeBreakUntil = 0;
+        state.tbSafeWorkMs = 0;
+        state.tbSafeWorkLimitMs = 0;
+        state.tbSafeLastTick = now;
+        tbAddLog('🛡️ 自动作息休眠结束，已平滑恢复挂机');
+        refreshUi();
+        return false;
+      }
+      state.tbSafeLastTick = now;
+      return true;
+    }
+    const dt = state.tbSafeLastTick ? Math.max(0, now - state.tbSafeLastTick) : 0;
+    state.tbSafeLastTick = now;
+    if (dt >= 120000) {
+      // 网页休眠或切走 ≥2 分钟视为自然休息，加速衰减疲劳计时
+      state.tbSafeWorkMs = Math.max(0, (state.tbSafeWorkMs || 0) - dt * 2);
+    } else if (tbAnyAutomationRunning()) {
+      state.tbSafeWorkMs = (state.tbSafeWorkMs || 0) + dt;
+    } else if (dt > 0) {
+      state.tbSafeWorkMs = Math.max(0, (state.tbSafeWorkMs || 0) - dt * 2);
+    }
+    if (state.tbSafeRestOn && !inCritical && !state.tbLock && !state.busy) {
+      if (!state.tbSafeWorkLimitMs) {
+        const baseMs = Math.max(30, +state.tbSafeWorkMin || 150) * 60000;
+        state.tbSafeWorkLimitMs = Math.round(baseMs * (0.9 + Math.random() * 0.2));
+      }
+      if (state.tbSafeWorkMs >= state.tbSafeWorkLimitMs) {
+        const bMin = Math.max(5, +state.tbSafeBreakMin || 25);
+        const durMs = Math.round(bMin * 60000 * (0.85 + Math.random() * 0.3));
+        state.tbSafeBreakUntil = now + durMs;
+        tbAddLog(`🛡️ 已连续自动挂机 ${Math.round(state.tbSafeWorkMs / 60000)} 分钟，进入自动作息休眠 ${Math.round(durMs / 60000)} 分钟`);
+        refreshUi();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // 主稳定协调心跳（看门狗 + 清弹窗 + 宝石雷达 + 自动作息暂停 + 自动续树果 + 后台零打扰服务 + 总控优先级调度/独立模式）
   function tbTick() {
     const now = Date.now();
     // 0. 防死锁看门狗：state.busy (>45s) 或 tbLock (>35s) 意外卡住时自动强解
@@ -13563,6 +13698,13 @@
 
     tbUpdateTabTitle(save);
     try { tbCheckUnderShop(save); } catch {}
+
+    const inBlocFight = state.tbDailyActive?.kind === 'bloc';
+    const inCriticalMode = !!(save.adv?.event || save.adv?.league || save.adv?.tower || save.adv?.zone?.elite || save.adv?.zone?.chroma || inBlocFight);
+
+    // 0.5 🛡️ 自动作息休眠检查：处于休眠窗口内暂停一切自动切图、重启、收菜与队列推进
+    if (tbSafeUpdateClock(now, inCriticalMode)) return;
+
     // 冒险页原地自动续树果（零切屏，最高安全级）
     try { if (tbAutoEatBerries(save)) return; } catch {}
 
@@ -13573,7 +13715,6 @@
     }
 
     // 2. 空闲自动回冒险页（方块Boss 2.5分钟演出期间严禁切回冒险页！）
-    const inBlocFight = state.tbDailyActive?.kind === 'bloc';
     if (state.tbAutoReturnAdv && !tbOnAdv() && !inBlocFight && tbIdleMs() >= Math.max(20, state.tbIdleReturnSec) * 1000
       && !state.hunt?.running && !state.loop?.running && !state.poke?.running) {
       state.tbLastUserAt = now;
@@ -13586,23 +13727,26 @@
     // 2.5 愤怒之湖必闪红色暴鲤龙自动监控（抓到瞬间自动关循环 + 切回关都联盟/兜底章）
     if (tbTickRedGyarados(save)) return;
 
-    const inCriticalMode = !!(save.adv?.event || save.adv?.league || save.adv?.tower || save.adv?.zone?.elite || save.adv?.zone?.chroma || inBlocFight);
-
-    // 3. 后台零打扰穿插服务层（地下9/9 + 孵蛋 + 1带5替补 + 不亏糖伙伴；只要不在精英/方块/塔/团战且空闲≥15s 就自动穿插）
-    const canBgPatrol = !inCriticalMode && !save.adv?.zone && !state.hunt?.running && !state.loop?.running && !state.poke?.running && tbIdleMs() >= 15000;
-    if (state.tbAutoUnder && canBgPatrol && now - (state.tbLastUnderAt || 0) >= 120000) {
+    // 3. 后台零打扰穿插服务层（温和拟人模式额外叠加随机冷却抖动，避免机械整点周期触发）
+    const bgJitter = state.tbSafeHuman ? (state.tbSafeBgJitterMs || (state.tbSafeBgJitterMs = Math.round(Math.random() * 28000))) : 0;
+    const canBgPatrol = !inCriticalMode && !save.adv?.zone && !state.hunt?.running && !state.loop?.running && !state.poke?.running && tbIdleMs() >= (state.tbSafeHuman ? 18000 : 15000);
+    if (state.tbAutoUnder && canBgPatrol && now - (state.tbLastUnderAt || 0) >= 120000 + bgJitter) {
+      state.tbSafeBgJitterMs = Math.round(Math.random() * 28000);
       tbRunUndergroundPatrol();
       return;
     }
-    if (state.tbAutoHatch && canBgPatrol && now - (state.tbLastHatchAt || 0) >= 60000) {
+    if (state.tbAutoHatch && canBgPatrol && now - (state.tbLastHatchAt || 0) >= 60000 + bgJitter) {
+      state.tbSafeBgJitterMs = Math.round(Math.random() * 28000);
       tbRunPensionHatch();
       return;
     }
-    if (state.tbAutoTrainSwap && canBgPatrol && now - (state.tbLastTrainSwapAt || 0) >= 90000) {
+    if (state.tbAutoTrainSwap && canBgPatrol && now - (state.tbLastTrainSwapAt || 0) >= 90000 + bgJitter) {
+      state.tbSafeBgJitterMs = Math.round(Math.random() * 28000);
       tbRunTrainSwap();
       return;
     }
-    if (state.tbAutoBuddy && !inCriticalMode && !save.adv?.zone && tbIdleMs() >= 15000 && now - (state.tbLastBuddyAt || 0) >= 60000) {
+    if (state.tbAutoBuddy && !inCriticalMode && !save.adv?.zone && tbIdleMs() >= (state.tbSafeHuman ? 18000 : 15000) && now - (state.tbLastBuddyAt || 0) >= 60000 + bgJitter) {
+      state.tbSafeBgJitterMs = Math.round(Math.random() * 28000);
       tbRunAutoBuddy();
       return;
     }
@@ -14277,7 +14421,10 @@
             : activeFarm.length ? '快捷刷取 · ' + activeFarm.map(p => p.label).join('/') : '';
 
     // 标题栏运行状态摘要芯片
+    const safeBreaking = tbSafeIsBreaking(nowMs);
     const activePills = [];
+    if (safeBreaking) activePills.push('🛡️休眠 ' + mmss(state.tbSafeBreakUntil - nowMs));
+    else if (state.tbSafeHuman) activePills.push('🛡️拟人');
     if (state.tbSchedRunning) activePills.push('🎛️总控:' + (TB_SCHED_META[state.tbSchedCur]?.name || '待机'));
     if (!state.tbSchedRunning && state.tbDailyAuto) activePills.push('日常排班');
     if (state.tbAutoUnder) activePills.push('地下');
@@ -14446,6 +14593,52 @@
             <div style="display:flex;gap:5px;flex-wrap:wrap">${trQHtml}</div>
           </div>
         </div>
+        ${(() => {
+          const workMin = Math.floor((state.tbSafeWorkMs || 0) / 60000);
+          const limMin = Math.max(1, Math.round((state.tbSafeWorkLimitMs || ((+state.tbSafeWorkMin || 150) * 60000)) / 60000));
+          const pct = Math.min(100, Math.round(workMin / limMin * 100));
+          const paceSt = huntPacing.state(nowMs);
+          const safeBadge = safeBreaking
+            ? `<span class="pcopt-tag wait">🛡️ 休眠中 · 剩 ${esc(mmss(state.tbSafeBreakUntil - nowMs))}</span>`
+            : `<span class="pcopt-tag ${state.tbSafeHuman ? 'ok' : ''}">近1h重启 ${paceSt.restartsLastHour}/${state.tbSafeHuman ? state.tbSafeMaxHr : HUNT_RESTARTS_PER_HOUR} · 连挂 ${workMin}/${limMin}分</span>`;
+          return `<div class="pcopt-tb-card" style="margin-top:8px">
+            <div class="pcopt-tb-h">
+              <span>🛡️ 温和拟人节流 & 自动作息暂停</span>
+              ${safeBadge}
+            </div>
+            <div class="pcopt-tb-opts">
+              <label title="开启后：自动重启前增加 1.8~4.8 秒随机停顿、延长重启间隔并错开后台收菜周期（手动点按钮仍 0 延迟）">
+                <input type="checkbox" data-tb="safe-human" ${state.tbSafeHuman ? 'checked' : ''}> 温和拟人节流
+              </label>
+              <label>每小时重启上限
+                <select data-tb="safe-maxhr" style="padding:1px 4px;border-radius:4px;font-size:11px" ${state.tbSafeHuman ? '' : 'disabled'}>
+                  ${[[45, '45次/h（极稳）'], [60, '60次/h（推荐）'], [80, '80次/h（均衡）'], [120, '120次/h（原速）']].map(([n, lbl]) => '<option value="' + n + '" ' + (+state.tbSafeMaxHr === n ? 'selected' : '') + '>' + lbl + '</option>').join('')}
+                </select>
+              </label>
+            </div>
+            <div class="pcopt-tb-opts">
+              <label title="连续自动挂机达到设定时长后自动进入休眠（实际时长带 ±10%~15% 随机抖动），期间暂停一切切图、重启与后台收菜">
+                <input type="checkbox" data-tb="safe-rest-on" ${state.tbSafeRestOn ? 'checked' : ''}> 自动作息休眠
+              </label>
+              <label>连挂
+                <select data-tb="safe-workmin" style="padding:1px 4px;border-radius:4px;font-size:11px" ${state.tbSafeRestOn ? '' : 'disabled'}>
+                  ${[[60, '1小时'], [120, '2小时'], [150, '2.5小时'], [180, '3小时'], [240, '4小时']].map(([n, lbl]) => '<option value="' + n + '" ' + (+state.tbSafeWorkMin === n ? 'selected' : '') + '>' + lbl + '</option>').join('')}
+                </select>
+              </label>
+              <label>后休眠
+                <select data-tb="safe-breakmin" style="padding:1px 4px;border-radius:4px;font-size:11px" ${state.tbSafeRestOn ? '' : 'disabled'}>
+                  ${[[15, '15分'], [25, '25分'], [35, '35分'], [45, '45分']].map(([n, lbl]) => '<option value="' + n + '" ' + (+state.tbSafeBreakMin === n ? 'selected' : '') + '>' + lbl + '</option>').join('')}
+                </select>
+              </label>
+              ${safeBreaking
+                ? '<button class="btn small" data-tb="safe-resume">▶ 立即恢复</button>'
+                : '<button class="btn small ghost" data-tb="safe-break-now">⏸ 立即休眠</button>'}
+              <button class="btn small ghost" data-tb="safe-reset">🔄 归零计时</button>
+            </div>
+            ${state.tbSafeRestOn ? `<div class="pcopt-prog"><i style="width:${safeBreaking ? 100 : pct}%"></i></div>` : ''}
+            <div class="pcopt-mut" style="font-size:11px">💡 仅做礼貌降频与自然作息停顿，绝不篡改任何游戏检测；刷细胞/灵魂夜间最稳仍推荐直接用游戏官方 8 小时离线挂机。</div>
+          </div>`;
+        })()}
         ${hasData ? `<details class="pcopt-det" data-det="tb-quickfarm" style="margin-top:8px"><summary style="cursor:pointer;font-weight:600;font-size:12.5px">⚡ 快捷刷取预设（金钱 / 经验 / 综合 / 糖果 / 树果）${activeFarm.length ? ' <span class="pcopt-tb-pill">运行中:' + esc(activeFarm.map(p => p.label).join('/')) + '</span>' : ''}</summary><div style="margin-top:6px">${farmPicksHtml(save, hunterRunning)}</div></details>` : ''}`;
     } else if (curTab === 'elite') {
       const m = cardSize();
@@ -14551,11 +14744,18 @@
           </span>
         </div>` : '';
 
+    const safeBreakBanner = safeBreaking
+      ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:5px 8px;margin-bottom:6px;border:1px solid #f59e0b;border-radius:6px;background:rgba(245,158,11,.13);font-size:12px">
+          <span>🛡️ <b>自动作息休眠中</b>（已暂停切图、重启与后台收菜）· 剩余 <b>${esc(mmss(state.tbSafeBreakUntil - nowMs))}</b> 后自动恢复</span>
+          <button class="btn small" data-tb="safe-resume">▶ 立即结束休息</button>
+        </div>` : '';
+
     const html = `
       <details class="pcopt-det" data-det="toolbox" style="margin:0 0 6px 0">
         <summary style="cursor:pointer;font-weight:600">🧰 全能挂机与日常助手 <small class="pcopt-mut">v${esc(SCRIPT_VER)}</small>${lockTag}${updPill}${summaryPills}${inLegNoRazz ? ' <span style="color:#facc15"> ⚠未开金蔓莓</span>' : ''}</summary>
         <div style="margin-top:4px">
           ${updBanner}
+          ${safeBreakBanner}
           ${inLegNoRazz ? '<div style="padding:4px 8px;margin-bottom:6px;border:1px solid #facc15;border-radius:4px;font-size:12px;color:#facc15">提醒：当前在传说区域且未开「金色蔓莓果」（捕获率 1.2% → 1.8%）。</div>' : ''}
           ${statusBanner}
           ${tbTabBar}
@@ -14590,6 +14790,9 @@
       activeFarm.map(p => p.key).join(','), state.farmBusy, state.farmStatus,
       farmSig, megaSig, curTab === 'dex' ? underUiSig(save, nowMs) : '',
       updAvail ? state.tbUpdInfo.version : '', state.tbUpdBusy, state.tbUpdStatus,
+      state.tbSafeHuman, state.tbSafeMaxHr, state.tbSafeRestOn, state.tbSafeWorkMin, state.tbSafeBreakMin,
+      Math.floor((state.tbSafeWorkMs || 0) / 60000), safeBreaking ? Math.ceil((state.tbSafeBreakUntil - nowMs) / 10000) : 0,
+      curTab === 'daily' ? huntPacing.state(nowMs).restartsLastHour : 0,
       dexPlan.totalMissing, dexPlan.items.slice(0, 18).map(x => x.id).join(','), state.tbLogs[0] || '']);
 
     const el = mountBlock(host, 'toolbox', sig, html, el => {
@@ -14818,6 +15021,34 @@
       bindCb('berry-pinap', 'tbAutoBerryPinap', 'pcopt-berry-pinap');
       bindCb('berry-lansat', 'tbAutoBerryLansat', 'pcopt-berry-lansat');
       bindCb('berry-starf', 'tbAutoBerryStarf', 'pcopt-berry-starf');
+      // 🛡️ 温和拟人节流 + 自动作息暂停控件绑定
+      bindCb('safe-human', 'tbSafeHuman', 'pcopt-safe-human', v => { tbAddLog(v ? '🛡️ 已开启温和拟人节流（随机停顿+温和上限）' : '已关闭温和拟人节流（恢复原速节流）'); });
+      bindCb('safe-rest-on', 'tbSafeRestOn', 'pcopt-safe-rest-on', v => { state.tbSafeWorkLimitMs = 0; tbAddLog(v ? '🛡️ 已开启自动作息休眠' : '已关闭自动作息休眠'); });
+      const selMaxHr = el.querySelector('[data-tb="safe-maxhr"]');
+      if (selMaxHr) selMaxHr.onchange = () => {
+        state.tbSafeMaxHr = +selMaxHr.value || 60;
+        try { localStorage.setItem('pcopt-safe-maxhr', String(state.tbSafeMaxHr)); } catch {}
+        tbAddLog('🛡️ 每小时重启上限已设为：' + state.tbSafeMaxHr + ' 次/h');
+        refreshUi();
+      };
+      const selWorkMin = el.querySelector('[data-tb="safe-workmin"]');
+      if (selWorkMin) selWorkMin.onchange = () => {
+        state.tbSafeWorkMin = +selWorkMin.value || 150;
+        state.tbSafeWorkLimitMs = 0;
+        try { localStorage.setItem('pcopt-safe-workmin', String(state.tbSafeWorkMin)); } catch {}
+        refreshUi();
+      };
+      const selBreakMin = el.querySelector('[data-tb="safe-breakmin"]');
+      if (selBreakMin) selBreakMin.onchange = () => {
+        state.tbSafeBreakMin = +selBreakMin.value || 25;
+        try { localStorage.setItem('pcopt-safe-breakmin', String(state.tbSafeBreakMin)); } catch {}
+        refreshUi();
+      };
+      el.querySelectorAll('[data-tb="safe-resume"]').forEach(b => b.onclick = () => tbSafeEndBreak());
+      const bBreakNow = el.querySelector('[data-tb="safe-break-now"]');
+      if (bBreakNow) bBreakNow.onclick = () => tbSafeStartManualBreak();
+      const bResetSafe = el.querySelector('[data-tb="safe-reset"]');
+      if (bResetSafe) bResetSafe.onclick = () => tbSafeResetClock();
       bindCb('leg-auto-opt', 'tbLegAutoOpt', 'pcopt-leg-auto-opt');
       bindCb('leg-beep', 'tbLegBeep', 'pcopt-leg-beep');
       const selIdle = el.querySelector('[data-tb="idle-sec"]');
@@ -15139,7 +15370,8 @@
     candyFactoryContext, candyFactoryPool, simCandyFactoryFloor, pickCandyFactoryTeam, runCandyFactoryOptimizer,
     blocBossContext, pickBlocBossTeam, runBlocBossOptimizer,
     runWhatIfSim, mountDailyBar, mountToolbox, renderFarmItemsHtml, renderMegaCenterHtml, tbStartItemLoopDirect, activeFarmPicks,
-    SCRIPT_VER, tbCompareVer, tbCheckScriptUpdate
+    SCRIPT_VER, tbCompareVer, tbCheckScriptUpdate,
+    tbSafeIsBreaking, tbSafeHumanDelayMs, tbSafeUpdateClock, tbSafeStartManualBreak, tbSafeEndBreak, tbSafeResetClock, tbPaceText
   };
   try { if (typeof unsafeWindow !== 'undefined') unsafeWindow.__pcopt = window.__pcopt; } catch {}
 })();
