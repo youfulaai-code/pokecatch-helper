@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.20",
-  "updatedAt": "2026-12-25T03:00:04.252Z",
-  "note": "优化基格尔德细胞截断(超能徽章荒废酒店9野3训)与细胞/灵魂动态跳过尾部训练家，自动免等尾训提速+13%",
+  "version": "1.20.9-lite.21",
+  "updatedAt": "2026-12-25T03:06:25.812Z",
+  "note": "给「道具与特殊宠」里的收集道具与特殊宝可梦两大区块新增独立折叠开关与记忆，折叠态仍显示灵魂/细胞/可抓实时进度",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
