@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.22",
-  "updatedAt": "2026-12-25T07:29:21.568Z",
-  "note": "新增「🛡️ 温和拟人节流 + 自动作息暂停」开关（可调每小时重启上限/随机自然停顿/连挂定时自动休眠与恢复）",
+  "version": "1.20.9-lite.23",
+  "updatedAt": "2026-12-26T00:17:00.829Z",
+  "note": "修复游戏更新 app.b88fc5fa8a.js(t.*) 导致 bundle 解析失败、选队卡死与无优化按钮问题；新增阿尔宙斯捕获区与世界首领攻击配队",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
