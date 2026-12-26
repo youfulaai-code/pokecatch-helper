@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.25",
-  "updatedAt": "2026-12-26T08:17:12.833Z",
-  "note": "v1.20.9-lite.25: 适配v0.6.332(雾莲果延团战2h/榴石果群战超级石x5/常见宝石拆碎片雷达) + 对战优化引擎2.0(速度/强度/准确度全面翻倍)",
+  "version": "1.20.9-lite.26",
+  "updatedAt": "2026-12-26T08:36:45.130Z",
+  "note": "v1.20.9-lite.26: 全模式组队合法性1:1源码对齐审计，彻底修复每日团战双神兽/世界首领多Mega/12族singleOf多形态互斥/解放胡帕误判Mega/地下通道跨槽与填队跳槽等8类冲突",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
