@@ -2,7 +2,7 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.22
+// @version      1.20.9-lite.23
 // @description  精简稳定全能版：支持 GitHub Pages 联网自动检测更新与一键更新；将进阶仪表盘整合进「🧰 全能挂机与日常助手」6页签统一面板；道具刷取支持「🧬 基格尔德细胞(100)」「👻 花岩怪灵魂(108)+夜晚灵魂之塔抓花岩怪」一键截断循环；清晰超级石中心（中文石名+超级形态+精确开放时间+搜索筛选+单击开打/开刷/排队列）；内置统一优先级总控调度器、地下/孵蛋/伙伴/树果自动化、糖果工厂与方块Boss优化器。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.22';
+  const SCRIPT_VER = '1.20.9-lite.23';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -138,7 +138,10 @@
     }
     return out;
   }
-  const evalLit = (lit, stub = {}) => Function('a', 'return (' + lit + ')')(stub);
+  const detectBundleNs = src => ((/([A-Za-z_$][\w$]*)\.POKEDEX=\[/.exec(src) || [])[1]) || 'a';
+  const evalLit = (lit, stub = {}, ns = 'a') => (ns && ns !== 'a'
+    ? Function('a', ns, 'return (' + lit + ')')(stub, stub)
+    : Function('a', 'return (' + lit + ')')(stub));
   const JS_GLOBALS = new Set(['Infinity', 'NaN', 'undefined', 'Math', 'JSON', 'Object', 'Array',
     'String', 'Number', 'Boolean', 'Date', 'Symbol', 'parseInt', 'parseFloat', 'isNaN',
     'isFinite', 'RegExp', 'Map', 'Set', 'BigInt', 'Promise', 'Error', 'console']);
@@ -166,8 +169,8 @@
     }
     return out;
   }
-  function moduleNames(src, module) {
-    const at = src.indexOf('a.' + module + '={');
+  function moduleNames(src, module, ns = detectBundleNs(src)) {
+    const at = src.indexOf(ns + '.' + module + '={');
     if (at < 0) return null;
     try {
       const table = literalAt(src, src.indexOf('{', at));
@@ -256,7 +259,10 @@
     const t0 = Date.now();
     log('info', 'bundle: fetching', url);
     const src = await httpGet(url, 90000);   // 4 MB+, and it shares the host with the page's own boot traffic
-    log('debug', 'bundle: fetched', { bytes: src.length, ms: Date.now() - t0 });
+    const NS = detectBundleNs(src);
+    const nsDot = NS + '.';
+    const nsRx = rxId(NS);
+    log('debug', 'bundle: fetched', { bytes: src.length, ns: NS, ms: Date.now() - t0 });
     const table = (label, required, fn) => {
       try {
         const v = fn();
@@ -271,14 +277,14 @@
     };
     const read = (marker, defaults) => () => {
       const lit = literalAfter(src, marker);
-      try { return evalLit(lit, defaults); } catch { return evalSandbox(lit, defaults); }
+      try { return evalLit(lit, defaults, NS); } catch { return evalSandbox(lit, { ...(defaults || {}), [NS]: defaults || {}, a: defaults || {} }); }
     };
-    const dex = table('POKEDEX', true, read('a.POKEDEX='));
-    const moves = table('MOVES', true, read('a.MOVES='));
-    const chart = table('TYPE_CHART', true, read('a.TYPE_CHART='));
-    const evo = table('EVOLUTIONS', true, read('a.EVOLUTIONS='));
-    const enc = table('ENCOUNTERS', true, read('a.ENCOUNTERS='));
-    for (const lit of literalsAfter(src, 'Object.assign(a.ENCOUNTERS,')) Object.assign(enc, evalLit(lit));
+    const dex = table('POKEDEX', true, read(nsDot + 'POKEDEX='));
+    const moves = table('MOVES', true, read(nsDot + 'MOVES='));
+    const chart = table('TYPE_CHART', true, read(nsDot + 'TYPE_CHART='));
+    const evo = table('EVOLUTIONS', true, read(nsDot + 'EVOLUTIONS='));
+    const enc = table('ENCOUNTERS', true, read(nsDot + 'ENCOUNTERS='));
+    for (const lit of literalsAfter(src, 'Object.assign(' + nsDot + 'ENCOUNTERS,')) Object.assign(enc, evalLit(lit, {}, NS));
     const regions = table('REGIONS', true, () => {
       const at = src.indexOf('REGIONS:[{key:');
       if (at < 0) throw new Error('未找到标记');
@@ -287,47 +293,47 @@
       if (playable.length < all.length) log('debug', 'bundle: region placeholders skipped', { skipped: all.length - playable.length });
       return playable;
     });
-    const cfg = table('CONFIG', true, read('a.CONFIG='));
+    const cfg = table('CONFIG', true, read(nsDot + 'CONFIG='));
     for (const knob of ['BOSS_STATUS', 'STATUS_TEAM', 'STATUS_PARA_COST', 'STATUS_SURE', 'ROAMING', 'UNDERGROUND',
       'TEAM_APART', 'STATUS_RESIST', 'SIGNATURE_POWER', 'TASTES', 'NIGHT_DAMAGE', 'SAFARI_DAYS', 'MEGA_RAID'])
       if (cfg[knob] == null) log('warn', 'bundle: knob missing — feature off', { knob });
     const chapters = table('CHAPTERS', true, () => {
-      const lit = literalAfter(src, 'CHAPTERS:[').replace(/a\.UNOWN\.ids/g, JSON.stringify(UNOWN_IDS));
-      try { return evalLit(lit); } catch { return evalSandbox(lit); }
+      const lit = literalAfter(src, 'CHAPTERS:[').replace(new RegExp('\\b' + nsRx + '\\.UNOWN\\.ids', 'g'), JSON.stringify(UNOWN_IDS));
+      try { return evalLit(lit, {}, NS); } catch { return evalSandbox(lit); }
     });
-    const leagueTeams = table('LEAGUE_TEAMS', false, read('a.LEAGUE_TEAMS=')) || {};
-    const megaGems = table('MEGA_GEMS', false, read('a.MEGA_GEMS=')) || [];
+    const leagueTeams = table('LEAGUE_TEAMS', false, read(nsDot + 'LEAGUE_TEAMS=')) || {};
+    const megaGems = table('MEGA_GEMS', false, read(nsDot + 'MEGA_GEMS=')) || [];
     const megaStones = table('MEGA_STONES', false, () => parseMegaStones(src, cfg));
     const megaRaids = table('MEGA_RAIDS', false, () => parseMegaRaids(src)) || [];
     const megaTuesday = table('MEGA_RAID_ROTATION', false, () => parseMegaTuesday(src));
-    const classPools = table('CLASS_POOLS', false, () => evalLit(literalAfter(src, 'CLASS_POOLS:{')));
-    const biomeClasses = table('BIOME_CLASSES', false, () => evalLit(literalAfter(src, 'BIOME_CLASSES:{')));
+    const classPools = table('CLASS_POOLS', false, () => evalLit(literalAfter(src, 'CLASS_POOLS:{'), {}, NS));
+    const biomeClasses = table('BIOME_CLASSES', false, () => evalLit(literalAfter(src, 'BIOME_CLASSES:{'), {}, NS));
     const trainerClasses = table('TRAINER_CLASSES', false, () => {
       const out = {};
       for (const k of ['TRAINER_CLASSES', 'TRAINER_CLASSES_JOHTO', 'TRAINER_CLASSES_HOENN',
         'TRAINER_CLASSES_SINNOH', 'TRAINER_CLASSES_UNOVA', 'TRAINER_CLASSES_KALOS', 'TRAINER_CLASSES_TEAMS']) {
         const at = src.indexOf(k + ':[{');
         if (at < 0) throw new Error('未找到 ' + k);
-        out[k] = evalLit(literalAt(src, at + k.length + 1));
+        out[k] = evalLit(literalAt(src, at + k.length + 1), {}, NS);
       }
       return out;
     });
-    const habitats = table('HABITATS', false, read('a.HABITATS=')) || {};
-    const kalos = table('KALOS', false, () => evalSandbox(literalAfter(src, 'a.KALOS='))) || null;
-    const formsAnchor = src.indexOf('a.FORMS=function(){');
+    const habitats = table('HABITATS', false, read(nsDot + 'HABITATS=')) || {};
+    const kalos = table('KALOS', false, () => evalSandbox(literalAfter(src, nsDot + 'KALOS='))) || null;
+    const formsAnchor = src.indexOf(nsDot + 'FORMS=function(){');
     const formList = table('FORMS', false, () => {
       if (formsAnchor < 0) throw new Error('未找到标记');
       const at = /=\[\{id:\d+,base:/.exec(src.slice(formsAnchor));
       if (!at) throw new Error('未找到形态数组');
       const lit = literalAt(src, formsAnchor + at.index + 1);
-      try { return evalLit(lit, { KALOS: kalos, POKEDEX: dex, EVOLUTIONS: evo }); }
+      try { return evalLit(lit, { KALOS: kalos, POKEDEX: dex, EVOLUTIONS: evo }, NS); }
       catch (e) {
         log('warn', 'bundle: FORMS spreads unreadable — Kalos forms and Mega missing', e.message);
         return evalSandbox(lit);
       }
     }) || [];
     const formLearn = table('FORMS.LEARN', false, () => {
-      const at = /a\.FORMS=function\(\)\{const [\w$]+\s*=\s*\{/.exec(src);
+      const at = new RegExp(nsRx + '\\.FORMS=function\\(\\)\\{const [\\w$]+\\s*=\\s*\\{').exec(src);
       if (!at) throw new Error('未找到标记');
       return evalSandbox(literalAt(src, at.index + at[0].length - 1));
     }) || {};
@@ -354,11 +360,11 @@
       }
       return out;
     }) || { bases: {}, of: {} };
-    for (const m of src.matchAll(/a\.EVOLUTIONS\[(\d+)\]\s*=\s*\[/g)) {
+    for (const m of src.matchAll(new RegExp(nsRx + '\\.EVOLUTIONS\\[(\\d+)\\]\\s*=\\s*\\[', 'g'))) {
       try {
         const lit = literalAt(src, m.index + m[0].length - 1)
-          .replace(/^\[\s*\.\.\.a\.EVOLUTIONS\[\d+\]\s*(?:\|\|\s*\[\])?\s*,?\s*/, '[');
-        const rows = evalLit(lit);
+          .replace(new RegExp('^\\[\\s*\\.\\.\\.' + nsRx + '\\.EVOLUTIONS\\[\\d+\\]\\s*(?:\\|\\|\\s*\\[\\])?\\s*,?\\s*'), '[');
+        const rows = evalLit(lit, {}, NS);
         if (Array.isArray(rows) && rows.length) evo[m[1]] = [...(evo[m[1]] || []), ...rows];
       } catch (e) { log('debug', 'bundle: EVOLUTIONS append skipped', e.message); }
     }
@@ -367,21 +373,22 @@
       if (at < 0) throw new Error('未找到标记');
       return evalSandbox(literalAt(src, at)).map(p => ({ key: p.key, from: +p.from }));
     }) || [{ key: 'morning', from: 8 }, { key: 'day', from: 10 }, { key: 'night', from: 20 }];
-    const baseExp = table('BASE_EXP', false, read('a.BASE_EXP=')) || {};
+    const baseExp = table('BASE_EXP', false, read(nsDot + 'BASE_EXP=')) || {};
     const itemNames = table('ITEM_NAMES', false, () => {
-      const out = read('a.ITEM_NAMES=')();
-      for (const lit of literalsAfter(src, 'Object.assign(a.ITEM_NAMES||{},'))
-        try { Object.assign(out, evalLit(lit, { CONFIG: { PENSION: { BERRIES: {} }, BUFF_BERRIES: {} } })); } catch { /* plain pair table only */ }
+      const out = read(nsDot + 'ITEM_NAMES=')();
+      for (const lit of literalsAfter(src, 'Object.assign(' + nsDot + 'ITEM_NAMES||{},'))
+        try { Object.assign(out, evalLit(lit, { CONFIG: { PENSION: { BERRIES: {} }, BUFF_BERRIES: {} } }, NS)); } catch { /* plain pair table only */ }
       return out;
     }) || {};
     const statusMoves = table('STATUS.MOVES', false, () => {
-      const anchor = src.indexOf('a.STATUS=function(){');
+      const marker = nsDot + 'STATUS=function(){';
+      const anchor = src.indexOf(marker);
       if (anchor < 0) throw new Error('未找到标记');
-      const brace = src.indexOf('{', anchor + 'a.STATUS=function(){'.length);
-      return evalLit(literalAt(src, brace));
+      const brace = src.indexOf('{', anchor + marker.length);
+      return evalLit(literalAt(src, brace), {}, NS);
     }) || {};
     const scenes = table('SCENES', false, () => {
-      const at = src.indexOf('a.SCENES=(');
+      const at = src.indexOf(nsDot + 'SCENES=(');
       if (at < 0) throw new Error('未找到标记');
       const ret = src.indexOf('catalog:', at);
       const names = ret < 0 ? null : /catalog:([\w$]+),places:([\w$]+)/.exec(src.slice(ret, ret + 100));
@@ -400,18 +407,18 @@
       for (const [k, v] of Object.entries(full || {})) if (v && v.src) catalog[k] = v.src;
       if (!catalog[1] || !catalog[50] || Object.keys(catalog).length < 100) throw new Error('catalog 数据不合理');
       const bgAt = body.search(/\{prairie:\d+,forest:\d+/);
-      const bg = bgAt < 0 ? {} : evalLit(literalAt(body, bgAt));
+      const bg = bgAt < 0 ? {} : evalLit(literalAt(body, bgAt), {}, NS);
       let unova = {};
       if (bgAt > 0) {
         const end = body.lastIndexOf('}', bgAt);
         const start = body.indexOf('{', body.lastIndexOf('const ', end));
         try {
           const litAt = start < 0 ? '' : literalAt(body, start);
-          const t = litAt && start + litAt.length - 1 === end ? evalLit(litAt) : null;
+          const t = litAt && start + litAt.length - 1 === end ? evalLit(litAt, {}, NS) : null;
           if (t && t['Route 1'] && Object.values(t).some(v => /^unys-/.test(v))) unova = t;
         } catch { /* a different table: Unova keeps the places fallback */ }
       }
-      return { catalog, places: evalLit(literalAt(body, placesAt)), bg, unova };
+      return { catalog, places: evalLit(literalAt(body, placesAt), {}, NS), bg, unova };
     }) || null;
     const badges = table('BADGE_IMG', false, () => {
       const out = {};
@@ -424,13 +431,13 @@
           log('warn', 'bundle: badge board missing — names shown in French', { reg });
           continue;
         }
-        out[reg] = evalLit(literalAt(src, at + marker.length));
+        out[reg] = evalLit(literalAt(src, at + marker.length), {}, NS);
       }
       return out;
     }) || {};
     if (!scenes) log('warn', 'bundle: SCENES missing — farm and overnight scene thumbnails off');
     let legends = null;
-    try { legends = parseLegends(src, { CONFIG: cfg, POKEDEX: dex }); } catch (e) { logError('bundle: legends', e); }
+    try { legends = parseLegends(src, { CONFIG: cfg, POKEDEX: dex }, NS); } catch (e) { logError('bundle: legends', e); }
     const checks = [
       ['POKEDEX', dex.length > 500],
       ['MOVES', Object.keys(moves).length > 100],
@@ -570,7 +577,8 @@
         SAFARI_DAYS: cfg.SAFARI_DAYS || null,
         SOULS: cfg.SOULS || null,
         CELLS: cfg.CELLS || null,
-        PACE: cfg.PACE || null
+        PACE: cfg.PACE || null,
+        WORLDBOSS: cfg.WORLDBOSS || null
       }
     };
   }
@@ -716,7 +724,7 @@
     }
     return { learnAll, movePower, moveAcc, PREVO };
   }
-  function parseLegends(src, stub = {}) {
+  function parseLegends(src, stub = {}, ns = detectBundleNs(src)) {
     const looksLikeZones = v => Array.isArray(v) && v.length > 5 && v.every(z => z && typeof z.id === 'number' && z.region);
     const STUB = new Proxy(function () {}, {
       get: (t, k) => (k === Symbol.unscopables ? undefined : STUB),
@@ -738,14 +746,14 @@
     };
     const readRows = (lit, at = src.length) => {
       bindConds(lit, at);
-      const scope = new Proxy({ a: stub }, {
+      const scope = new Proxy({ a: stub, [ns]: stub }, {
         has: (t, k) => typeof k === 'string' && !JS_GLOBALS.has(k),
         get: (t, k) => (k === Symbol.unscopables ? undefined : (k in t ? t[k] : condDefs.get(k) || STUB)),
       });
       try { return new Function('__scope', 'with (__scope) { return (' + lit + '); }')(scope); }
       catch { return evalSandbox(lit); }
     };
-    const names = moduleNames(src, 'LegendZones');
+    const names = moduleNames(src, 'LegendZones', ns);
     let zones = null, via = '';
     const at = src.indexOf('=[{id:145');
     if (at >= 0) {
@@ -765,6 +773,15 @@
     if (!zones) {
       log('error', 'legends: zone list not found in the bundle');
       return null;
+    }
+    // 补全独立定义的世界首领捕获区（如阿尔宙斯 #493 创始之间 {id:493,wb:!0,...}）
+    for (const m of src.matchAll(/=\{(id:\d+,wb:!0,[^}]{20,400})\}/g)) {
+      try {
+        const z = readRows('{' + m[1] + '}', m.index);
+        if (z && typeof z.id === 'number' && z.region && !zones.some(x => x.id === z.id)) {
+          zones = zones.concat([z]);
+        }
+      } catch (e) { log('debug', 'legends: wb zone literal skipped', e.message); }
     }
     let roam = [];
     const rat = src.indexOf('=[{roam:!0');
@@ -6593,10 +6610,71 @@
     if (input && input.value) { input.value = ''; syncInput(input); }
     return done;
   }
+  function worldBossContext() {
+    const headEl = pickHead();
+    if (!headEl || !state.data) return null;
+    const isWb = !!headEl.querySelector('.wb-leg')
+      || /équipe de l'attaque|attack team|攻击队伍|世界首领/i.test(headEl.textContent || '');
+    if (!isWb) return null;
+    const WB = state.data.cfg?.WORLDBOSS || { TEAM: 6, RUN_S: 60, REF: 1300, RUN_EXP: 0.5, MIN_S: 20, MAX_S: 80, DPS: 1 };
+    return { size: WB.TEAM ?? 6, cfg: WB };
+  }
+  function pickWorldBossTeam(save, wb) {
+    const data = state.data;
+    if (!data || !save) return { picks: [], estDmg: 0, dur: 0, totalH: 0 };
+    const cfg = data.cfg || {};
+    const WB = wb?.cfg || cfg.WORLDBOSS || { TEAM: 6, RUN_S: 60, REF: 1300, RUN_EXP: 0.5, MIN_S: 20, MAX_S: 80, DPS: 1 };
+    const away = awayUids(save);
+    const used = save.wb?.used || {};
+    const shBonus = cfg.SHINY_STAT_BONUS ?? 0.1;
+    const rStat = cfg.RANK_STAT ?? cfg.UNDERGROUND?.RANK_STAT ?? 1.1;
+    const scored = [];
+    for (const m of save.mons || []) {
+      if (!m || away.has(m.uid) || used[m.uid]) continue;
+      const sp = data.species[m.id];
+      if (!sp?.stats || !canJoinTeam(save, m)) continue;
+      const mult = (m.shiny ? 1 + shBonus : 1) * Math.pow(rStat, m.rank || 0);
+      const calc = b => Math.floor((Math.floor(2 * b * (m.level || 1) / 100) + 5) * mult);
+      const h = Math.max(calc(sp.stats.atk || 0), calc(sp.stats.spa || 0));
+      scored.push({ mon: m, h, name: displayName(m.id) });
+    }
+    scored.sort((a, b) => b.h - a.h || (b.mon.rank || 0) - (a.mon.rank || 0) || (b.mon.level || 0) - (a.mon.level || 0));
+    const picks = scored.slice(0, wb?.size ?? WB.TEAM ?? 6);
+    const totalH = picks.reduce((s, x) => s + x.h, 0);
+    const dur = totalH ? Math.min(WB.MAX_S ?? 80, Math.max(WB.MIN_S ?? 20, (WB.RUN_S ?? 60) * Math.pow(totalH / (WB.REF ?? 1300), WB.RUN_EXP ?? 0.5))) : 0;
+    const estDmg = Math.round(totalH * (WB.DPS ?? 1) * dur);
+    return { picks, estDmg, dur, totalH };
+  }
+  function mountWorldBossBox(wb) {
+    const pick = document.querySelector('#evt-pick');
+    if (!pick) return;
+    const save = readSave();
+    const res = pickWorldBossTeam(save, wb);
+    const usedCnt = Object.keys(save?.wb?.used || {}).length;
+    const names = res.picks.map(x => `${x.name}${x.mon.shiny ? '✨' : ''}${x.mon.rank ? 'R' + x.mon.rank : ''}`).join(' / ');
+    const html = `<div style="font-size:12px">👑 <b>世界首领攻击配队</b>（纯按 <code>max(物攻,特攻)×闪光×等阶</code> 算伤，已避开今日已出战 ${usedCnt} 只）：<br>`
+      + (res.picks.length ? `推荐 6 人：<b>${esc(names)}</b> · 预计单轮输出约 <b>${res.estDmg.toLocaleString()}</b>（${Math.round(res.dur)} 秒）` : '暂无可用宝可梦') + '</div>';
+    mountBlock(pick, 'wb-box', JSON.stringify([usedCnt, res.estDmg, names]), html, () => {}, { after: '#evt-pick-head' });
+  }
+  async function runWorldBossOptimizer(wb) {
+    if (state.busy) return;
+    startRun();
+    try {
+      const res = pickWorldBossTeam(readSave(), wb);
+      if (res.picks.length) await applyToEventPicker(res.picks);
+      mountWorldBossBox(wb);
+    } catch (e) { logError('wb: opt', e); }
+    finally { endRun(); }
+  }
   async function injectPickerUi() {
     const head = pickHead();
     if (!head) return;
-    if (!state.engine) { try { await ensureData(); } catch { return; } }
+    if (!state.engine) {
+      const curUrl = bundleUrl();
+      if (state.loadFailUrl && state.loadFailUrl === curUrl && Date.now() - (state.loadFailAt || 0) < 60000) return;
+      try { await ensureData(); } catch { return; }
+      if (!state.engine) return;
+    }
     if (!head.isConnected) return;
     const rc = raidContext();
     if (rc) {
@@ -6658,6 +6736,14 @@
       mountBlocBossBox(bb);
       mountHeaderButton('blocboss', '🧊 优化+', '按能量方块Boss 150秒持续输出（普通+3倍大招+存活）优化最强 10 人队',
         () => runBlocBossOptimizer(bb), state.busy);
+      markRecommended(); markScores();
+      return;
+    }
+    const wb = worldBossContext();
+    if (wb) {
+      mountWorldBossBox(wb);
+      mountHeaderButton('worldboss', '👑 优化+', '按世界首领精确伤害公式（自动避开今日已出战）一键填入最高伤害 6 人队',
+        () => runWorldBossOptimizer(wb), state.busy);
       markRecommended(); markScores();
       return;
     }
@@ -6899,7 +6985,7 @@
       done.push(label + (have() ? '已就绪' : '仍未取到'));
     };
     try {
-      await run('data', () => !!state.engine, ensureData, '数据表');
+      await run('data', () => !!state.engine, () => ensureData(!!force), '数据表');
     } catch (e) { logError('loads: retry', e); }
     finally { retryBusy = false; }
     state.retryNote = done.length ? done.join(' · ') : '等下一次自动重试';
@@ -10298,9 +10384,11 @@
   const dataLooksValid = d => !!d && d.species && Object.keys(d.species).length > 100
     && d.moves && Object.keys(d.moves).length > 50
     && Array.isArray(d.chapters) && d.chapters.length > 10;
-  async function ensureData() {
+  async function ensureData(force = false) {
     if (state.engine) return;
     if (state.loading) return state.loading;      // one fetch, however many callers
+    const preUrl = bundleUrl();
+    if (!force && preUrl && state.loadFailUrl === preUrl && Date.now() - (state.loadFailAt || 0) < 60000) return;
     state.loading = (async () => {
       let url = bundleUrl();
       if (!url) {
@@ -10308,7 +10396,7 @@
         for (let waited = 0; !url && waited < 30000; waited += 250) { await sleep(250); url = bundleUrl(); }
       }
       if (!url) { state.errors = ['游戏 bundle 尚未加载']; log('warn', 'data: the game bundle is not on the page yet'); return; }
-      const cacheKey = 'bundle:v39';
+      const cacheKey = 'bundle:v40';
       const cached = store.get(cacheKey, null);
       let data = null;
       if (cached && cached.url === url) {
@@ -10319,9 +10407,11 @@
         state.busy = true; refreshUi();
         try {
           data = await parseBundle(url);
+          state.loadFailUrl = ''; state.loadFailAt = 0;
           store.set(cacheKey, { url, data });
           log('info', 'data: tables cached', url.split('/').pop());
         } catch (e) {
+          state.loadFailUrl = url; state.loadFailAt = Date.now();
           log(loadTry.data.tries < LOAD_TRY_MAX ? 'warn' : 'error', 'data: bundle parse failed',
             (e && e.message) || String(e));
           state.errors = ['bundle解析失败：' + e.message];
@@ -15371,7 +15461,8 @@
     blocBossContext, pickBlocBossTeam, runBlocBossOptimizer,
     runWhatIfSim, mountDailyBar, mountToolbox, renderFarmItemsHtml, renderMegaCenterHtml, tbStartItemLoopDirect, activeFarmPicks,
     SCRIPT_VER, tbCompareVer, tbCheckScriptUpdate,
-    tbSafeIsBreaking, tbSafeHumanDelayMs, tbSafeUpdateClock, tbSafeStartManualBreak, tbSafeEndBreak, tbSafeResetClock, tbPaceText
+    tbSafeIsBreaking, tbSafeHumanDelayMs, tbSafeUpdateClock, tbSafeStartManualBreak, tbSafeEndBreak, tbSafeResetClock, tbPaceText,
+    worldBossContext, pickWorldBossTeam, runWorldBossOptimizer, parseBundle
   };
   try { if (typeof unsafeWindow !== 'undefined') unsafeWindow.__pcopt = window.__pcopt; } catch {}
 })();
