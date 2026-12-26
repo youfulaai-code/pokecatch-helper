@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.27",
-  "updatedAt": "2026-12-26T09:12:07.084Z",
-  "note": "v1.20.9-lite.27: 修复神兽/精英联盟「选中阵容测算」与模板测算漏精英压阶(eliteTier)和神兽区noHpBoost导致胜率虚高的问题",
+  "version": "1.20.9-lite.28",
+  "updatedAt": "2026-12-26T10:57:47.479Z",
+  "note": "v1.20.9-lite.28: 打包上线攻略站4项硬核优化(方块Boss 1-3号位大招站位/首领光环零增幅纯闪种子/糖果工厂里程碑评分+地下晶洞碎片等值与多坑防内耗/内置精英可打矿脉雷达)",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
