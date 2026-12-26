@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.26",
-  "updatedAt": "2026-12-26T08:36:45.130Z",
-  "note": "v1.20.9-lite.26: 全模式组队合法性1:1源码对齐审计，彻底修复每日团战双神兽/世界首领多Mega/12族singleOf多形态互斥/解放胡帕误判Mega/地下通道跨槽与填队跳槽等8类冲突",
+  "version": "1.20.9-lite.27",
+  "updatedAt": "2026-12-26T09:12:07.084Z",
+  "note": "v1.20.9-lite.27: 修复神兽/精英联盟「选中阵容测算」与模板测算漏精英压阶(eliteTier)和神兽区noHpBoost导致胜率虚高的问题",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
