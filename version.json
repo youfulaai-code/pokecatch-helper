@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.23",
-  "updatedAt": "2026-12-26T00:17:00.829Z",
-  "note": "修复游戏更新 app.b88fc5fa8a.js(t.*) 导致 bundle 解析失败、选队卡死与无优化按钮问题；新增阿尔宙斯捕获区与世界首领攻击配队",
+  "version": "1.20.9-lite.24",
+  "updatedAt": "2026-12-26T00:36:38.461Z",
+  "note": "彻底移除全部 eval/new Function，内置纯 JS 零-eval 解析器，完美修复手机 Edge 严格 CSP 报错",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
