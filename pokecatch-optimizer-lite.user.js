@@ -2,7 +2,7 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.23
+// @version      1.20.9-lite.24
 // @description  精简稳定全能版：支持 GitHub Pages 联网自动检测更新与一键更新；将进阶仪表盘整合进「🧰 全能挂机与日常助手」6页签统一面板；道具刷取支持「🧬 基格尔德细胞(100)」「👻 花岩怪灵魂(108)+夜晚灵魂之塔抓花岩怪」一键截断循环；清晰超级石中心（中文石名+超级形态+精确开放时间+搜索筛选+单击开打/开刷/排队列）；内置统一优先级总控调度器、地下/孵蛋/伙伴/树果自动化、糖果工厂与方块Boss优化器。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.23';
+  const SCRIPT_VER = '1.20.9-lite.24';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -139,22 +139,531 @@
     return out;
   }
   const detectBundleNs = src => ((/([A-Za-z_$][\w$]*)\.POKEDEX=\[/.exec(src) || [])[1]) || 'a';
-  const evalLit = (lit, stub = {}, ns = 'a') => (ns && ns !== 'a'
-    ? Function('a', ns, 'return (' + lit + ')')(stub, stub)
-    : Function('a', 'return (' + lit + ')')(stub));
+  // 零 eval / 零 new Function 纯 JS 表达式求值器：彻底兼容手机 Edge / 严格 CSP（禁止 unsafe-eval）环境！
+  function cspEval(src, env = {}, fallback = null) {
+    const len = src.length;
+    let i = 0, steps = 0;
+    const isIdStart = c => !!c && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === '$' || c.charCodeAt(0) >= 128);
+    const isIdPart = c => isIdStart(c) || (c >= '0' && c <= '9');
+    const isDigit = c => c >= '0' && c <= '9';
+    const BUILTINS = {
+      Math, Object, Array, Number, String, Boolean, Date, Set, Map, RegExp,
+      Infinity, NaN, undefined, parseInt, parseFloat, isNaN, isFinite, JSON
+    };
+    function skipWs() {
+      if (++steps > 8000000) throw new Error('cspEval guard @' + i);
+      while (i < len) {
+        const c = src.charCodeAt(i);
+        if (c <= 32) { i++; continue; }
+        if (c === 47 && src.charCodeAt(i + 1) === 47) { i += 2; while (i < len && src.charCodeAt(i) !== 10) i++; continue; }
+        if (c === 47 && src.charCodeAt(i + 1) === 42) { i += 2; while (i < len && !(src.charCodeAt(i) === 42 && src.charCodeAt(i + 1) === 47)) i++; i += 2; continue; }
+        break;
+      }
+    }
+    function readString(quote) {
+      i++;
+      let out = '';
+      while (i < len) {
+        const c = src[i++];
+        if (c === quote) return out;
+        if (c === '\\') {
+          const e = src[i++];
+          if (e === 'n') out += '\n';
+          else if (e === 'r') out += '\r';
+          else if (e === 't') out += '\t';
+          else if (e === 'b') out += '\b';
+          else if (e === 'f') out += '\f';
+          else if (e === 'v') out += '\v';
+          else if (e === '0') out += '\0';
+          else if (e === 'x') { out += String.fromCharCode(parseInt(src.slice(i, i + 2), 16)); i += 2; }
+          else if (e === 'u') {
+            if (src[i] === '{') {
+              const end = src.indexOf('}', i + 1);
+              out += String.fromCodePoint(parseInt(src.slice(i + 1, end), 16));
+              i = end + 1;
+            } else {
+              out += String.fromCharCode(parseInt(src.slice(i, i + 4), 16));
+              i += 4;
+            }
+          } else if (e === '\n') { /* cont */ }
+          else if (e === '\r') { if (src[i] === '\n') i++; }
+          else out += e;
+        } else out += c;
+      }
+      throw new Error('unterminated string');
+    }
+    function readTemplate(scope, dry) {
+      i++;
+      let out = '';
+      while (i < len) {
+        const c = src[i++];
+        if (c === '`') return out;
+        if (c === '\\') {
+          const e = src[i++];
+          if (e === 'n') out += '\n';
+          else if (e === 'r') out += '\r';
+          else if (e === 't') out += '\t';
+          else if (e === 'u') { out += String.fromCharCode(parseInt(src.slice(i, i + 4), 16)); i += 4; }
+          else out += e;
+        } else if (c === '$' && src[i] === '{') {
+          i++;
+          const v = parseExpr(scope, dry);
+          skipWs();
+          if (src[i] !== '}') throw new Error('expected } in template at ' + i);
+          i++;
+          if (!dry) out += String(v);
+        } else out += c;
+      }
+      throw new Error('unterminated template');
+    }
+    function readNumber() {
+      const start = i;
+      if (src[i] === '0' && (src[i + 1] === 'x' || src[i + 1] === 'X')) {
+        i += 2;
+        while (i < len && /[0-9a-fA-F]/.test(src[i])) i++;
+        return parseInt(src.slice(start, i), 16);
+      }
+      while (i < len && isDigit(src[i])) i++;
+      if (src[i] === '.') { i++; while (i < len && isDigit(src[i])) i++; }
+      if (src[i] === 'e' || src[i] === 'E') {
+        i++;
+        if (src[i] === '+' || src[i] === '-') i++;
+        while (i < len && isDigit(src[i])) i++;
+      }
+      return Number(src.slice(start, i));
+    }
+    function readIdent() {
+      const start = i;
+      while (i < len && isIdPart(src[i])) i++;
+      return src.slice(start, i);
+    }
+    function skipBalanced(open, close) {
+      let depth = 0;
+      while (i < len) {
+        const c = src[i];
+        if (c === '"' || c === "'") { readString(c); continue; }
+        if (c === '`') { readTemplate(null, true); continue; }
+        if (c === '/' && src[i + 1] === '/') { i += 2; while (i < len && src[i] !== '\n') i++; continue; }
+        if (c === '/' && src[i + 1] === '*') { i += 2; while (i < len && !(src[i] === '*' && src[i + 1] === '/')) i++; i += 2; continue; }
+        if (c === open) depth++;
+        else if (c === close) { depth--; i++; if (depth === 0) return; continue; }
+        i++;
+      }
+      throw new Error('unbalanced ' + open + close);
+    }
+    function readRegex() {
+      i++;
+      let pat = '', inClass = false;
+      while (i < len) {
+        const c = src[i++];
+        if (c === '\\') { pat += c + src[i++]; continue; }
+        if (c === '[') inClass = true;
+        else if (c === ']') inClass = false;
+        else if (c === '/' && !inClass) break;
+        pat += c;
+      }
+      let flags = '';
+      while (i < len && /[a-z]/i.test(src[i])) flags += src[i++];
+      return new RegExp(pat, flags);
+    }
+    function lookup(name, scope) {
+      if (scope && (name in scope)) return scope[name];
+      if (Object.prototype.hasOwnProperty.call(BUILTINS, name)) return BUILTINS[name];
+      if (fallback) return fallback(name);
+      return undefined;
+    }
+    function bindPattern(pat, val, out) {
+      if (pat.type === 'id') { out[pat.name] = val; return; }
+      if (pat.type === 'arr') {
+        const arr = Array.isArray(val) ? val : [];
+        for (let k = 0; k < pat.items.length; k++) {
+          const p = pat.items[k];
+          if (!p) continue;
+          if (p.type === 'rest') { out[p.name] = arr.slice(k); break; }
+          bindPattern(p, arr[k], out);
+        }
+        return;
+      }
+      if (pat.type === 'obj') {
+        const obj = val || {};
+        for (const p of pat.items) bindPattern(p.pat, obj[p.key], out);
+      }
+    }
+    function parseParamPat() {
+      skipWs();
+      if (src[i] === '.' && src.slice(i, i + 3) === '...') {
+        i += 3; skipWs();
+        if (!isIdStart(src[i])) throw new Error('not rest param');
+        return { type: 'rest', name: readIdent() };
+      }
+      if (src[i] === '[') {
+        i++;
+        const items = [];
+        for (;;) {
+          skipWs();
+          if (src[i] === ']') { i++; break; }
+          if (src[i] === ',') { items.push(null); i++; continue; }
+          items.push(parseParamPat());
+          skipWs();
+          if (src[i] === '=') { i++; parseAssign(null, true); skipWs(); }
+          if (src[i] === ',') { i++; continue; }
+          if (src[i] === ']') continue;
+          throw new Error('not arr param');
+        }
+        return { type: 'arr', items };
+      }
+      if (src[i] === '{') {
+        i++;
+        const items = [];
+        for (;;) {
+          skipWs();
+          if (src[i] === '}') { i++; break; }
+          if (!isIdStart(src[i])) throw new Error('not obj param');
+          const key = readIdent();
+          skipWs();
+          let pat = { type: 'id', name: key };
+          if (src[i] === ':') { i++; pat = parseParamPat(); skipWs(); }
+          if (src[i] === '=') { i++; parseAssign(null, true); skipWs(); }
+          items.push({ key, pat });
+          if (src[i] === ',') { i++; continue; }
+          if (src[i] === '}') continue;
+          throw new Error('not obj param');
+        }
+        return { type: 'obj', items };
+      }
+      if (!isIdStart(src[i])) throw new Error('not param');
+      return { type: 'id', name: readIdent() };
+    }
+    function tryArrowParams() {
+      const saved = i;
+      skipWs();
+      if (isIdStart(src[i])) {
+        const id = readIdent();
+        if (id === 'true' || id === 'false' || id === 'null' || id === 'void' || id === 'typeof' || id === 'new' || id === 'function') {
+          i = saved; return null;
+        }
+        skipWs();
+        if (src[i] === '=' && src[i + 1] === '>') { i += 2; return [{ type: 'id', name: id }]; }
+        i = saved; return null;
+      }
+      if (src[i] === '(') {
+        try {
+          i++;
+          const params = [];
+          for (;;) {
+            skipWs();
+            if (src[i] === ')') { i++; break; }
+            params.push(parseParamPat());
+            skipWs();
+            if (src[i] === '=') { i++; parseAssign(null, true); skipWs(); }
+            if (src[i] === ',') { i++; continue; }
+            if (src[i] === ')') { i++; break; }
+            i = saved; return null;
+          }
+          skipWs();
+          if (src[i] === '=' && src[i + 1] === '>') { i += 2; return params; }
+        } catch {}
+        i = saved; return null;
+      }
+      return null;
+    }
+    function makeArrow(params, scope, dry) {
+      skipWs();
+      if (src[i] === '{') { skipBalanced('{', '}'); return () => undefined; }
+      const bodyStart = i;
+      parseAssign(scope, true);
+      const bodySlice = src.slice(bodyStart, i);
+      if (dry) return null;
+      return (...args) => {
+        const child = Object.create(scope || null);
+        for (let k = 0; k < params.length; k++) {
+          if (params[k].type === 'rest') { child[params[k].name] = args.slice(k); break; }
+          bindPattern(params[k], args[k], child);
+        }
+        return cspEval(bodySlice, child, fallback);
+      };
+    }
+    function parseObject(scope, dry) {
+      i++;
+      const obj = dry ? null : {};
+      for (;;) {
+        skipWs();
+        if (src[i] === '}') { i++; return obj; }
+        if (src[i] === '.' && src.slice(i, i + 3) === '...') {
+          i += 3;
+          const val = parseAssign(scope, dry);
+          if (!dry && val && typeof val === 'object') Object.assign(obj, val);
+        } else {
+          let key, isGetter = false;
+          if (src[i] === '"' || src[i] === "'") key = readString(src[i]);
+          else if (src[i] === '[') {
+            i++; key = parseExpr(scope, dry); skipWs();
+            if (src[i] !== ']') throw new Error('expected ] in computed key at ' + i);
+            i++;
+          } else if (isDigit(src[i]) || (src[i] === '.' && isDigit(src[i + 1]))) key = String(readNumber());
+          else if (isIdStart(src[i])) {
+            key = readIdent(); skipWs();
+            if ((key === 'get' || key === 'set') && (isIdStart(src[i]) || src[i] === '"' || src[i] === "'" || src[i] === '[')) {
+              isGetter = true;
+              if (src[i] === '"' || src[i] === "'") readString(src[i]);
+              else if (src[i] === '[') skipBalanced('[', ']');
+              else readIdent();
+              skipWs(); if (src[i] === '(') skipBalanced('(', ')');
+              skipWs(); if (src[i] === '{') skipBalanced('{', '}');
+            }
+          } else throw new Error('unexpected token in object at ' + i);
+          if (!isGetter) {
+            skipWs();
+            if (src[i] === '(') {
+              skipBalanced('(', ')'); skipWs(); if (src[i] === '{') skipBalanced('{', '}');
+            } else if (src[i] === ':') {
+              i++;
+              const val = parseAssign(scope, dry);
+              if (!dry) obj[key] = val;
+            } else {
+              if (!dry) obj[key] = lookup(key, scope);
+            }
+          }
+        }
+        skipWs();
+        if (src[i] === ',') { i++; continue; }
+        if (src[i] === '}') continue;
+        throw new Error('expected , or } in object at ' + i);
+      }
+    }
+    function parseArray(scope, dry) {
+      i++;
+      const arr = dry ? null : [];
+      for (;;) {
+        skipWs();
+        if (src[i] === ']') { i++; return arr; }
+        if (src[i] === ',') { if (!dry) arr.push(undefined); i++; continue; }
+        if (src[i] === '.' && src.slice(i, i + 3) === '...') {
+          i += 3;
+          const val = parseAssign(scope, dry);
+          if (!dry && val && typeof val[Symbol.iterator] === 'function') for (const item of val) arr.push(item);
+        } else {
+          const val = parseAssign(scope, dry);
+          if (!dry) arr.push(val);
+        }
+        skipWs();
+        if (src[i] === ',') { i++; continue; }
+        if (src[i] === ']') continue;
+        throw new Error('expected , or ] in array at ' + i);
+      }
+    }
+    function parseArgList(scope, dry) {
+      const args = [];
+      for (;;) {
+        skipWs();
+        if (src[i] === ')') { i++; return args; }
+        if (src[i] === '.' && src.slice(i, i + 3) === '...') {
+          i += 3;
+          const v = parseAssign(scope, dry);
+          if (!dry && v && typeof v[Symbol.iterator] === 'function') args.push(...v);
+        } else args.push(parseAssign(scope, dry));
+        skipWs();
+        if (src[i] === ',') { i++; continue; }
+        if (src[i] === ')') continue;
+        throw new Error('expected , or ) in args at ' + i);
+      }
+    }
+    function parseMemberOnly(scope, dry) {
+      let val = parsePrimary(scope, dry);
+      for (;;) {
+        skipWs();
+        if (src[i] === '.' && src[i + 1] !== '.') {
+          i++; skipWs(); const prop = readIdent();
+          if (!dry) val = val == null ? undefined : val[prop];
+        } else if (src[i] === '?' && src[i + 1] === '.' && src[i + 2] !== '[' && src[i + 2] !== '(') {
+          i += 2; skipWs(); const prop = readIdent();
+          if (!dry) val = val == null ? undefined : val[prop];
+        } else break;
+      }
+      return val;
+    }
+    function parsePrimary(scope, dry) {
+      skipWs();
+      const arrow = tryArrowParams();
+      if (arrow) return makeArrow(arrow, scope, dry);
+      const c = src[i];
+      if (c === '{') return parseObject(scope, dry);
+      if (c === '[') return parseArray(scope, dry);
+      if (c === '"' || c === "'") return readString(c);
+      if (c === '`') return readTemplate(scope, dry);
+      if (c === '/') return readRegex();
+      if (isDigit(c) || (c === '.' && isDigit(src[i + 1]))) return readNumber();
+      if (c === '(') {
+        i++; const v = parseExpr(scope, dry); skipWs();
+        if (src[i] !== ')') throw new Error('expected ) at ' + i);
+        i++; return v;
+      }
+      if (isIdStart(c)) {
+        const id = readIdent();
+        if (id === 'true') return true;
+        if (id === 'false') return false;
+        if (id === 'null') return null;
+        if (id === 'undefined') return undefined;
+        if (id === 'function') {
+          skipWs(); if (isIdStart(src[i])) readIdent();
+          skipWs(); if (src[i] === '(') skipBalanced('(', ')');
+          skipWs(); if (src[i] === '{') skipBalanced('{', '}');
+          return () => undefined;
+        }
+        if (id === 'new') {
+          skipWs(); const ctor = parseMemberOnly(scope, dry); skipWs();
+          const args = src[i] === '(' ? (i++, parseArgList(scope, dry)) : [];
+          return dry ? undefined : (typeof ctor === 'function' ? new ctor(...args) : undefined);
+        }
+        return dry ? undefined : lookup(id, scope);
+      }
+      throw new Error('unexpected token at ' + i + ': ' + src.slice(i, i + 24));
+    }
+    function parsePostfix(scope, dry) {
+      let val = parsePrimary(scope, dry), thisArg = undefined;
+      for (;;) {
+        skipWs();
+        if (src[i] === '.' && src[i + 1] !== '.') {
+          i++; skipWs(); const prop = readIdent();
+          thisArg = val; if (!dry) val = val == null ? undefined : val[prop];
+        } else if (src[i] === '?' && src[i + 1] === '.') {
+          i += 2; skipWs();
+          if (src[i] === '[') {
+            i++; const k = parseExpr(scope, dry); skipWs();
+            if (src[i] !== ']') throw new Error('expected ] at ' + i);
+            i++; thisArg = val; if (!dry) val = val == null ? undefined : val[k];
+          } else if (src[i] === '(') {
+            i++; const args = parseArgList(scope, dry);
+            if (!dry) val = typeof val === 'function' ? val.apply(thisArg, args) : undefined;
+            thisArg = undefined;
+          } else {
+            const prop = readIdent();
+            thisArg = val; if (!dry) val = val == null ? undefined : val[prop];
+          }
+        } else if (src[i] === '[') {
+          i++; const k = parseExpr(scope, dry); skipWs();
+          if (src[i] !== ']') throw new Error('expected ] at ' + i);
+          i++; thisArg = val; if (!dry) val = val == null ? undefined : val[k];
+        } else if (src[i] === '(') {
+          i++; const args = parseArgList(scope, dry);
+          if (!dry) val = typeof val === 'function' ? val.apply(thisArg, args) : undefined;
+          thisArg = undefined;
+        } else break;
+      }
+      return val;
+    }
+    function parseUnary(scope, dry) {
+      skipWs();
+      const c = src[i];
+      if (c === '!') { i++; const v = parseUnary(scope, dry); return dry ? undefined : !v; }
+      if (c === '-' && src[i + 1] !== '-') { i++; const v = parseUnary(scope, dry); return dry ? undefined : -v; }
+      if (c === '+' && src[i + 1] !== '+') { i++; const v = parseUnary(scope, dry); return dry ? undefined : +v; }
+      if (c === '~') { i++; const v = parseUnary(scope, dry); return dry ? undefined : ~v; }
+      if (src.startsWith('void', i) && !isIdPart(src[i + 4] || '')) { i += 4; parseUnary(scope, dry); return undefined; }
+      if (src.startsWith('typeof', i) && !isIdPart(src[i + 6] || '')) { i += 6; const v = parseUnary(scope, dry); return dry ? undefined : typeof v; }
+      return parsePostfix(scope, dry);
+    }
+    function parsePow(scope, dry) {
+      let left = parseUnary(scope, dry); skipWs();
+      if (src[i] === '*' && src[i + 1] === '*') { i += 2; const right = parsePow(scope, dry); return dry ? undefined : (left ** right); }
+      return left;
+    }
+    function parseMul(scope, dry) {
+      let left = parsePow(scope, dry);
+      for (;;) {
+        skipWs(); const c = src[i];
+        if ((c === '*' && src[i + 1] !== '*') || c === '/' || c === '%') {
+          i++; const right = parsePow(scope, dry);
+          if (!dry) left = c === '*' ? left * right : c === '/' ? left / right : left % right;
+        } else break;
+      }
+      return left;
+    }
+    function parseAdd(scope, dry) {
+      let left = parseMul(scope, dry);
+      for (;;) {
+        skipWs(); const c = src[i];
+        if ((c === '+' && src[i + 1] !== '+') || (c === '-' && src[i + 1] !== '-')) {
+          i++; const right = parseMul(scope, dry);
+          if (!dry) left = c === '+' ? left + right : left - right;
+        } else break;
+      }
+      return left;
+    }
+    function parseRel(scope, dry) {
+      let left = parseAdd(scope, dry);
+      for (;;) {
+        skipWs(); const two = src.slice(i, i + 2);
+        if (two === '<=' || two === '>=') {
+          i += 2; const right = parseAdd(scope, dry);
+          if (!dry) left = two === '<=' ? left <= right : left >= right;
+        } else if (src[i] === '<' || src[i] === '>') {
+          const op = src[i++]; const right = parseAdd(scope, dry);
+          if (!dry) left = op === '<' ? left < right : left > right;
+        } else break;
+      }
+      return left;
+    }
+    function parseEq(scope, dry) {
+      let left = parseRel(scope, dry);
+      for (;;) {
+        skipWs(); const three = src.slice(i, i + 3), two = src.slice(i, i + 2);
+        if (three === '===' || three === '!==') {
+          i += 3; const right = parseRel(scope, dry);
+          if (!dry) left = three === '===' ? left === right : left !== right;
+        } else if (two === '==' || two === '!=') {
+          i += 2; const right = parseRel(scope, dry);
+          if (!dry) left = two === '==' ? left == right : left != right;
+        } else break;
+      }
+      return left;
+    }
+    function parseAnd(scope, dry) {
+      let left = parseEq(scope, dry);
+      for (;;) {
+        skipWs();
+        if (src[i] === '&' && src[i + 1] === '&') {
+          i += 2; const right = parseEq(scope, dry || !left);
+          if (!dry) left = left && right;
+        } else break;
+      }
+      return left;
+    }
+    function parseOr(scope, dry) {
+      let left = parseAnd(scope, dry);
+      for (;;) {
+        skipWs(); const two = src.slice(i, i + 2);
+        if (two === '||' || two === '??') {
+          i += 2; const skipR = dry || (two === '||' ? !!left : left != null);
+          const right = parseAnd(scope, skipR);
+          if (!dry) left = two === '||' ? (left || right) : (left ?? right);
+        } else break;
+      }
+      return left;
+    }
+    function parseAssign(scope, dry) {
+      let cond = parseOr(scope, dry); skipWs();
+      if (src[i] === '?' && src[i + 1] !== '.' && src[i + 1] !== '?') {
+        i++; const a = parseAssign(scope, dry || !cond); skipWs();
+        if (src[i] !== ':') throw new Error('expected : in ternary at ' + i);
+        i++; const b = parseAssign(scope, dry || !!cond);
+        return dry ? undefined : (cond ? a : b);
+      }
+      return cond;
+    }
+    function parseExpr(scope, dry) {
+      let v = parseAssign(scope, dry);
+      for (;;) { skipWs(); if (src[i] === ',') { i++; v = parseAssign(scope, dry); } else break; }
+      return v;
+    }
+    return parseExpr(env, false);
+  }
+  const evalLit = (lit, stub = {}, ns = 'a') => cspEval(lit, ns && ns !== 'a' ? { a: stub, [ns]: stub } : { a: stub });
   const JS_GLOBALS = new Set(['Infinity', 'NaN', 'undefined', 'Math', 'JSON', 'Object', 'Array',
     'String', 'Number', 'Boolean', 'Date', 'Symbol', 'parseInt', 'parseFloat', 'isNaN',
     'isFinite', 'RegExp', 'Map', 'Set', 'BigInt', 'Promise', 'Error', 'console']);
   function evalSandbox(lit, defaults = {}) {
-    const scope = new Proxy(defaults, {
-      has: (t, k) => typeof k === 'string' && !JS_GLOBALS.has(k) && !(k in t),
-      get: (t, k) => {
-        if (k === Symbol.unscopables) return undefined;
-        if (k in t) return t[k];
-        return (...args) => ({ cond: { kind: 'door', key: String(args[0] ?? k) } });
-      }
-    });
-    return new Function('__scope', 'with (__scope) { return (' + lit + '); }')(scope);
+    return cspEval(lit, defaults, k => (...args) => ({ cond: { kind: 'door', key: String(args[0] ?? k) } }));
   }
   const rxId = n => String(n).replace(/[$.*+?^{}()|[\]\\]/g, '\\$&');
   function defLiterals(src, name, open) {
@@ -402,7 +911,21 @@
       const placesAt = decl(names[2]);
       const catAt = body.search(new RegExp('const\\s+' + rxId(names[1]) + '\\s*=\\s*\\{'));
       const placesDecl = body.search(new RegExp('const\\s+' + rxId(names[2]) + '\\s*=\\s*\\{'));
-      const full = evalSandbox('(function(){' + body.slice(catAt, placesDecl) + '\nreturn ' + names[1] + ';})()');
+      const scChunk = body.slice(catAt, placesDecl);
+      const firstBrace = scChunk.indexOf('{');
+      const full = evalLit(literalAt(scChunk, firstBrace), {}, NS) || {};
+      const assignRe = new RegExp('(?:^|[;,\\s])' + rxId(names[1]) + '\\s*\\[([^\\]]+)\\]\\s*=\\s*\\{', 'g');
+      for (const m of scChunk.matchAll(assignRe)) {
+        try {
+          const k = evalLit(m[1], {}, NS);
+          const v = evalLit(literalAt(scChunk, m.index + m[0].length - 1), {}, NS);
+          if (k != null && v) full[k] = v;
+        } catch {}
+      }
+      const oaRe = new RegExp('Object\\.assign\\(\\s*' + rxId(names[1]) + '\\s*,\\s*\\{', 'g');
+      for (const m of scChunk.matchAll(oaRe)) {
+        try { Object.assign(full, evalLit(literalAt(scChunk, m.index + m[0].length - 1), {}, NS) || {}); } catch {}
+      }
       const catalog = {};
       for (const [k, v] of Object.entries(full || {})) if (v && v.src) catalog[k] = v.src;
       if (!catalog[1] || !catalog[50] || Object.keys(catalog).length < 100) throw new Error('catalog 数据不合理');
@@ -746,12 +1269,8 @@
     };
     const readRows = (lit, at = src.length) => {
       bindConds(lit, at);
-      const scope = new Proxy({ a: stub, [ns]: stub }, {
-        has: (t, k) => typeof k === 'string' && !JS_GLOBALS.has(k),
-        get: (t, k) => (k === Symbol.unscopables ? undefined : (k in t ? t[k] : condDefs.get(k) || STUB)),
-      });
-      try { return new Function('__scope', 'with (__scope) { return (' + lit + '); }')(scope); }
-      catch { return evalSandbox(lit); }
+      try { return cspEval(lit, { a: stub, [ns]: stub }, k => condDefs.get(k) || STUB); }
+      catch { return evalSandbox(lit, { a: stub, [ns]: stub }); }
     };
     const names = moduleNames(src, 'LegendZones', ns);
     let zones = null, via = '';
@@ -10396,7 +10915,7 @@
         for (let waited = 0; !url && waited < 30000; waited += 250) { await sleep(250); url = bundleUrl(); }
       }
       if (!url) { state.errors = ['游戏 bundle 尚未加载']; log('warn', 'data: the game bundle is not on the page yet'); return; }
-      const cacheKey = 'bundle:v40';
+      const cacheKey = 'bundle:v41';
       const cached = store.get(cacheKey, null);
       let data = null;
       if (cached && cached.url === url) {
