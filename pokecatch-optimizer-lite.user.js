@@ -2,7 +2,7 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.26
+// @version      1.20.9-lite.27
 // @description  精简稳定全能版：支持 GitHub Pages 联网自动检测更新与一键更新；将进阶仪表盘整合进「🧰 全能挂机与日常助手」6页签统一面板；道具刷取支持「🧬 基格尔德细胞(100)」「👻 花岩怪灵魂(108)+夜晚灵魂之塔抓花岩怪」一键截断循环；清晰超级石中心（中文石名+超级形态+精确开放时间+搜索筛选+单击开打/开刷/排队列）；内置统一优先级总控调度器、地下/孵蛋/伙伴/树果自动化、糖果工厂与方块Boss优化器。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.26';
+  const SCRIPT_VER = '1.20.9-lite.27';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -10542,11 +10542,11 @@
     sets.insertAdjacentElement('afterend', btn);
   }
   const PICK_RUNS = 200;
-  function pickRosterCands(uids, level) {
+  function pickRosterCands(uids, level, extraOpts = {}) {
     const save = readSave();
     if (!save || !state.engine || !state.data || !uids.length) return { save, cands: [] };
     const cands = projectCandidates(state.engine, state.data, save, level,
-      { anyRegion: true, branches: false, only: uids, realLevel: true, linkStash: false });
+      { anyRegion: true, branches: false, only: uids, realLevel: true, linkStash: false, ...extraOpts });
     const got = new Set(cands.map(c => String(c.mon.uid)));
     return { save, cands, left: uids.filter(u => !got.has(u))
       .map(u => { const m = monByUid(save, u); return m ? displayName(m.id) : '已不在电脑里'; }) };
@@ -10560,7 +10560,11 @@
     }
     const uids = pickerTeamUids(ctx.teamKey).map(String);
     const cap = state.data.cfg?.MAX_LEVEL ?? 100;
-    const { save, cands: raw, left = [] } = pickRosterCands(uids, ctx.tier ? cap : (ctx.zone.level ?? cap));
+    const effTier = (ctx.zone?.mega && !ctx.tier) ? 1 : (+ctx.tier || 0);
+    const { save, cands: raw, left = [] } = pickRosterCands(
+      uids, effTier ? cap : (ctx.zone.level ?? cap),
+      { eliteTier: effTier, noHpBoost: !ctx.zone?.mch }
+    );
     const cands = raw.map(c => ({ ...c, hpCur: c.hp }));
     const o = cands.length ? legendOdds(ctx.zone, ctx.tier, cands, state.engine, state.data, save, PICK_RUNS) : null;
     const so = cands.length && ctx.mraid
@@ -11622,7 +11626,8 @@
   async function searchChapterTeam(save, info, cap, budgetMs, planOverride = null) {
     const plan = planOverride || chapterPlan(state.data, save);
     if (!plan.some(p => p.kind === 'battle')) return { error: '本章没有战斗' };
-    let cands = projectCandidates(state.engine, state.data, save, cap, { branches: false });
+    const eliteTier = save.adv?.league ? (+save.adv.league.tier || 1) : 0;
+    let cands = projectCandidates(state.engine, state.data, save, cap, { branches: false, ...(eliteTier ? { eliteTier } : {}) });
     if (!cands.length) return { error: '电脑中未找到候选宝可梦' };
     if (state.fixOnlyHighLv) {
       const minLv = Math.min(cap, state.fixMinLv || 90);
@@ -11745,8 +11750,10 @@
       if (!sp) { dropped.push(name + '（无图鉴数据）'); continue; }
       if (away.has(m.uid)) { dropped.push(name + '（在外）'); continue; }
       if (!canJoinTeam(save, m)) { dropped.push(name + '（连接地区限制）'); continue; }
+      const leagueTier = save.adv?.league ? (+save.adv.league.tier || 1) : 0;
+      const effRank = leagueTier > 0 ? fightRankOf(m.rank, leagueTier, data.cfg) : (m.rank || 0);
       const base = { id: sp.id, shiny: m.shiny, status: m.status, types: sp.types, owned: true,
-        ...(m.rank > 0 ? { rank: m.rank } : {}), ...(m.taste ? { taste: m.taste } : {}),
+        ...(effRank > 0 ? { rank: effRank } : {}), ...(m.taste ? { taste: m.taste } : {}),
         ...(m.ban?.length ? { ban: m.ban } : {}),
         ...(typeof m.statMult === 'number' && m.statMult !== 1 ? { statMult: m.statMult } : {}),
         ...(m.hpMult ? { hpMult: m.hpMult } : {}) };
@@ -12665,7 +12672,7 @@
       if (!uids.length) { state.errors = ['请先把宝可梦拖进上方的精英联盟队伍槽位']; state.busy = false; refreshUi(); return; }
       const cap = state.data.cfg?.MAX_LEVEL ?? 100;
       const plan = eliteLeaguePlan(state.data, ctx.regionKey, ctx.tier);
-      const { cands, left } = pickRosterCands(uids, cap);
+      const { cands, left } = pickRosterCands(uids, cap, { eliteTier: ctx.tier });
       if (!cands.length) { state.errors = ['选中的宝可梦无法参战']; state.busy = false; refreshUi(); return; }
       const sim = simulateChapter(cands, plan, cap, PICK_RUNS);
       state.elPickSim = { ...sim, runs: PICK_RUNS, plan, key: ctx.regionKey + ':' + ctx.tier, count: cands.length, left: left || [], at: Date.now() };
