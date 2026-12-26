@@ -2,7 +2,7 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.24
+// @version      1.20.9-lite.25
 // @description  精简稳定全能版：支持 GitHub Pages 联网自动检测更新与一键更新；将进阶仪表盘整合进「🧰 全能挂机与日常助手」6页签统一面板；道具刷取支持「🧬 基格尔德细胞(100)」「👻 花岩怪灵魂(108)+夜晚灵魂之塔抓花岩怪」一键截断循环；清晰超级石中心（中文石名+超级形态+精确开放时间+搜索筛选+单击开打/开刷/排队列）；内置统一优先级总控调度器、地下/孵蛋/伙伴/树果自动化、糖果工厂与方块Boss优化器。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.24';
+  const SCRIPT_VER = '1.20.9-lite.25';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -1101,7 +1101,10 @@
         SOULS: cfg.SOULS || null,
         CELLS: cfg.CELLS || null,
         PACE: cfg.PACE || null,
-        WORLDBOSS: cfg.WORLDBOSS || null
+        WORLDBOSS: cfg.WORLDBOSS || null,
+        BLOC_BOSS: cfg.BLOC_BOSS || null,
+        CANDY_RUN: cfg.CANDY_RUN || null,
+        BUFF_TOPUP: cfg.BUFF_TOPUP ?? 5
       }
     };
   }
@@ -1499,10 +1502,22 @@
       statCache.set(mon, { id: mon.id, lv: mon.level, sh: mon.shiny, sm: mon.statMult, rk: mon.rank, ts: mon.taste, v });
       return v;
     };
+    const tasteSigCache = new WeakMap();
+    const tasteSigOf = ts => {
+      if (!ts) return '';
+      let hit = tasteSigCache.get(ts);
+      if (hit !== undefined) return hit;
+      const u = ts.up || {};
+      hit = (ts.h || '') + ':' + (u.atk || 0) + ',' + (u.def || 0) + ',' + (u.spa || 0) + ',' + (u.spd || 0) + ',' + (u.spe || 0);
+      tasteSigCache.set(ts, hit);
+      return hit;
+    };
     const statSig = mon => {
       const sm = mon.statMult;
-      return (sm && typeof sm === 'object' ? Object.values(sm).map(x => Math.round(x * 1000)).join(',') : (sm || ''))
-        + '|' + (mon.rank || 0) + '|' + (mon.taste ? JSON.stringify(mon.taste) : '');
+      const smStr = sm ? (typeof sm === 'object'
+        ? (Math.round((sm.hp ?? 1) * 1000) + ',' + Math.round((sm.atk ?? 1) * 1000) + ',' + Math.round((sm.def ?? 1) * 1000) + ',' + Math.round((sm.spa ?? 1) * 1000) + ',' + Math.round((sm.spd ?? 1) * 1000) + ',' + Math.round((sm.spe ?? 1) * 1000))
+        : Math.round(sm * 1000)) : '';
+      return smStr + '|' + (mon.rank || 0) + '|' + tasteSigOf(mon.taste);
     };
     const maxHp = mon => {
       const s = statsOf(mon);
@@ -1511,6 +1526,51 @@
       return Math.floor(s.hp * scale * (mon.noHpBoost ? 1 : cfg.HP_BOOST) * (mon.hpMult || 1));
     };
     const moveCache = new Map();
+    const compiledCache = new Map();
+    const blSet = new Set(cfg.MOVE_BLACKLIST || []);
+    const compiledMoves = mon => {
+      const ban = mon.ban;
+      const banSig = ban?.length ? '|' + ban.join(',') : '';
+      const ck = mon.id + '|' + mon.level + banSig;
+      let hit = compiledCache.get(ck);
+      if (hit) return hit;
+      if (compiledCache.size > 8000) compiledCache.clear();
+      const sp = species[mon.id];
+      const spTypes = sp?.types || [];
+      const all = learnAll.learnAll[mon.id] || [];
+      const build = useBan => {
+        const dmg = [], st = [];
+        const banSet = useBan && ban?.length ? new Set(ban) : null;
+        for (let i = 0; i < all.length; i++) {
+          const lv = all[i][0], key = all[i][1];
+          if (lv > mon.level) continue;
+          if (banSet && banSet.has(key)) continue;
+          const mv = moves[key];
+          if (!mv) continue;
+          const power = movePower(key, mon);
+          if (power > 0) {
+            if (blSet.has(key)) continue;
+            const acc = moveAcc(key, mon);
+            const mh = cfg.MULTI_HIT?.[key];
+            const basePow = mh != null ? (moves[key]?.power || 0) : power;
+            const minPower = mh == null ? power : (Array.isArray(mh) ? mh[0] : (mh === '2-5' ? 2 * basePow : mh * basePow));
+            dmg.push({
+              key, name: mv.name, type: mv.type, cat: mv.cat, phys: mv.cat === 'phys',
+              power, acc, accFrac: acc / 100, stab: stabOf(spTypes, mv.type),
+              minPower, multi: mh ?? null, basePow,
+            });
+          } else {
+            const smInfo = data.statusMoves?.[key];
+            if (smInfo) st.push({ key, type: mv.type, status: smInfo[0], acc: mv.acc || smInfo[1] || 70 });
+          }
+        }
+        return { dmg, st };
+      };
+      hit = build(true);
+      if (!hit.dmg.length && ban?.length) hit = build(false);
+      compiledCache.set(ck, hit);
+      return hit;
+    };
     const statFx = (mon, stat) => {
       const fx = mon?.status ? cfg.STATUS_FX?.STAT?.[mon.status] : null;
       return fx && fx[0] === stat ? fx[1] : 1;
@@ -1519,34 +1579,31 @@
       const banSig = mon.ban?.length ? '|' + mon.ban.join(',') : '';
       const cacheKey = mon.id + '|' + mon.level + '|' + (mon.shiny ? 1 : 0) + '|' + (mon.status || '') + '|' + defTypes.join(',') + '|' + statSig(mon) + banSig
         + (foe ? '|' + foe.id + '|' + foe.level + '|' + (foe.status || '') + '|' + statSig(foe) : '');
-      if (moveCache.has(cacheKey)) return moveCache.get(cacheKey);
+      const cached = moveCache.get(cacheKey);
+      if (cached !== undefined) return cached;
+      if (moveCache.size > 40000) moveCache.clear();
       const sp = species[mon.id];
       if (!sp) return null;
       const st = statsOf(mon);
       const ds = foe ? statsOf(foe) : null;
-      const ban = mon.ban;
+      const atkP = st.atk * statFx(mon, 'atk'), atkS = st.spa * statFx(mon, 'spa');
+      const defP = ds ? Math.max(1, ds.def * statFx(foe, 'def')) : 1;
+      const defS = ds ? Math.max(1, ds.spd * statFx(foe, 'spd')) : 1;
+      const lvFactor = 2 * mon.level / 5 + 2;
+      const list = compiledMoves(mon).dmg;
       let best = null, bestVal = -1;
-      for (const [lv, key] of learnAll.learnAll[mon.id] || []) {
-        if (lv > mon.level) continue;
-        if (cfg.MOVE_BLACKLIST.includes(key)) continue;
-        if (ban?.length && ban.includes(key)) continue;
-        const mv = moves[key];
-        if (!mv) continue;
-        const power = movePower(key, mon);
-        if (power <= 0) continue;
-        const phys = mv.cat === 'phys';
-        const atkStat = (phys ? st.atk * statFx(mon, 'atk') : st.spa * statFx(mon, 'spa'));
-        const eff = typeEff(mv.type, defTypes);
-        const acc = moveAcc(key, mon) / 100;
-        const stab = stabOf(sp.types, mv.type);
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        const atkStat = m.phys ? atkP : atkS;
+        const eff = typeEff(m.type, defTypes);
         const val = ds
-          ? ((2 * mon.level / 5 + 2) * power * atkStat / Math.max(1, (phys ? ds.def : ds.spd) * statFx(foe, phys ? 'def' : 'spd')) / 50 + 2)
-            * acc * stab * eff
-          : power * acc * stab * eff * atkStat;
-        if (val > bestVal) { bestVal = val; best = { key, name: mv.name, type: mv.type, cat: mv.cat, power, acc: acc * 100 }; }
+          ? (lvFactor * m.power * atkStat / (m.phys ? defP : defS) / 50 + 2) * m.accFrac * m.stab * eff
+          : m.power * m.accFrac * m.stab * eff * atkStat;
+        if (val > bestVal) { bestVal = val; best = m; }
       }
-      moveCache.set(cacheKey, best);
-      return best;
+      const out = best ? { key: best.key, name: best.name, type: best.type, cat: best.cat, power: best.power, acc: best.acc } : null;
+      moveCache.set(cacheKey, out);
+      return out;
     };
     const damage = (att, def, mv, eff) => {
       const A = statsOf(att), D = statsOf(def);
@@ -1587,7 +1644,7 @@
       }
       return best;
     };
-    return { typeEff, statsOf, maxHp, bestMove, damage, movePower, moveAcc, moveDamage, bestDamage, statFx };
+    return { typeEff, statsOf, maxHp, bestMove, damage, movePower, moveAcc, moveDamage, bestDamage, statFx, compiledMoves };
   }
   const regionOf = (data, ch) => data.regions.find(r => r.key === (data.chapters[ch]?.reg || 'kanto')) || null;
   const chaptersOf = (data, key) => data.chapters.map((c, i) => i).filter(i => (data.chapters[i].reg || 'kanto') === key);
@@ -2488,6 +2545,29 @@
     const n = (shiny ? dry?.s : dry?.n) || 0;
     return pityRate(base, n, shiny ? P.SHINY_FROM : P.FROM, shiny ? P.SHINY_STEP : P.STEP);
   }
+  const MRAID_NATURAL_WEATHERS = ['rain', 'snow'];
+  function mraidRoamCoversSlot(data, save, slot) {
+    const X = save?.buffs?.roam;
+    if (!X || (X.side === 'from' && save?.link?.side === 'to')) return false;
+    const slotMs = data?.cfg?.WEATHER?.SLOT_MS ?? 36e5;
+    const t0 = slot * slotMs, t1 = t0 + slotMs;
+    const stackMs = (data?.cfg?.BUFF_STACK ?? 8) * (data?.cfg?.BUFF_MIN ?? 60) * 6e4;
+    const spans = [[X.at ?? ((X.until || 0) - stackMs), X.until || 0]];
+    if (Array.isArray(X.was) && X.was.length >= 2) spans.push(X.was);
+    return spans.some(q => q && q[0] < t1 && q[1] > t0);
+  }
+  function mraidBaseAt(data, save, rd, ch, step, slot) {
+    if (mraidParity(data, rd.key, slot)) return true;
+    if (rd.when && MRAID_NATURAL_WEATHERS.includes(rd.when) && step && ch >= 0) {
+      const slotMs = data?.cfg?.WEATHER?.SLOT_MS ?? 36e5;
+      return weatherAt(data, save, { ch, step }, slot * slotMs) === rd.when;
+    }
+    return false;
+  }
+  function mraidActiveAt(data, save, rd, ch, step, slot) {
+    return mraidBaseAt(data, save, rd, ch, step, slot)
+      || (mraidBaseAt(data, save, rd, ch, step, slot - 1) && mraidRoamCoversSlot(data, save, slot - 1));
+  }
   function megaRaidBoard(data, save, at = Date.now()) {
     const raids = data?.megaRaids || [];
     if (!raids.length) return [];
@@ -2495,7 +2575,8 @@
     const slotMs = W.SLOT_MS ?? 36e5, slot = weatherSlotOf(data, at);
     const inv = save?.mega || {}, winOf = inv.r || {}, shinyOf = inv.s || {}, dryOf = inv.dry || {};
     const ownedPlain = k => (inv.g?.[k] || []).reduce((a, n) => a + (+n || 0), 0) > 0;
-    const sig = [slot, save?.adv?.unlocked ?? -1, (save?.adv?.badges || []).length,
+    const roamUntil = +(save?.buffs?.roam?.until || 0);
+    const sig = [slot, save?.adv?.unlocked ?? -1, (save?.adv?.badges || []).length, roamUntil,
       Object.keys(winOf).map(k => k + ':' + (+winOf[k] || 0)).sort().join(','),
       Object.keys(shinyOf).filter(k => (shinyOf[k] || []).some(n => (+n || 0) > 0)).sort().join(','),
       Object.keys(dryOf).filter(k => dryOf[k]).map(k => k + ':' + (+dryOf[k]?.n || 0) + '/' + (+dryOf[k]?.s || 0)).sort().join(','),
@@ -2506,13 +2587,19 @@
     const chs = data.chapters || [];
     const rows = raids.map(rd => {
       const ch = chs.findIndex(c => (c.reg || 'kanto') === rd.reg && c.name === rd.chapter);
+      const step = ch >= 0 ? (chs[ch]?.steps || []).find(s => (s.kind === 'route' || !rd.when) && (rd.at || []).includes(s.name)) : null;
       const unlocked = ch >= 0 && ch <= (save?.adv?.unlocked ?? -1);
       const got = !!rd.shiny && (shinyOf[rd.key] || []).some(n => (+n || 0) > 0);
       const can = open && unlocked && !got;
-      const live = can && mraidParity(data, rd.key, slot);
+      const live = can && mraidActiveAt(data, save, rd, ch, step, slot);
+      const rowapExt = live && !mraidBaseAt(data, save, rd, ch, step, slot);
+      let extraSlots = 0;
+      if (live) {
+        while (extraSlots < 12 && mraidActiveAt(data, save, rd, ch, step, slot + extraSlots + 1)) extraSlots++;
+      }
       let next = null, day = 0, prev = live;
       for (let k = 1; k <= MRAID_LOOKAHEAD; k++) {
-        const on = can && mraidParity(data, rd.key, slot + k);
+        const on = can && mraidActiveAt(data, save, rd, ch, step, slot + k);
         if (on) day++;
         if (on && !prev && next == null) next = (slot + k) * slotMs;
         prev = on;
@@ -2526,8 +2613,8 @@
         gem: mraidGemOf(MC, rd, dry, side), gemBase: rd.gem ?? MC.GEM, gemShiny: mraidGemOf(MC, rd, dry, true),
         flat: rd.gem != null || !MC.PITY,
         dry, side, shiny: !!rd.shiny, trainer: rd.trainer || null,
-        wins, got, open, unlocked, can, live,
-        until: (slot + 1) * slotMs, next, day,
+        wins, got, open, unlocked, can, live, rowapExt,
+        until: (slot + 1 + extraSlots) * slotMs, next, day,
       };
     }).sort((a, b) => (b.live ? 1 : 0) - (a.live ? 1 : 0)
       || (a.next == null) - (b.next == null) || (a.ch < 0 ? 1e9 : a.ch) - (b.ch < 0 ? 1e9 : b.ch));
@@ -2846,7 +2933,7 @@
     return sure ? 75 : damaging ? 30 : 75;
   };
   const statusOfMv = key => (state.data.statusMoves?.[key] || [])[0];
-  const STATUS_IMMUNE = { burn: ['fire'], poison: ['poison', 'steel'], freeze: ['ice'], paralysis: [], sleep: [], confusion: [] };
+  const STATUS_IMMUNE = { burn: ['fire'], poison: ['poison', 'steel'], freeze: ['ice'], paralysis: ['electric'], sleep: [], confusion: [] };
   const effRaw = (atkType, defTypes) => (defTypes || []).reduce((m, t) => m * (state.chart[atkType]?.[t] ?? 1), 1);
   const canStatus = (def, status) => !(STATUS_IMMUNE[status] || []).some(t => (def.types || []).includes(t));
   const psStat = (mon, stat) => {
@@ -2912,63 +2999,61 @@
   }
   const monLevel = mon => mon.level;
   function simOhko(att, def, dMult) {
+    const list = state.engine.compiledMoves(att).dmg;
     let best = null;
-    for (const [lv, key] of learnOfSim(att)) {
-      if (lv > att.level || state.data.cfg.MOVE_BLACKLIST.includes(key)) continue;
-      const mv = state.data.moves[key];
-      if (!mv) continue;
-      const power = state.engine.movePower(key, att);
-      if (power <= 0) continue;
-      const eff = effRaw(mv.type, def.types);
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      const eff = effRaw(m.type, def.types);
       if (eff === 0) continue;
-      const cand = { key, type: mv.type, cat: mv.cat, power, acc: state.engine.moveAcc(key, att) };
-      const us = simDamage(att, def, { ...cand, power: minPowerOf(key, att) }, eff, false, .85);
+      const us = simDamage(att, def, m.minPower === m.power ? m : { type: m.type, cat: m.cat, power: m.minPower }, eff, false, .85);
       if (us * dMult < def.hp) continue;
-      if (!best || cand.acc > best.acc || (cand.acc === best.acc && power > best.power)) best = cand;
+      if (!best || m.acc > best.acc || (m.acc === best.acc && m.power > best.power)) best = m;
     }
-    return best;
+    return best ? { key: best.key, type: best.type, cat: best.cat, power: best.power, acc: best.acc } : null;
   }
   function simStatusMove(att, def) {
     let found = null;
-    const ban = att.ban;
-    for (const [lv, key] of learnOfSim(att)) {
-      if (lv > att.level) continue;
-      if (ban?.length && ban.includes(key)) continue;
-      if (state.engine.movePower(key, att) > 0) continue;
-      const status = statusOfMv(key);
-      const mv = state.data.moves[key];
-      if (!status || !mv || !canStatus(def, status)) continue;
-      if (def.types?.length && state.engine.typeEff(mv.type, def.types) === 0) continue;
-      found = { key, status, chance: Math.min(mv.acc || 70, statusCap(key)) };
+    const list = state.engine.compiledMoves(att).st;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      if (!canStatus(def, m.status)) continue;
+      if (def.types?.length && effRaw(m.type, def.types) === 0) continue;
+      found = { key: m.key, status: m.status, chance: Math.min(m.acc || 70, statusCap(m.key)) };
     }
     return found;
   }
   function simGeneric(att, foes) {
-    const living = foes.filter(f => f.hp > 0);
-    const sp = state.data.species[att.id];
+    const list = state.engine.compiledMoves(att).dmg;
+    if (!list.length) return null;
     const st = simStats(att);
-    const foeStats = living.map(f => {
+    const atkP = st.atk * psStat(att, 'atk'), atkS = st.spa * psStat(att, 'spa');
+    const lvF = 2 * monLevel(att) / 5 + 2;
+    let fCount = 0;
+    const fTypes = [], fDef = [], fSpd = [];
+    for (let i = 0; i < foes.length; i++) {
+      const f = foes[i];
+      if (f.hp <= 0) continue;
       const d = simStats(f);
-      return { types: f.types, def: d.def * psStat(f, 'def'), spd: d.spd * psStat(f, 'spd') };
-    });
-    let best = null, bestVal = 0, hasAttack = false;
-    for (const [lv, key] of learnOfSim(att)) {
-      if (lv > att.level || state.data.cfg.MOVE_BLACKLIST.includes(key)) continue;
-      const mv = state.data.moves[key];
-      if (!mv) continue;
-      const power = state.engine.movePower(key, att);
-      if (power <= 0) continue;
-      hasAttack = true;
-      const phys = mv.cat === 'phys';
-      const atkStat = phys ? st.atk * psStat(att, 'atk') : st.spa * psStat(att, 'spa');
-      const accTerm = state.engine.moveAcc(key, att) / 100 * stabOf(sp?.types, mv.type);
-      let val = 0;
-      for (const f of foeStats) val += ((2 * monLevel(att) / 5 + 2) * power * atkStat / Math.max(1, phys ? f.def : f.spd) / 50 + 2) * accTerm * effRaw(mv.type, f.types);
-      if (val > bestVal) { bestVal = val; best = key; }
+      fTypes[fCount] = f.types;
+      fDef[fCount] = Math.max(1, d.def * psStat(f, 'def'));
+      fSpd[fCount] = Math.max(1, d.spd * psStat(f, 'spd'));
+      fCount++;
     }
-    if (!best) return hasAttack ? { key: 'struggle', type: 'normal', cat: 'phys', power: state.engine.movePower('struggle', att), acc: 100, typeless: true } : null;
-    const mv = state.data.moves[best];
-    return { key: best, type: mv.type, cat: mv.cat, power: state.engine.movePower(best, att), acc: state.engine.moveAcc(best, att) };
+    let best = null, bestVal = 0;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i];
+      const atkStat = m.phys ? atkP : atkS;
+      const accStab = m.accFrac * m.stab;
+      let val = 0;
+      for (let j = 0; j < fCount; j++) {
+        const eff = effRaw(m.type, fTypes[j]);
+        if (eff === 0) continue;
+        val += (lvF * m.power * atkStat / (m.phys ? fDef[j] : fSpd[j]) / 50 + 2) * accStab * eff;
+      }
+      if (val > bestVal) { bestVal = val; best = m; }
+    }
+    if (!best) return { key: 'struggle', type: 'normal', cat: 'phys', power: state.engine.movePower('struggle', att), acc: 100, typeless: true };
+    return { key: best.key, type: best.type, cat: best.cat, power: best.power, acc: best.acc };
   }
   function simInflict(mon, status) {
     if (mon.status || !canStatus(mon, status)) return false;
@@ -3535,7 +3620,11 @@
     const slots = Math.max(1, Math.min(spec.slots || 1, state.data.cfg.TEAM_SIZE ?? 6));
     const foeSlots = Math.max(1, Math.min(spec.foeSlots || Math.min(slots, 3), foes.length));
     for (const m of [...mons, ...foes]) m.sr = 0;
-    const order = mons => [...mons].sort((a, b) => autoScore(b, foes) - autoScore(a, foes));
+    const order = list => {
+      const sc = new Map();
+      for (let i = 0; i < list.length; i++) sc.set(list[i], autoScore(list[i], foes));
+      return list.slice().sort((a, b) => sc.get(b) - sc.get(a));
+    };
     const queue = order(mons.filter(m => m.hp > 0));
     let active = queue.splice(0, slots);
     let foeActive = foes.slice(0, foeSlots);
@@ -3973,9 +4062,15 @@
     const resist = tier ? (E.RESIST?.[chroma ? 5 : tier] ?? E.RESIST?.[tier] ?? 1) : 1;
     const burst = zone.burst ? data.moves[zone.burst] : null;
     const wxDmg = zone.weather ? (cfg.WEATHER?.TYPES?.[zone.weather]?.damage || null) : null;
-    const wxOf = type => (wxDmg && type && wxDmg[type] != null) ? wxDmg[type] : 1;
+    const isNightZone = !!(zone.night || zone.when === 'night' || zone.moon);
+    const nightDmg = isNightZone ? (cfg.NIGHT_DAMAGE || null) : null;
+    const wxOf = type => {
+      const w = (wxDmg && type && wxDmg[type] != null) ? wxDmg[type] : 1;
+      const nt = (nightDmg && type && nightDmg[type] != null) ? nightDmg[type] : 1;
+      return w * nt;
+    };
     const memo = (eng.hitMemo ||= new Map());
-    const zoneKey = zone.id + '|' + (zone.dmgMult ?? 1) + '|' + (rank || 0) + '|' + (zone.shiny ? 's' : '') + '|' + (zone.weather || '');
+    const zoneKey = zone.id + '|' + (zone.dmgMult ?? 1) + '|' + (rank || 0) + '|' + (zone.shiny ? 's' : '') + '|' + (zone.weather || '') + '|' + (isNightZone ? 'n' : '');
     const perZone = memo.get(zoneKey) || memo.set(zoneKey, new WeakMap()).get(zoneKey);
     const statMul = (cat, st) => {
       if (!st) return 1;
@@ -4060,20 +4155,18 @@
   }
   function legendStatusBase(c, boss, tier, eng, data) {
     const cfg = data.cfg;
-    if (!cfg.BOSS_STATUS) return { land: {}, dotP: 0, paraP: 0, poisonUp: 0, burnUp: 0, sm: null, sec: null };
-    if (!canStatus(boss.mon, 'poison') && !canStatus(boss.mon, 'burn')) {
-      return { land: {}, dotP: 0, paraP: 0, poisonUp: 0, burnUp: 0, sm: null, sec: null };
-    }
-    const canLand = { poison: 0, burn: 0, paralysis: 0 };
+    if (!cfg.BOSS_STATUS) return { land: {}, dotP: 0, paraP: 0, lockP: 0, poisonUp: 0, burnUp: 0, sm: null, sec: null };
+    const canLand = { poison: 0, burn: 0, paralysis: 0, sleep: 0, freeze: 0 };
     const sm = simStatusMove(c.proj, boss.mon);            // the game's cr(): its status move
     const atk = eng.bestMove(c.proj, boss.types, boss.mon);          // the game's Rt(): its attack
     const res = bossResist(tier);
-    if (sm && sm.status in canLand) canLand[sm.status] += (cfg.STATUS_MOVE_CHANCE ?? .3) * sm.chance / 100;
+    const smRate = sm ? (cfg.STATUS_MOVE_CHANCE ?? .3) : 0;
+    if (sm && sm.status in canLand) canLand[sm.status] += smRate * sm.chance / 100;
     const secRaw = atk && data.statusMoves?.[atk.key];
     let sec = null;
     if (secRaw && secRaw[0] in canLand && canStatus(boss.mon, secRaw[0])) {
       const ch = Math.min(secRaw[1], statusCap(atk.key));
-      canLand[secRaw[0]] += (1 - (cfg.STATUS_MOVE_CHANCE ?? .3)) * (atk.acc / 100) * ch / 100;
+      canLand[secRaw[0]] += (1 - smRate) * (atk.acc / 100) * ch / 100;
       sec = { status: secRaw[0], chance: ch * res };
     }
     for (const k of Object.keys(canLand)) canLand[k] = Math.min(1, canLand[k] * res);
@@ -4085,6 +4178,7 @@
       poisonUp: expect(canLand.poison, dotTurns),
       burnUp: expect(canLand.burn, dotTurns),
       paraP: expect(canLand.paralysis, cfg.STATUS_FX?.PARA_TURNS ?? 3),
+      lockP: expect(canLand.sleep + canLand.freeze, 1.5),
       sm: sm && sm.status in canLand ? { status: sm.status, acc: sm.chance * res } : null,
       sec,
     };
@@ -4149,30 +4243,41 @@
     return { dot, blunt, status: active };
   }
   function legendPrep(team, boss, tier, eng, data) {
-    const lz = data.cfg.LEGEND_ZONE || {};
+    const cfg = data.cfg;
+    const lz = cfg.LEGEND_ZONE || {};
     const dm = boss.zone?.dmgMult ?? 1;
     const pk = boss.powerKnob || 1;
-    const counterK = (lz.COUNTER ?? .3) * pk;
-    const burstK = (lz.BURST ?? 1) * pk;
+    const staticDmg = boss.zone?.mch ? (cfg.ENEMY_DAMAGE?.wild ?? 0.85) : (cfg.ENEMY_DAMAGE?.static ?? 1);
+    const counterK = (lz.COUNTER ?? .3) * pk * staticDmg;
+    const burstK = (lz.BURST ?? 1) * pk * staticDmg;
     const aoeK = dm * pk;
     return team.map(c => {
       const mv = eng.bestMove(c.proj, boss.types, boss.mon);
       const wx = mv ? boss.wxOf(mv.type) : 1;
-      const base = mv ? eng.damage(c.proj, boss.mon, mv, eng.typeEff(mv.type, boss.types)) * wx : 0;
+      const eff = mv ? eng.typeEff(mv.type, boss.types) : 0;
+      const base = mv ? eng.damage(c.proj, boss.mon, mv, eff) * wx : 0;
+      const mh = mv ? (cfg.MULTI_HIT?.[mv.key] ?? null) : null;
+      let multiScale = null;
+      if (mh != null && base > 0) {
+        const totalPow = mv.power || 1;
+        if (Array.isArray(mh)) multiScale = mh.map(p => (base / 0.925) * (p / totalPow));
+        else if (mh === '2-5') multiScale = { kind: '2-5', perHit: (base / 0.925) * ((data.moves[mv.key]?.power || 0) / totalPow) };
+        else if (typeof mh === 'number' && mh > 1) multiScale = { kind: 'fixed', n: mh, perHit: (base / 0.925) / mh };
+      }
       const rh = boss.rawHit(c.proj);
       const toRaw = (val, acc) => (val > 0 && acc > 0) ? (val / (0.925 * (acc / 100))) : 0;
       const st = eng.statsOf(c.proj);
       const plan = legendStatusPlan(c, boss, tier, eng, data);
       const targetTypes = data.species[c.proj.id]?.types || c.proj.types || [];
       const aoeByMv = (boss.aoePool || []).map(bmv => {
-        const eff = eng.typeEff(bmv.type, targetTypes);
-        if (eff === 0) return 0;
-        const d = eng.damage(boss.mon, c.proj, bmv, eff) * boss.wxOf(bmv.type);
+        const e2 = eng.typeEff(bmv.type, targetTypes);
+        if (e2 === 0) return 0;
+        const d = eng.damage(boss.mon, c.proj, bmv, e2) * boss.wxOf(bmv.type);
         return (d / 0.925) * aoeK;
       });
       return {
         c, hp: c.hpCur != null ? c.hpCur : c.hp, spe: st?.spe ?? 100,
-        base, atkRaw: base / 0.925, acc: mv ? mv.acc / 100 : 0, acc100: mv ? mv.acc : 0,
+        base, atkRaw: base / 0.925, atkType: mv?.type || null, multiScale, acc: mv ? mv.acc / 100 : 0, acc100: mv ? mv.acc : 0,
         aoeRaw: toRaw(rh.main, rh.mainAcc) * aoeK, aoeCat: rh.mainCat, aoeAcc: rh.mainAcc, aoeByMv,
         ctrRaw: toRaw(rh.c, rh.cAcc) * counterK, ctrCat: rh.cCat, ctrAcc: rh.cAcc,
         bstRaw: toRaw(rh.b, rh.bAcc) * burstK, bstCat: rh.bCat, bstAcc: rh.bAcc,
@@ -4180,140 +4285,277 @@
       };
     });
   }
+  // 零 GC 高速版神兽/精英/超级团战单场战斗模拟（完整对齐 v0.6.332：含睡眠/冰冻 LOCK_MAX+LOCK_CD+FADE、麻痹衰减、RAGE_TEAM、连击与夜间增伤）
   function legendFightOnce(team, boss, tier, eng, data, prep = legendPrep(team, boss, tier, eng, data)) {
     const cfg = data.cfg;
     const bs = cfg.BOSS_STATUS || {};
-    const alive = prep.map(p => ({ p, hp: p.hp, pity: false }));
-    const tick = Math.round(boss.hp / bossHurt(cfg, tier));
+    const mLen = prep.length;
+    if (!mLen) return { win: false, rounds: 0, bossHpLeft: boss.hp, survFrac: 0 };
+    const hpArr = new Float64Array(mLen);
+    const pityArr = new Uint8Array(mLen);
+    const activeIdx = new Int8Array(mLen);
+    let maxHpTotal = 0;
+    for (let i = 0; i < mLen; i++) {
+      hpArr[i] = prep[i].hp;
+      activeIdx[i] = i;
+      maxHpTotal += prep[i].hp;
+    }
+    let aliveN = mLen;
+    const tick = Math.max(1, Math.floor(boss.hp / bossHurt(cfg, tier)));
     const rageMax = cfg.LEGEND_ZONE?.RAGE ?? 8;
+    const rageStep = (cfg.LEGEND_ZONE?.RAGE_TEAM !== false) ? ((cfg.TEAM_SIZE ?? 6) / mLen) : 1;
     const statusMoveChance = cfg.STATUS_MOVE_CHANCE ?? .3;
     const dotTurns = bs.DOT_TURNS ?? 4;
-    const paraTurns = cfg.STATUS_FX?.PARA_TURNS ?? 3;
+    const defaultParaTurns = cfg.STATUS_FX?.PARA_TURNS ?? 3;
     const paraBlock = bs.PARA_BLOCK ?? .2;
+    const lockMax = bs.LOCK_MAX ?? 2;
+    const lockCdSet = (bs.LOCK_CD ?? 2) + 1;
+    const fadeMap = bs.FADE || { sleep: [2, 1], freeze: [2, 1], paralysis: [3, 2, 1] };
+    const fullParaChance = cfg.FULL_PARA_CHANCE ?? .25;
+    const thawChance = cfg.THAW_CHANCE ?? .2;
     const critChance = cfg.CRIT_CHANCE ?? (1 / 24);
     const critMult = cfg.CRIT_MULT ?? 1.5;
     const srStep = cfg.STATUS_RESIST?.STEP ?? .6;
     const srFloor = cfg.STATUS_RESIST?.FLOOR ?? .25;
+    const mhOdds = cfg.MULTI_HIT_ODDS || [0.35, 0.35, 0.15, 0.15];
+    const pool = boss.aoePool;
+    const poolLen = pool ? pool.length : 0;
+    const orderIdx = new Int8Array(mLen + 1); // -1 = boss, >=0 = prep index
+    const orderKey = new Float64Array(mLen + 1);
     let bossHp = boss.hp, rounds = 0, rage = 0;
-    let bStatus = null, bBit = 0, paraHits = 0;
-    const bPity = { miss: false };
-    const rollHit = (raw, acc100, pityObj) => {
+    let bStatus = null, bBit = 0, bLost = 0, bSleep = 0, bStCap = 99, bLockCd = 0;
+    let srHits = 0; // shared STATUS_RESIST counter on boss (sleep/freeze/paralysis)
+    let bPityMiss = false;
+    const clearLock = () => { bStatus = null; bBit = 0; bLost = 0; bSleep = 0; bStCap = 99; bLockCd = lockCdSet; };
+    const tryInflictBoss = (stName, chance100) => {
+      if (bStatus) return false;
+      const isLock = stName === 'sleep' || stName === 'freeze';
+      if (isLock && bLockCd > 0) return false;
+      const resists = isLock || stName === 'paralysis';
+      const decay = resists ? Math.max(srFloor, Math.pow(srStep, srHits)) : 1;
+      if (rnd() * 100 >= chance100 * decay) return false;
+      bStatus = stName; bBit = 0; bLost = 0;
+      if (resists) {
+        srHits++;
+        const fArr = fadeMap[stName];
+        bStCap = fArr?.length ? fArr[Math.min(srHits, fArr.length) - 1] : (stName === 'paralysis' ? defaultParaTurns : lockMax);
+        if (stName === 'sleep') bSleep = 1 + Math.floor(rnd() * bStCap);
+      } else {
+        bStCap = 99;
+      }
+      return true;
+    };
+    const rollOne = (raw, acc100, isBoss, slotIdx) => {
       if (raw <= 0) return 0;
-      if (pityObj.miss) pityObj.miss = false;
-      else if (acc100 < 100 && rnd() * 100 > acc100) { pityObj.miss = true; return 0; }
+      if (isBoss) {
+        if (bPityMiss) bPityMiss = false;
+        else if (acc100 < 100 && rnd() * 100 > acc100) { bPityMiss = true; return 0; }
+      } else {
+        if (pityArr[slotIdx]) pityArr[slotIdx] = 0;
+        else if (acc100 < 100 && rnd() * 100 > acc100) { pityArr[slotIdx] = 1; return 0; }
+      }
       let d = raw * (0.85 + rnd() * 0.15);
       if (rnd() < critChance) d *= critMult;
       return Math.max(1, Math.round(d));
     };
-    while (bossHp > 0 && alive.length && rounds < 200) {
+    const rollAllyAtk = (p, slotIdx) => {
+      if (p.atkRaw <= 0) return 0;
+      if (pityArr[slotIdx]) pityArr[slotIdx] = 0;
+      else if (p.acc100 < 100 && rnd() * 100 > p.acc100) { pityArr[slotIdx] = 1; return 0; }
+      const ms = p.multiScale;
+      if (!ms) {
+        let d = p.atkRaw * (0.85 + rnd() * 0.15);
+        if (rnd() < critChance) d *= critMult;
+        return Math.max(1, Math.round(d));
+      }
+      let sum = 0;
+      if (Array.isArray(ms)) {
+        for (let k = 0; k < ms.length; k++) {
+          let d = ms[k] * (0.85 + rnd() * 0.15);
+          if (rnd() < critChance) d *= critMult;
+          sum += Math.max(1, Math.round(d));
+        }
+      } else if (ms.kind === '2-5') {
+        let w = rnd(), hits = 2;
+        for (let g = 0; g < mhOdds.length && (w -= mhOdds[g]) > 0; g++) hits = g + 3;
+        for (let k = 0; k < hits; k++) {
+          let d = ms.perHit * (0.85 + rnd() * 0.15);
+          if (rnd() < critChance) d *= critMult;
+          sum += Math.max(1, Math.round(d));
+        }
+      } else {
+        for (let k = 0; k < ms.n; k++) {
+          let d = ms.perHit * (0.85 + rnd() * 0.15);
+          if (rnd() < critChance) d *= critMult;
+          sum += Math.max(1, Math.round(d));
+        }
+      }
+      return sum;
+    };
+    const removeAliveAt = pos => {
+      aliveN--;
+      if (pos < aliveN) activeIdx[pos] = activeIdx[aliveN];
+    };
+    while (bossHp > 0 && aliveN > 0 && rounds < 200) {
       rounds++;
-      // 真实速度排序（Boss + 存活我方）
-      const order = [{ boss: true, spe: boss.spe }];
-      for (let i = 0; i < alive.length; i++) order.push({ boss: false, a: alive[i], spe: alive[i].p.spe });
-      order.sort((x, y) => y.spe - x.spe || (rnd() - 0.5));
-      for (let oi = 0; oi < order.length; oi++) {
-        if (bossHp <= 0 || !alive.length) break;
-        const act = order[oi];
-        if (act.boss) {
-          // Boss 常规回合 AOE（真实 ir()：按当前存活全体总伤择优 1 招，再按存活人数平分）
-          const n = alive.length;
-          if (!(bStatus === 'paralysis' && rnd() < (cfg.FULL_PARA_CHANCE ?? .25))) {
-            const pool = boss.aoePool;
-            if (pool && pool.length) {
+      if (bLockCd > 0) bLockCd--;
+      // 无分配插入排序决定速度顺序（Boss + 存活我方，麻痹速 ×0.25）
+      const oLen = aliveN + 1;
+      orderIdx[0] = -1;
+      orderKey[0] = boss.spe * (bStatus === 'paralysis' ? 0.25 : 1) + rnd() * 0.01;
+      for (let i = 0; i < aliveN; i++) {
+        const si = activeIdx[i];
+        orderIdx[i + 1] = si;
+        orderKey[i + 1] = prep[si].spe + rnd() * 0.01;
+      }
+      for (let i = 1; i < oLen; i++) {
+        const idx = orderIdx[i], key = orderKey[i];
+        let j = i - 1;
+        while (j >= 0 && orderKey[j] < key) {
+          orderIdx[j + 1] = orderIdx[j];
+          orderKey[j + 1] = orderKey[j];
+          j--;
+        }
+        orderIdx[j + 1] = idx;
+        orderKey[j + 1] = key;
+      }
+      for (let oi = 0; oi < oLen; oi++) {
+        if (bossHp <= 0 || aliveN <= 0) break;
+        const who = orderIdx[oi];
+        if (who < 0) {
+          // Boss 行动门控（精确对齐 jn()：sleep/freeze LOCK_MAX+FADE，paralysis 25%）
+          let skip = false;
+          if (bStatus === 'sleep' || bStatus === 'freeze') {
+            const cap = lockMax < bStCap ? lockMax : bStCap;
+            if (bLost < cap && (bStatus === 'sleep' ? bLost < bSleep : rnd() >= thawChance)) {
+              bLost++; skip = true;
+            } else {
+              clearLock();
+            }
+          } else if (bStatus === 'paralysis') {
+            bBit++;
+            if (rnd() < fullParaChance) skip = true;
+          }
+          if (!skip) {
+            const n = aliveN;
+            if (poolLen > 0) {
               let bestMi = 0, bestSum = -1;
-              for (let mi = 0; mi < pool.length; mi++) {
+              for (let mi = 0; mi < poolLen; mi++) {
                 const pm = pool[mi];
                 const mul = boss.statMul(pm.cat, bStatus) * (pm.acc / 100);
                 let s = 0;
-                for (let i = 0; i < n; i++) s += alive[i].p.aoeByMv[mi];
+                for (let i = 0; i < n; i++) s += prep[activeIdx[i]].aoeByMv[mi];
                 if (s * mul > bestSum) { bestSum = s * mul; bestMi = mi; }
               }
               const bm = pool[bestMi];
               const mult = boss.statMul(bm.cat, bStatus);
-              for (let i = alive.length - 1; i >= 0; i--) {
-                const t = alive[i];
-                const raw = t.p.aoeByMv[bestMi];
+              for (let i = aliveN - 1; i >= 0; i--) {
+                const si = activeIdx[i];
+                const raw = prep[si].aoeByMv[bestMi];
                 if (raw <= 0) continue;
-                const d = rollHit((raw / n) * mult, bm.acc, bPity);
-                t.hp -= d;
-                if (t.hp <= 0) alive.splice(i, 1);
+                const d = rollOne((raw / n) * mult, bm.acc, true, 0);
+                hpArr[si] -= d;
+                if (hpArr[si] <= 0) removeAliveAt(i);
               }
             } else {
-              for (let i = alive.length - 1; i >= 0; i--) {
-                const t = alive[i];
-                const mult = boss.statMul(t.p.aoeCat, bStatus);
-                const d = rollHit((t.p.aoeRaw / n) * mult, t.p.aoeAcc, bPity);
-                t.hp -= d;
-                if (t.hp <= 0) alive.splice(i, 1);
+              for (let i = aliveN - 1; i >= 0; i--) {
+                const si = activeIdx[i];
+                const p = prep[si];
+                const mult = boss.statMul(p.aoeCat, bStatus);
+                const d = rollOne((p.aoeRaw / n) * mult, p.aoeAcc, true, 0);
+                hpArr[si] -= d;
+                if (hpArr[si] <= 0) removeAliveAt(i);
               }
             }
           }
-          // 回合末异常扣血/计时
+          // 回合末异常结算（对齐 Mo()）
           if (bStatus === 'poison' || bStatus === 'burn') {
             bossHp -= tick;
             bBit++;
             if (bBit >= dotTurns) { bStatus = null; bBit = 0; }
           } else if (bStatus === 'paralysis') {
-            bBit++;
-            if (bBit >= paraTurns) { bStatus = null; bBit = 0; }
+            const pCap = bStCap < 99 ? bStCap : defaultParaTurns;
+            if (bBit >= pCap) { bStatus = null; bBit = 0; bStCap = 99; }
           }
         } else {
-          const a = act.a;
-          if (a.hp <= 0) continue;
-          const p = a.p;
+          if (hpArr[who] <= 0) continue;
+          const p = prep[who];
           let hitBoss = false;
           const sm = p.plan.sm;
-          if (!bStatus && sm && rnd() < statusMoveChance) {
-            const decay = sm.status === 'paralysis' ? Math.max(srFloor, Math.pow(srStep, paraHits)) : 1;
-            if (rnd() * 100 < sm.acc * decay) {
-              bStatus = sm.status; bBit = 0;
-              if (bStatus === 'paralysis') paraHits++;
-            }
+          if (!bStatus && sm && !(bLockCd > 0 && (sm.status === 'sleep' || sm.status === 'freeze')) && rnd() < statusMoveChance) {
+            tryInflictBoss(sm.status, sm.acc);
           } else if (p.atkRaw > 0) {
-            const allyPity = { miss: a.pity };
-            const d = rollHit(p.atkRaw, p.acc100, allyPity);
-            a.pity = allyPity.miss;
+            const d = rollAllyAtk(p, who);
             if (d > 0) {
               bossHp -= d;
               hitBoss = true;
+              if (bStatus === 'freeze' && p.atkType === 'fire') clearLock();
               const sec = p.plan.sec;
-              if (!bStatus && sec) {
-                const decay = sec.status === 'paralysis' ? Math.max(srFloor, Math.pow(srStep, paraHits)) : 1;
-                if (rnd() * 100 < sec.chance * decay) {
-                  bStatus = sec.status; bBit = 0;
-                  if (bStatus === 'paralysis') paraHits++;
-                }
-              }
+              if (!bStatus && sec) tryInflictBoss(sec.status, sec.chance);
             }
           }
-          if (bossHp <= 0 || !alive.length) break;
-          // 真实 ao()：每次我方命中 Boss 触发怒气 +1（满 rageMax 放全屏爆发，否则随机反击 1 人）
-          if (hitBoss) {
+          if (bossHp <= 0 || aliveN <= 0) break;
+          // 真实 wr()：睡眠/冰冻跳过怒气和反击；麻痹 20% 概率封反击；RAGE_TEAM 按 6/人数 涨怒气
+          if (hitBoss && bStatus !== 'sleep' && bStatus !== 'freeze') {
             if (!(bStatus === 'paralysis' && rnd() < paraBlock)) {
-              rage++;
-              if (rage >= rageMax) {
+              rage = Math.min(rageMax, rage + rageStep);
+              if (rage >= rageMax - 1e-9) {
                 rage = 0;
-                for (let i = alive.length - 1; i >= 0; i--) {
-                  const t = alive[i];
-                  const mult = boss.statMul(t.p.bstCat, bStatus);
-                  const d = rollHit(t.p.bstRaw * mult, t.p.bstAcc, bPity);
-                  t.hp -= d;
-                  if (t.hp <= 0) alive.splice(i, 1);
+                for (let i = aliveN - 1; i >= 0; i--) {
+                  const si = activeIdx[i];
+                  const tp = prep[si];
+                  const mult = boss.statMul(tp.bstCat, bStatus);
+                  const d = rollOne(tp.bstRaw * mult, tp.bstAcc, true, 0);
+                  hpArr[si] -= d;
+                  if (hpArr[si] <= 0) removeAliveAt(i);
                 }
               } else {
-                const idx = Math.floor(rnd() * alive.length);
-                const t = alive[idx];
-                const mult = boss.statMul(t.p.ctrCat, bStatus);
-                const d = rollHit(t.p.ctrRaw * mult, t.p.ctrAcc, bPity);
-                t.hp -= d;
-                if (t.hp <= 0) alive.splice(idx, 1);
+                const pos = Math.floor(rnd() * aliveN);
+                const si = activeIdx[pos];
+                const tp = prep[si];
+                const mult = boss.statMul(tp.ctrCat, bStatus);
+                const d = rollOne(tp.ctrRaw * mult, tp.ctrAcc, true, 0);
+                hpArr[si] -= d;
+                if (hpArr[si] <= 0) removeAliveAt(pos);
               }
             }
           }
         }
       }
     }
-    return { win: bossHp <= 0, rounds };
+    let hpLeftSum = 0;
+    for (let i = 0; i < aliveN; i++) hpLeftSum += Math.max(0, hpArr[activeIdx[i]]);
+    return {
+      win: bossHp <= 0,
+      rounds,
+      bossHpLeft: Math.max(0, bossHp),
+      survFrac: maxHpTotal > 0 ? hpLeftSum / maxHpTotal : 0,
+    };
+  }
+  // CRN 共随机数神兽/精英批量蒙特卡洛评估（极速低方差：同批队伍面对完全一致的随机种子流）
+  function legendEvalCRN(team, zone, tier, eng, data, runs = 40, seedBase = 0x51a7c3) {
+    const boss = legendBoss(zone, tier, team, eng, data);
+    if (!boss || !team.length) return { winRate: 0, avgWinRounds: 999, avgRounds: 999, avgHpFrac: 1, avgSurvFrac: 0, wins: 0, runs };
+    const prep = legendPrep(team, boss, tier, eng, data);
+    let wins = 0, winRoundsSum = 0, roundsSum = 0, hpLeftFracSum = 0, survSum = 0;
+    const prevRnd = simRnd;
+    try {
+      for (let i = 0; i < runs; i++) {
+        simRnd = mulberry32((seedBase + Math.imul(i + 1, 0x9E3779B1)) >>> 0);
+        const r = legendFightOnce(team, boss, tier, eng, data, prep);
+        roundsSum += r.rounds;
+        if (r.win) { wins++; winRoundsSum += r.rounds; survSum += r.survFrac; }
+        else { hpLeftFracSum += r.bossHpLeft / Math.max(1, boss.hp); }
+      }
+    } finally { simRnd = prevRnd; }
+    return {
+      winRate: wins / runs,
+      avgWinRounds: wins ? winRoundsSum / wins : 999,
+      avgRounds: roundsSum / runs,
+      avgHpFrac: (runs - wins) ? hpLeftFracSum / (runs - wins) : 0,
+      avgSurvFrac: wins ? survSum / wins : 0,
+      wins, runs,
+    };
   }
   const SEC_PER_ROUND = 2.5;
   const CAPTURE_SEC = 2.5;
@@ -4441,48 +4683,265 @@
     }
     return chosen;
   }
-  function refineLegendTeam(team, cands, zone, tier, eng, data, budgetMs = 1500) {
+  function scoreLegendCRN(r, goal = state.optGoal || 'smart') {
+    if (!r) return -Infinity;
+    const wr = r.winRate || 0;
+    const spd = Math.max(0, 200 - (r.avgWinRounds || 200));
+    const dmgProg = 1 - (r.avgHpFrac ?? 1);
+    const surv = r.avgSurvFrac || 0;
+    if (goal === 'win') {
+      return wr * 1e6 + (wr >= 0.999 ? spd * 80 + surv * 200 : dmgProg * 1e4 + spd * 4 + surv * 15);
+    }
+    if (goal === 'speed') {
+      return (wr >= 0.94 ? 1e6 : wr * 1e6) + (wr > 0 ? spd * 3500 + wr * 1e4 + surv * 100 : dmgProg * 1e4);
+    }
+    // 默认 🎯 智能稳速：<98% 全力冲最高胜率；>=98% 稳赢前提下冲最少击杀回合
+    if (wr >= 0.98) {
+      return 1e6 + spd * 3000 + wr * 1.5e4 + surv * 200;
+    }
+    return wr * 1e6 + dmgProg * 1e4 + spd * 10 + surv * 25;
+  }
+  function buildLegendDiversePool(cands, partOf, boss, zone, tier, data, maxPool = 52) {
+    const strict = state.fixStrictRules !== false;
+    const usable = cands.filter(c => !strict || !sameBaseAsBoss(c, zone, data));
+    const scored = usable.map(c => ({ c, p: partOf(c) }));
+    const picked = new Set();
+    const out = [];
+    const addTop = (arr, limit) => {
+      let n = 0;
+      for (let i = 0; i < arr.length && n < limit && out.length < maxPool; i++) {
+        const c = arr[i].c;
+        if (picked.has(c.mon.uid)) continue;
+        picked.add(c.mon.uid);
+        out.push(c);
+        n++;
+      }
+    };
+    addTop(scored.slice().sort((a, b) => (b.p.value + b.p.dot) - (a.p.value + a.p.dot)), 26);
+    addTop(scored.filter(x => isMegaSp(x.c.species, data)).sort((a, b) => (b.p.value + b.p.dot) - (a.p.value + a.p.dot)), 10);
+    addTop(scored.filter(x => legendSp(x.c.species)).sort((a, b) => (b.p.value + b.p.dot) - (a.p.value + a.p.dot)), 8);
+    addTop(scored.slice().sort((a, b) => (b.p.dps * Math.min(12, b.p.alive)) - (a.p.dps * Math.min(12, a.p.alive))), 10);
+    addTop(scored.slice().sort((a, b) => (b.p.dot + (b.p.land?.sleep || 0) * boss.hp * 0.2 + (b.p.land?.freeze || 0) * boss.hp * 0.2)
+      - (a.p.dot + (a.p.land?.sleep || 0) * boss.hp * 0.2 + (a.p.land?.freeze || 0) * boss.hp * 0.2)), 8);
+    addTop(scored.slice().sort((a, b) => b.p.alive - a.p.alive), 8);
+    return out;
+  }
+  function fillLegendSeed(anchor, pool, partOf, legal, data, size = 6, mode = 'bal') {
+    const chosen = anchor.slice();
+    const usedUids = new Set(chosen.map(c => c.mon.uid));
+    const usedSp = new Set(chosen.map(c => c.species.id));
+    while (chosen.length < size) {
+      let best = null, bestSc = -Infinity;
+      const curParts = chosen.map(partOf);
+      for (let i = 0; i < pool.length; i++) {
+        const cand = pool[i];
+        if (usedUids.has(cand.mon.uid) || usedSp.has(cand.species.id)) continue;
+        const next = chosen.concat([cand]);
+        if (!legal(next)) continue;
+        let sc;
+        if (mode === 'speed') {
+          const p = partOf(cand);
+          sc = p.dps * Math.min(16, p.alive) + p.dot * 0.15;
+        } else {
+          sc = legendTeamScore(curParts.concat([partOf(cand)]), data);
+        }
+        if (sc > bestSc) { bestSc = sc; best = cand; }
+      }
+      if (!best) break;
+      chosen.push(best);
+      usedUids.add(best.mon.uid);
+      usedSp.add(best.species.id);
+    }
+    return chosen;
+  }
+  // 优化引擎 2.0：多锚点束搜索 + CRN 真实蒙特卡洛逐级淘汰 + 成对 2-Swap（同步换传说+Mega/双弱位）+ 稳赢竞速双目标
+  function refineLegendTeam(team, cands, zone, tier, eng, data, budgetMs = 1500, goal = state.optGoal || 'smart') {
     const boss = legendBoss(zone, tier, team.length ? team : cands.slice(0, 6), eng, data);
-    if (!boss || !team.length) return { team, gain: 0 };
+    if (!boss || !team.length) return { team, gain: 0, evaluated: 0, crn: null, ms: 0 };
+    const started = Date.now();
     const parts = new Map();
     const partOf = c => {
-      if (!parts.has(c)) parts.set(c, legendParts(c, boss, tier, eng, data));
-      return parts.get(c);
+      let v = parts.get(c);
+      if (!v) parts.set(c, v = legendParts(c, boss, tier, eng, data));
+      return v;
     };
-    const pool = cands.slice()
-      .sort((a, b) => (partOf(b).value + partOf(b).dot) - (partOf(a).value + partOf(a).dot))
-      .slice(0, 30);
+    const pool = buildLegendDiversePool(cands, partOf, boss, zone, tier, data, budgetMs >= 900 ? 52 : 36);
     const maxLegends = (tier || zone?.mega || zone?.forceLegCap) ? (data.cfg.ELITE?.LEGENDS ?? 1) : Infinity;
     const strict = state.fixStrictRules !== false;
-    const key = t => t.map(c => c.mon.uid).join('|');
-    const legal = t => new Set(t.map(c => c.species.id)).size === t.length
-      && (maxLegends === Infinity || t.filter(c => legendSp(c.species)).length <= maxLegends)
-      && (!strict || t.filter(c => isMegaSp(c.species, data)).length <= 1)
-      && (!strict || !t.some(c => sameBaseAsBoss(c, zone, data)))
-      && (!strict || !teamApartConflict(t, data));
-    let best = team.slice();
-    let bestScore = evaluateLegendTeam(best, zone, tier, eng, data);
-    const base = bestScore;
-    const seen = new Set([key(best)]);
-    const started = Date.now();
-    while (Date.now() - started < budgetMs) {
-      let improved = false;
-      for (let slot = 0; slot < best.length && Date.now() - started < budgetMs; slot++) {
-        for (const cand of pool) {
-          if (Date.now() - started >= budgetMs) break;
-          if (best.some(c => c.mon.uid === cand.mon.uid)) continue;
-          const trial = best.slice();
-          trial[slot] = cand;
-          const k = key(trial);
-          if (seen.has(k) || !legal(trial)) continue;
-          seen.add(k);
-          const sc = evaluateLegendTeam(trial, zone, tier, eng, data);
-          if (sc > bestScore + 1e-9) { best = trial; bestScore = sc; improved = true; }
+    const size = Math.min(data.cfg.TEAM_SIZE ?? 6, Math.max(team.length, 6));
+    const keyOf = t => t.map(c => c.mon.uid).sort().join('|');
+    const legal = t => {
+      if (!t.length) return false;
+      let legN = 0, megaN = 0;
+      for (let i = 0; i < t.length; i++) {
+        const ci = t[i];
+        if (strict && sameBaseAsBoss(ci, zone, data)) return false;
+        if (legendSp(ci.species)) { if (++legN > maxLegends) return false; }
+        if (strict && isMegaSp(ci.species, data)) { if (++megaN > 1) return false; }
+        for (let j = i + 1; j < t.length; j++) {
+          if (t[j].mon.uid === ci.mon.uid || t[j].species.id === ci.species.id) return false;
         }
       }
-      if (!improved) break;
+      return !strict || !teamApartConflict(t, data);
+    };
+
+    const seedBase = ((zone.id * 2654435761) ^ ((tier + 1) * 0x45d9f3b) ^ (zone.shiny ? 0x9e3779b9 : 0)) >>> 0;
+    const quickRuns = budgetMs >= 900 ? 32 : 24;
+    const midRuns = budgetMs >= 900 ? 64 : 44;
+    const finalRuns = budgetMs >= 900 ? 240 : 120;
+    const cache = new Map();
+    let evaluated = 0;
+    const evalTeam = (t, runs) => {
+      const k = keyOf(t);
+      const hit = cache.get(k);
+      if (hit && hit.runs >= runs) return hit;
+      const r = legendEvalCRN(t, zone, tier, eng, data, runs, seedBase);
+      r.score = scoreLegendCRN(r, goal);
+      evaluated++;
+      cache.set(k, r);
+      return r;
+    };
+
+    // 1. 生成多锚点初始种子（基础贪心 + 顶尖传说锚点 + 顶尖 Mega 锚点 + 极速流 + 异常流）
+    const seedTeams = [];
+    const seenSeed = new Set();
+    const pushSeed = t => {
+      if (!t?.length || !legal(t)) return;
+      const k = keyOf(t);
+      if (seenSeed.has(k)) return;
+      seenSeed.add(k);
+      seedTeams.push(t);
+    };
+    pushSeed(team);
+    const topLegs = pool.filter(c => legendSp(c.species)).slice(0, maxLegends === Infinity ? 3 : 5);
+    const topMegas = pool.filter(c => isMegaSp(c.species, data)).slice(0, 4);
+    for (const lg of topLegs) pushSeed(fillLegendSeed([lg], pool, partOf, legal, data, size, 'bal'));
+    for (const mg of topMegas) pushSeed(fillLegendSeed([mg], pool, partOf, legal, data, size, 'bal'));
+    if (topLegs.length && topMegas.length) {
+      for (let li = 0; li < Math.min(3, topLegs.length); li++) {
+        for (let mi = 0; mi < Math.min(3, topMegas.length); mi++) {
+          const pair = [topLegs[li], topMegas[mi]];
+          if (legal(pair)) pushSeed(fillLegendSeed(pair, pool, partOf, legal, data, size, 'bal'));
+        }
+      }
     }
-    return { team: best, gain: base > 0 ? bestScore / base - 1 : 0 };
+    pushSeed(fillLegendSeed([], pool, partOf, legal, data, size, 'speed'));
+    const statusTop = pool.filter(c => {
+      const l = partOf(c).land || {};
+      return (l.burn || 0) + (l.poison || 0) + (l.sleep || 0) + (l.freeze || 0) > 0.08;
+    }).slice(0, 2);
+    if (statusTop.length) pushSeed(fillLegendSeed([statusTop[0]], pool, partOf, legal, data, size, 'bal'));
+
+    const baseRes = evalTeam(team, midRuns);
+    const rankedSeeds = seedTeams.map(t => ({ team: t, res: evalTeam(t, quickRuns) }))
+      .sort((a, b) => b.res.score - a.res.score);
+    const finalists = new Map();
+    const recordFinalist = (t, r) => {
+      const k = keyOf(t);
+      const prev = finalists.get(k);
+      if (!prev || r.runs > prev.res.runs || (r.runs === prev.res.runs && r.score > prev.res.score)) {
+        finalists.set(k, { team: t.slice(), res: r });
+      }
+    };
+    for (const s of rankedSeeds.slice(0, 5)) recordFinalist(s.team, s.res);
+
+    // 2. 多束 1-Swap 爬山（前 2~3 个最优锚点束，遇到接近或反超的候选立刻加倍到 midRuns 验真防噪声）
+    const beamCount = budgetMs >= 900 ? 3 : 2;
+    const climbDeadline = started + Math.floor(budgetMs * 0.68);
+    const beams = rankedSeeds.slice(0, beamCount);
+    let globalBest = beams[0]?.team.slice() || team.slice();
+    let globalBestRes = evalTeam(globalBest, midRuns);
+    recordFinalist(globalBest, globalBestRes);
+
+    for (let bi = 0; bi < beams.length && Date.now() < climbDeadline; bi++) {
+      let cur = beams[bi].team.slice();
+      let curRes = evalTeam(cur, midRuns);
+      let pass = 0;
+      while (Date.now() < climbDeadline && pass < 3) {
+        pass++;
+        let improved = false;
+        const swapPool = pool.slice(0, pass === 1 ? pool.length : 30);
+        for (let slot = 0; slot < cur.length && Date.now() < climbDeadline; slot++) {
+          for (let ci = 0; ci < swapPool.length && Date.now() < climbDeadline; ci++) {
+            const cand = swapPool[ci];
+            if (cur.some(x => x.mon.uid === cand.mon.uid)) continue;
+            const trial = cur.slice();
+            trial[slot] = cand;
+            if (!legal(trial)) continue;
+            const k = keyOf(trial);
+            if (cache.has(k)) continue;
+            const rQ = evalTeam(trial, quickRuns);
+            if (rQ.score >= curRes.score * 0.965 || rQ.winRate >= curRes.winRate - 0.035) {
+              const rM = evalTeam(trial, midRuns);
+              if (rM.score > curRes.score + 1e-6) {
+                cur = trial; curRes = rM; improved = true;
+                recordFinalist(cur, curRes);
+                if (rM.score > globalBestRes.score + 1e-6) {
+                  globalBest = cur.slice(); globalBestRes = rM;
+                }
+              }
+            }
+          }
+        }
+        if (!improved) break;
+      }
+    }
+
+    // 3. 成对 2-Swap 协同寻优（突破单换局部最优：① 传说+Mega 同步互换；② 最弱 2 槽同步替换）
+    const pairDeadline = started + Math.floor(budgetMs * 0.86);
+    if (Date.now() < pairDeadline && globalBest.length >= 2) {
+      const legSlot = globalBest.findIndex(c => legendSp(c.species));
+      const megaSlot = globalBest.findIndex(c => isMegaSp(c.species, data));
+      if (legSlot >= 0 && megaSlot >= 0 && legSlot !== megaSlot) {
+        for (let li = 0; li < Math.min(4, topLegs.length) && Date.now() < pairDeadline; li++) {
+          for (let mi = 0; mi < Math.min(4, topMegas.length) && Date.now() < pairDeadline; mi++) {
+            const trial = globalBest.slice();
+            trial[legSlot] = topLegs[li];
+            trial[megaSlot] = topMegas[mi];
+            if (!legal(trial) || cache.has(keyOf(trial))) continue;
+            const rQ = evalTeam(trial, quickRuns);
+            if (rQ.score >= globalBestRes.score * 0.96) {
+              const rM = evalTeam(trial, midRuns);
+              recordFinalist(trial, rM);
+              if (rM.score > globalBestRes.score + 1e-6) { globalBest = trial; globalBestRes = rM; }
+            }
+          }
+        }
+      }
+      // 找出当前阵容中单兵贡献最弱的 2 个槽位，尝试池中前 12 名成对替换
+      const slotOrder = globalBest.map((c, idx) => ({ idx, sc: partOf(c).value + partOf(c).dot }))
+        .sort((a, b) => a.sc - b.sc);
+      const sA = slotOrder[0].idx, sB = slotOrder[1].idx;
+      const topPairPool = pool.filter(c => !globalBest.some(x => x.mon.uid === c.mon.uid)).slice(0, 12);
+      for (let i = 0; i < topPairPool.length && Date.now() < pairDeadline; i++) {
+        for (let j = i + 1; j < topPairPool.length && Date.now() < pairDeadline; j++) {
+          const trial = globalBest.slice();
+          trial[sA] = topPairPool[i];
+          trial[sB] = topPairPool[j];
+          if (!legal(trial) || cache.has(keyOf(trial))) continue;
+          const rQ = evalTeam(trial, quickRuns);
+          if (rQ.score >= globalBestRes.score * 0.965) {
+            const rM = evalTeam(trial, midRuns);
+            recordFinalist(trial, rM);
+            if (rM.score > globalBestRes.score + 1e-6) { globalBest = trial; globalBestRes = rM; }
+          }
+        }
+      }
+    }
+
+    // 4. 决赛高精度 CRN 终审（前 5 支最强候选各跑 240 场定胜负）
+    const topFinals = [...finalists.values()].sort((a, b) => b.res.score - a.res.score).slice(0, 5);
+    let winTeam = globalBest, winRes = evalTeam(globalBest, finalRuns);
+    for (const f of topFinals) {
+      if (Date.now() - started > budgetMs * 1.25) break;
+      const rF = evalTeam(f.team, finalRuns);
+      if (rF.score > winRes.score + 1e-6) { winTeam = f.team; winRes = rF; }
+    }
+    const baseFinal = evalTeam(team, finalRuns);
+    const gain = baseFinal.winRate > 0.01
+      ? (winRes.winRate - baseFinal.winRate) / Math.max(0.05, baseFinal.winRate)
+      : (winRes.winRate > 0 ? 1 : 0);
+    return { team: winTeam, gain, evaluated, crn: winRes, baseCrn: baseFinal, ms: Date.now() - started };
   }
   const ELITE_ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
   const ZH_REGION = { kanto: '关都', johto: '城都', hoenn: '丰缘', sinnoh: '神奥', unova: '合众' , kalos: '卡洛斯'};
@@ -4877,9 +5336,9 @@
     if (!pool.length) return [];
     const at = Date.now();
     const conds = {
-      night: gameNight(data, save, at),
-      weather: gameNodeWeather(data, save, at),
-      weatherDamage: save?.adv?.nodes?.[save.adv.node]?.weatherDamage || null,
+      night: !!(ctx.zone.night || ctx.zone.when === 'night' || ctx.zone.moon),
+      weather: ctx.zone.weather || null,
+      weatherDamage: null,
     };
     const cache = new Map();
     const partOf = c => {
@@ -7146,7 +7605,7 @@
     const away = awayUids(save);
     const used = save.wb?.used || {};
     const shBonus = cfg.SHINY_STAT_BONUS ?? 0.1;
-    const rStat = cfg.RANK_STAT ?? cfg.UNDERGROUND?.RANK_STAT ?? 1.1;
+    const rStat = cfg.RANK_STAT ?? cfg.UNDERGROUND?.RANK_STAT ?? 1.15;
     const scored = [];
     for (const m of save.mons || []) {
       if (!m || away.has(m.uid) || used[m.uid]) continue;
@@ -7155,10 +7614,23 @@
       const mult = (m.shiny ? 1 + shBonus : 1) * Math.pow(rStat, m.rank || 0);
       const calc = b => Math.floor((Math.floor(2 * b * (m.level || 1) / 100) + 5) * mult);
       const h = Math.max(calc(sp.stats.atk || 0), calc(sp.stats.spa || 0));
-      scored.push({ mon: m, h, name: displayName(m.id) });
+      scored.push({ mon: m, species: sp, h, name: displayName(m.id) });
     }
     scored.sort((a, b) => b.h - a.h || (b.mon.rank || 0) - (a.mon.rank || 0) || (b.mon.level || 0) - (a.mon.level || 0));
-    const picks = scored.slice(0, wb?.size ?? WB.TEAM ?? 6);
+    const maxPicks = wb?.size ?? WB.TEAM ?? 6;
+    const picks = [], usedBase = new Set();
+    const beingOf = id => {
+      const f = data.forms?.[id];
+      return f && !f.mega ? f.base : id;
+    };
+    for (const item of scored) {
+      if (picks.length >= maxPicks) break;
+      const bk = beingOf(item.mon.id);
+      if (usedBase.has(bk)) continue;
+      if (teamApartConflict(picks.concat([item]), data)) continue;
+      picks.push(item);
+      usedBase.add(bk);
+    }
     const totalH = picks.reduce((s, x) => s + x.h, 0);
     const dur = totalH ? Math.min(WB.MAX_S ?? 80, Math.max(WB.MIN_S ?? 20, (WB.RUN_S ?? 60) * Math.pow(totalH / (WB.REF ?? 1300), WB.RUN_EXP ?? 0.5))) : 0;
     const estDmg = Math.round(totalH * (WB.DPS ?? 1) * dur);
@@ -7326,10 +7798,13 @@
     tbGemWish: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-gem-wish') || '["dragon:3","ice:3"]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : ['dragon:3', 'ice:3']; } catch { return ['dragon:3', 'ice:3']; } })(),
     tbShopNotifiedAt: '',
     tbBerryMinStock: (() => { try { const n = +localStorage.getItem('pcopt-berry-min'); return [10, 20, 50].includes(n) ? n : 20; } catch { return 20; } })(),
+    optGoal: (() => { try { const v = localStorage.getItem('pcopt-opt-goal'); return (v === 'win' || v === 'speed') ? v : 'smart'; } catch { return 'smart'; } })(),
     tbAutoBerryRazz: (() => { try { return localStorage.getItem('pcopt-berry-razz') === '1'; } catch { return false; } })(),
     tbAutoBerryPinap: (() => { try { return localStorage.getItem('pcopt-berry-pinap') === '1'; } catch { return false; } })(),
     tbAutoBerryLansat: (() => { try { return localStorage.getItem('pcopt-berry-lansat') === '1'; } catch { return false; } })(),
     tbAutoBerryStarf: (() => { try { return localStorage.getItem('pcopt-berry-starf') === '1'; } catch { return false; } })(),
+    tbAutoBerryRowap: (() => { try { const v = localStorage.getItem('pcopt-berry-rowap'); return v == null ? true : v === '1'; } catch { return true; } })(),
+    tbAutoBerryPomeg: (() => { try { const v = localStorage.getItem('pcopt-berry-pomeg'); return v == null ? true : v === '1'; } catch { return true; } })(),
     tbLastBerryAt: {},
     tbAutoHatch: (() => { try { return localStorage.getItem('pcopt-auto-hatch') === '1'; } catch { return false; } })(),
     tbLastHatchAt: 0,
@@ -10034,6 +10509,11 @@
         <div class="pcopt-mut">${legendOddsLine(!pickCarriesShiny)}</div>
         ${pickOddsLine(key, pickerTeamUids(ctx.teamKey))}
         <div class="pcopt-row" style="margin-top:4px;gap:8px;flex-wrap:wrap;align-items:center">
+          <select data-act="opt-goal" ${state.busy ? 'disabled' : ''} title="优化器 2.0 寻优策略：智能稳速（<98%冲胜率、≥98%冲回合最速）、极限冲胜（专攻精英II~V）、极速清场（速刷抓捕）" style="padding:2px 6px;border-radius:4px;font-size:12px">
+            <option value="smart"${(state.optGoal || 'smart') === 'smart' ? ' selected' : ''}>🎯 智能稳速</option>
+            <option value="win"${state.optGoal === 'win' ? ' selected' : ''}>🏆 极限冲胜</option>
+            <option value="speed"${state.optGoal === 'speed' ? ' selected' : ''}>⚡ 极速清场</option>
+          </select>
           <select data-act="tpl" ${state.busy ? 'disabled' : ''} title="将选择器当前队伍复制到队伍模板">
             <option value="">应用到模板…</option>${templateOptions()}
           </select>
@@ -10043,10 +10523,12 @@
           <button class="btn small ghost" data-act="leg-whatif" ${state.busy ? 'disabled' : ''} title="用你当前背包真实宝石和能量方块库存，测算队内每只 +1阶 或喂满单向+20%口味的胜率增量">📈 升阶/方块收益</button>
           ${state.tplMsg ? `<span class="${/^错误/.test(state.tplMsg) ? 'pcopt-err' : 'pcopt-mut'}">${esc(state.tplMsg)}</span>` : ''}
         </div>
+        ${state.legMeta && state.legMeta.key === ctx.zone.id + ':' + ctx.tier ? `<div class="pcopt-mut" style="font-size:11px;opacity:.85">⚡ 优化引擎 2.0：${state.legMeta.ms}ms 评估 ${state.legMeta.evaluated} 支组合（多锚点束搜索+成对2-Swap+CRN 240场验真）</div>` : ''}
         ${renderWhatIfHtml(key)}
         ${errLine()}
       </div>`;
-    const sig = JSON.stringify([key, state.busy, state.legOnlyMaxLv !== false,
+    const sig = JSON.stringify([key, state.busy, state.legOnlyMaxLv !== false, state.optGoal || 'smart',
+      state.legMeta && state.legMeta.key === ctx.zone.id + ':' + ctx.tier ? [state.legMeta.evaluated, state.legMeta.ms] : null,
       team && team.map(t => t.mon.uid).join(','),
       [...teamUidsNow(ctx.teamKey)].join(','),
       state.legOdds && state.legOdds.key === ctx.zone.id + ':' + ctx.tier && [state.legOdds.winChance, state.legOdds.rounds, state.legOdds.pCatch, state.legOdds.attempts, state.legOdds.sWinChance, state.legOdds.sRounds],
@@ -10056,6 +10538,12 @@
       (readSave()?.teamSets?.list || []).map(x => (x || []).join('.')).join('|'), state.errors]);
     mountBlock(pickerHost(6), 'legend', sig, html, el => {
       bindCards(el);
+      const selGoal = el.querySelector('[data-act="opt-goal"]');
+      if (selGoal) selGoal.onchange = () => {
+        state.optGoal = selGoal.value;
+        try { localStorage.setItem('pcopt-opt-goal', state.optGoal); } catch {}
+        refreshUi();
+      };
       const cbLeg = el.querySelector('[data-act="leg-maxlv"]');
       if (cbLeg) cbLeg.onchange = () => {
         state.legOnlyMaxLv = cbLeg.checked;
@@ -10915,7 +11403,7 @@
         for (let waited = 0; !url && waited < 30000; waited += 250) { await sleep(250); url = bundleUrl(); }
       }
       if (!url) { state.errors = ['游戏 bundle 尚未加载']; log('warn', 'data: the game bundle is not on the page yet'); return; }
-      const cacheKey = 'bundle:v41';
+      const cacheKey = 'bundle:v42';
       const cached = store.get(cacheKey, null);
       let data = null;
       if (cached && cached.url === url) {
@@ -10981,7 +11469,6 @@
   async function searchChapterTeam(save, info, cap, budgetMs, planOverride = null) {
     const plan = planOverride || chapterPlan(state.data, save);
     if (!plan.some(p => p.kind === 'battle')) return { error: '本章没有战斗' };
-    const away = awayUids(save);
     let cands = projectCandidates(state.engine, state.data, save, cap, { branches: false });
     if (!cands.length) return { error: '电脑中未找到候选宝可梦' };
     if (state.fixOnlyHighLv) {
@@ -10993,74 +11480,112 @@
     const scored = scoreCandidates(state.engine, state.data, foes, cands, cap, state.league);
     const preset = state.preset;
     rankCandidates(scored, preset);
-    const pool = scored.slice(0, state.fixStrictRules ? 40 : 26);
+    const pool = scored.slice(0, state.fixStrictRules ? 44 : 30);
     const byUid = new Map(pool.map(c => [c.mon.uid, c]));
+    let lastYield = Date.now();
+    const yieldIfNeeded = async () => {
+      const now = Date.now();
+      if (now - lastYield >= 14) { await sleep(0); lastYield = Date.now(); }
+    };
+    const evalCache = new Map();
+    const key = team => team.map(c => c.mon.uid).sort().join('|');
+    const score = res => (res.rate * 1e6) + res.avgCleared * 10 - (res.avgBattles || 0) * 0.05;
+    let evaluated = 0;
     const evalTeam = async (team, runs) => {
+      const k = key(team);
+      const hit = evalCache.get(k);
+      if (hit && hit.runs >= runs) return hit;
       const res = simulateChapter(team, plan, cap, runs);
-      await sleep(0);
+      evaluated++;
+      evalCache.set(k, res);
+      await yieldIfNeeded();
       return res;
     };
-    const key = team => team.map(c => c.mon.uid).sort().join('|');
-    const score = res => (res.rate * 1e6) + res.avgCleared * 10;
-    const deadline = Date.now() + budgetMs;
+    const started = Date.now();
+    const deadline = started + budgetMs;
     const inEliteLeague = !!save.adv?.league;
     const maxLegends = (state.fixStrictRules && inEliteLeague) ? (state.data.cfg?.ELITE?.LEGENDS ?? 1) : Infinity;
     const maxMegas = state.fixStrictRules ? 1 : Infinity;
-    log('debug', 'search: start', { budgetMs, cands: pool.length, inEliteLeague, maxLegends, maxMegas, onlyHighLv: state.fixOnlyHighLv, planBattles: plan.filter(p => p.kind === 'battle').length });
-    const distinct = team => team.every((c, i) => team.findIndex(x => x.mon.uid === c.mon.uid) === i)
-      && team.every((c, i) => team.findIndex(x => x.species.id === c.species.id) === i)
-      && (maxMegas === Infinity || team.filter(c => isMegaSp(c.species, state.data)).length <= maxMegas)
-      && (maxLegends === Infinity || team.filter(c => legendSp(c.species)).length <= maxLegends)
-      && (!state.fixStrictRules || !teamApartConflict(team, state.data));
-    let best = [];
-    for (const c of pool) {
-      if (best.length >= 6) break;
-      const next = best.concat([c]);
-      if (!distinct(next)) continue;
-      best.push(c);
+    log('debug', 'search v2: start', { budgetMs, cands: pool.length, inEliteLeague, maxLegends, maxMegas, onlyHighLv: state.fixOnlyHighLv, planBattles: plan.filter(p => p.kind === 'battle').length });
+    const distinct = team => {
+      let legN = 0, megaN = 0;
+      for (let i = 0; i < team.length; i++) {
+        const ci = team[i];
+        if (maxLegends !== Infinity && legendSp(ci.species) && ++legN > maxLegends) return false;
+        if (maxMegas !== Infinity && isMegaSp(ci.species, state.data) && ++megaN > maxMegas) return false;
+        for (let j = i + 1; j < team.length; j++) {
+          if (team[j].mon.uid === ci.mon.uid || team[j].species.id === ci.species.id) return false;
+        }
+      }
+      return !state.fixStrictRules || !teamApartConflict(team, state.data);
+    };
+    const fillFrom = (anchor, orderedPool) => {
+      const out = anchor.slice();
+      for (const c of orderedPool) {
+        if (out.length >= 6) break;
+        if (out.some(x => x.mon.uid === c.mon.uid)) continue;
+        const next = out.concat([c]);
+        if (distinct(next)) out.push(c);
+      }
+      return out;
+    };
+    // 多锚点初始种子（综合 + 纯输出 + 纯生存 + 前 2 Mega 锚点）
+    const seeds = [];
+    const seenSeeds = new Set();
+    const pushSeed = t => { if (t.length && distinct(t) && !seenSeeds.has(key(t))) { seenSeeds.add(key(t)); seeds.push(t); } };
+    pushSeed(fillFrom([], pool));
+    pushSeed(fillFrom([], pool.slice().sort((a, b) => b.avgDmg - a.avgDmg)));
+    pushSeed(fillFrom([], pool.slice().sort((a, b) => b.avgRounds - a.avgRounds)));
+    for (const mg of pool.filter(c => isMegaSp(c.species, state.data)).slice(0, 2)) pushSeed(fillFrom([mg], pool));
+
+    let best = seeds[0] || [];
+    let bestRes = await evalTeam(best.map(c => byUid.get(c.mon.uid) || c), 20);
+    const topSet = new Map([[key(best), { team: best.slice(), res: bestRes }]]);
+    for (let si = 1; si < seeds.length && Date.now() < deadline; si++) {
+      const r = await evalTeam(seeds[si], 20);
+      topSet.set(key(seeds[si]), { team: seeds[si].slice(), res: r });
+      if (score(r) > score(bestRes) + 1e-9) { best = seeds[si]; bestRes = r; }
     }
-    let bestRes = await evalTeam(best.map(c => byUid.get(c.mon.uid)), 20);
-    let evaluated = 1;
-    const tryTeams = [];
-    while (Date.now() < deadline) {
+    const climbEnd = started + Math.floor(budgetMs * 0.72);
+    let pass = 0;
+    while (Date.now() < climbEnd && pass < 3) {
+      pass++;
       let improved = false;
-      for (let slot = 0; slot < best.length && Date.now() < deadline; slot++) {
+      for (let slot = 0; slot < best.length && Date.now() < climbEnd; slot++) {
         for (const cand of pool) {
-          if (Date.now() >= deadline) break;
+          if (Date.now() >= climbEnd) break;
           if (best.some(x => x.mon.uid === cand.mon.uid)) continue;
           const trial = best.slice();
           trial[slot] = cand;
-          if (tryTeams.includes(key(trial)) || !distinct(trial)) continue;
-          tryTeams.push(key(trial));
+          const k = key(trial);
+          if (evalCache.has(k) || !distinct(trial)) continue;
           const res = await evalTeam(trial, 16);
-          evaluated++;
-          if (score(res) > score(bestRes) + 1e-9) { best = trial; bestRes = res; improved = true; }
-          state.progress = { pct: Math.min(.98, (Date.now() - (deadline - budgetMs)) / budgetMs), label: `正在模拟 ${evaluated} 支队伍…` };
+          if (res.rate >= bestRes.rate - 0.05 && score(res) >= score(bestRes) * 0.96) {
+            const rMid = await evalTeam(trial, 36);
+            topSet.set(k, { team: trial.slice(), res: rMid });
+            if (score(rMid) > score(bestRes) + 1e-9) {
+              best = trial; bestRes = rMid; improved = true;
+            }
+          }
+          state.progress = { pct: Math.min(.84, (Date.now() - started) / budgetMs), label: `2.0 引擎已评估 ${evaluated} 支队伍…` };
           updateProgress();
         }
       }
       if (!improved) break;
     }
-    const finalRounds = Math.max(30, Math.floor((budgetMs / 2) / 40));
-    const finalists = [best];
-    for (let slot = 0; slot < best.length; slot++) {
-      for (const cand of pool) {
-        if (finalists.length >= 4) break;
-        const trial = best.slice(); trial[slot] = cand;
-        if (finalists.some(f => key(f) === key(trial)) || !distinct(trial)) continue;
-        finalists.push(trial);
-      }
-    }
-    let winner = best, winnerRes = bestRes;
-    for (const t of finalists) {
-      if (Date.now() > deadline + budgetMs / 3) break;
+    const finalRounds = Math.max(48, Math.min(100, Math.floor((budgetMs / 2) / 35)));
+    const finalists = [...topSet.values()].sort((a, b) => score(b.res) - score(a.res)).slice(0, 5).map(x => x.team);
+    let winner = best, winnerRes = await evalTeam(best, finalRounds);
+    for (let fi = 0; fi < finalists.length; fi++) {
+      const t = finalists[fi];
+      if (Date.now() > deadline + budgetMs / 4) break;
+      if (key(t) === key(winner)) continue;
       const res = await evalTeam(t, finalRounds);
-      evaluated++;
-      if (score(res) > score(winnerRes)) { winner = t; winnerRes = res; }
-      state.progress = { pct: Math.min(.99, .8 + .2 * evaluated / (finalists.length + 1)), label: '最终校验…' };
+      if (score(res) > score(winnerRes) + 1e-9) { winner = t; winnerRes = res; }
+      state.progress = { pct: Math.min(.99, .85 + .14 * (fi + 1) / finalists.length), label: `最终高精度校验（${finalRounds} 场）…` };
       updateProgress();
     }
-    log('debug', 'search: done', { evaluated, ms: Date.now() - (deadline - budgetMs), rate: winnerRes.rate, cleared: winnerRes.avgCleared });
+    log('debug', 'search v2: done', { evaluated, ms: Date.now() - started, rate: winnerRes.rate, cleared: winnerRes.avgCleared });
     return { team: winner, res: winnerRes, plan, evaluated };
   }
   function templateCandidates(save, slot) {
@@ -11243,7 +11768,7 @@
   }
   async function runUndergroundOptimizer() {
     startRun();
-    log('info', 'underground optimizer: start');
+    log('info', 'underground optimizer v2: start');
     try {
       await ensureData();
       const ctx = undergroundContext();
@@ -11253,11 +11778,6 @@
       const foes = undergroundFoes(ctx.theme, state.data, save);
       if (!foes.length) { state.errors = ['该主题没有守卫宝可梦']; state.busy = false; refreshUi(); return; }
       const cap = state.data.cfg.MAX_LEVEL;
-      const enemies = foes.map(e => {
-        const types = state.data.species[e.id]?.types || [];
-        const proj = { id: e.id, level: e.level, types, ...(e.statMult ? { statMult: e.statMult } : {}) };
-        return { ...e, proj, types, hp: state.engine.maxHp(proj) };
-      });
       const blocked = undergroundBlocked(save);
       const rawCands = projectCandidates(state.engine, state.data, save, cap,
         { branches: false, region: UNDERGROUND_REGION, linkStash: false, realLevel: true })
@@ -11265,23 +11785,19 @@
         .map(c => ({ ...c, hpCur: c.hp }));
       const maxLvCands = rawCands.filter(c => (c.mon.level || 0) >= cap);
       const cands = maxLvCands.length >= ctx.size ? maxLvCands : rawCands;
-      const scored = scoreCandidates(state.engine, state.data, foes, cands, cap, true);
-      const picked = pickVsFoes(scored, enemies, state.engine, state.data, state.preset, ctx.size) || [];
-      // 1v1 车轮战：把评分/阶数最高的主力放 1 号位先清场
-      state.ugTeam = picked.slice().sort((a, b) => (scoreFor(b, state.preset) - scoreFor(a, state.preset)));
+      const opt = optimizeUndergroundTeam(save, ctx.theme, cands, ctx.size, 950);
+      state.ugTeam = opt.team || [];
       state.ugTeamKey = ctx.theme.key;
-      state.ugPlan = state.ugTeam.length ? tbBestUndergroundStart(save, state.ugTeam, ctx.theme, 20) : null;
-      setScores('under:' + ctx.theme.key, scored.map(c => ({
+      state.ugPlan = opt.plan || null;
+      setScores('under:' + ctx.theme.key, (opt.scored || []).map(c => ({
         uid: c.mon.uid, id: c.species.id, level: c.mon.level, shiny: !!c.mon.shiny, rank: c.mon.rank || 0, raw: scoreFor(c, state.preset),
       })));
       if (!state.ugTeam.length) state.errors = [cands.length
         ? '同侧候选里没能撑过该主题的 100 级队伍（可用 ' + cands.length + ' 只）'
         : '没有可派往地下通道的 100 级候选（须与神奥同侧，且今天未派出、不在糖果工厂里）'];
-      log('info', 'underground optimizer: done', {
-        theme: ctx.theme.name, guards: foes.length, gate: UNDERGROUND_REGION,
-        link: save.link ? save.link.side + '→' + save.link.to : 'none',
-        pool: cands.length, busy: blocked.size,
-        sides: [...new Set(cands.map(c => regAlias(c.mon.reg)))].sort().join(','),
+      log('info', 'underground optimizer v2: done', {
+        theme: ctx.theme.name, guards: foes.length, pool: cands.length, evaluated: opt.evaluated, ms: opt.ms,
+        start: opt.plan?.bestStart, avgFloor: opt.plan ? Math.round(opt.plan.avgFloor) : 0,
         team: state.ugTeam.map(t => displayName(t.species.id)),
       });
     } catch (e) {
@@ -11334,7 +11850,7 @@
     }
     return pool;
   }
-  function simCandyFactoryFloor(team, dayType, data, save, trials = 10) {
+  function simCandyFactoryFloor(team, dayType, data, save, trials = 12, seedBase = 1337) {
     if (!team?.length || !state.engine) return { avgFloor: 0, minFloor: 0, maxFloor: 0 };
     const pool = candyFactoryPool(dayType, data, save);
     if (!pool.length) return { avgFloor: 0, minFloor: 0, maxFloor: 0 };
@@ -11348,38 +11864,38 @@
     const allies = team.map(c => {
       const m = c.mon || c;
       const sp = data.species[m.id] || c.species;
-      const proj = { id: m.id, level: Math.min(100, m.level || 100), rank: m.rank || 0, shiny: !!m.shiny, taste: m.taste, ban: m.ban, types: sp?.types || [] };
-      return { proj, maxHp: eng.maxHp(proj), spe: eng.statsOf(proj).spe };
+      const proj = { id: m.id, level: Math.min(100, m.level || 100), rank: m.rank || 0, shiny: !!m.shiny, owned: true, reg: m.reg, taste: m.taste, ban: m.ban, types: sp?.types || [] };
+      return { uid: m.uid, proj, maxHp: eng.maxHp(proj), spe: eng.statsOf(proj).spe };
     });
-    const duel1v1 = (a, aHp, foeProj, foeHp) => {
+    const duelCache = new Map();
+    const getDuel = (a, fSp, lv, rk, sm) => {
+      const key = a.uid + '|' + fSp.id + '|' + lv + '|' + rk + '|' + Math.round(sm * 100);
+      let hit = duelCache.get(key);
+      if (hit) return hit;
+      const foeProj = { id: fSp.id, level: lv, rank: rk, statMult: sm, types: fSp.types || [] };
+      const fHp = eng.maxHp(foeProj);
+      const fSpe = eng.statsOf(foeProj).spe;
       const mvA = eng.bestMove(a.proj, foeProj.types, foeProj);
       const effA = mvA ? eng.typeEff(mvA.type, foeProj.types) : 1;
       const dmgA = mvA ? Math.max(1, eng.damage(a.proj, foeProj, mvA, effA) * ((mvA.acc || 100) / 100)) : 1;
       const mvF = eng.bestMove(foeProj, a.proj.types, a.proj);
       const effF = mvF ? eng.typeEff(mvF.type, a.proj.types) : 1;
       const dmgF = mvF ? Math.max(1, eng.damage(foeProj, a.proj, mvF, effF) * ((mvF.acc || 100) / 100)) : 1;
-      const fSpe = eng.statsOf(foeProj).spe;
-      let hpA = aHp, hpF = foeHp, guard = 0;
-      while (hpA > 0 && hpF > 0 && guard++ < 60) {
-        if (a.spe >= fSpe) { hpF -= dmgA; if (hpF <= 0) break; hpA -= dmgF; }
-        else { hpA -= dmgF; if (hpA <= 0) break; hpF -= dmgA; }
-      }
-      return { hpA: Math.max(0, hpA), hpF: Math.max(0, hpF) };
+      hit = { fHp, fSpe, dmgA, dmgF };
+      duelCache.set(key, hit);
+      return hit;
     };
-    let seed = 1337 + dayType.charCodeAt(0) * 97;
-    const rng = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
     const floors = [];
     for (let t = 0; t < trials; t++) {
-      let hps = allies.map(a => a.maxHp), aliveIdx = 0, cleared = 0;
-      // 高阶满级队前 50 层必秒且第 50 层有回血营地，直接从 51 层起步验算；若 51 层都过不了再从 1 层跑
+      let seed = (seedBase + Math.imul(t + 1, 2654435761) + dayType.charCodeAt(0) * 97) >>> 0;
+      const rng = () => { seed = (seed + 0x6D2B79F5) >>> 0; let z = seed; z = Math.imul(z ^ (z >>> 15), z | 1); z ^= z + Math.imul(z ^ (z >>> 7), z | 61); return ((z ^ (z >>> 14)) >>> 0) / 4294967296; };
       let startF = allies.every(a => a.proj.level >= 90) ? 51 : 1;
       const runFrom = sf => {
-        hps = allies.map(a => a.maxHp);
-        aliveIdx = 0;
-        let lastCleared = sf - 1;
-        for (let f = sf; f <= 160; f++) {
+        const hps = allies.map(a => a.maxHp);
+        let aliveIdx = 0, lastCleared = sf - 1;
+        for (let f = sf; f <= 165; f++) {
           if (f % campEvery === 0) {
-            hps = allies.map(a => a.maxHp);
+            for (let i = 0; i < allies.length; i++) hps[i] = allies[i].maxHp;
             aliveIdx = 0;
             lastCleared = f;
             continue;
@@ -11388,13 +11904,20 @@
           let wonFloor = true;
           for (let k = 0; k < 6; k++) {
             const fSp = pool[Math.floor(rng() * pool.length)];
-            const fProj = { id: fSp.id, level: lv, rank: rk, statMult: sm, types: fSp.types || [] };
-            let fHp = eng.maxHp(fProj);
-            while (fHp > 0 && aliveIdx < allies.length) {
-              const r = duel1v1(allies[aliveIdx], hps[aliveIdx], fProj, fHp);
-              hps[aliveIdx] = r.hpA;
-              fHp = r.hpF;
-              if (hps[aliveIdx] <= 0) aliveIdx++;
+            let fHp = -1;
+            while (aliveIdx < allies.length) {
+              const a = allies[aliveIdx];
+              const d = getDuel(a, fSp, lv, rk, sm);
+              if (fHp < 0) fHp = d.fHp;
+              const turnsA = Math.ceil(fHp / d.dmgA);
+              const turnsF = Math.ceil(hps[aliveIdx] / d.dmgF);
+              if (a.spe >= d.fSpe) {
+                if (turnsA <= turnsF) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - (turnsA - 1) * d.dmgF); fHp = 0; break; }
+                fHp = Math.max(0, fHp - turnsF * d.dmgA); hps[aliveIdx] = 0; aliveIdx++;
+              } else {
+                if (turnsA < turnsF) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - turnsA * d.dmgF); fHp = 0; break; }
+                fHp = Math.max(0, fHp - (turnsF - 1) * d.dmgA); hps[aliveIdx] = 0; aliveIdx++;
+              }
             }
             if (fHp > 0) { wonFloor = false; break; }
           }
@@ -11403,7 +11926,7 @@
         }
         return lastCleared;
       };
-      cleared = runFrom(startF);
+      let cleared = runFrom(startF);
       if (startF > 1 && cleared < startF) cleared = runFrom(1);
       floors.push(cleared);
     }
@@ -11424,7 +11947,6 @@
     const maxLv = rawCands.filter(c => (c.mon.level || 0) >= cap);
     const cands = maxLv.length >= size ? maxLv : rawCands;
     if (!cands.length) return null;
-    // 取当日属性池 BST 前 14 只代表，按 85 层高压基准（Lv.100 R5 ×1.20）精确测算 1v1 一穿多能力
     const foes = pool.slice().sort((a, b) => bstOf(state.data, b.id) - bstOf(state.data, a.id)).slice(0, 14).map(s => {
       const proj = { id: s.id, level: 100, rank: 5, statMult: 1.2, types: s.types || [] };
       return { proj, hp: eng.maxHp(proj), spe: eng.statsOf(proj).spe };
@@ -11451,17 +11973,43 @@
       return { ...c, cfRaw, avgKills };
     }).sort((a, b) => b.cfRaw - a.cfRaw);
     const strict = state.fixStrictRules !== false;
-    const chosen = [], usedSp = new Set();
+    const legal = t => {
+      let megaN = 0;
+      for (let i = 0; i < t.length; i++) {
+        if (strict && isMegaSp(t[i].species, state.data) && ++megaN > 1) return false;
+        for (let j = i + 1; j < t.length; j++) if (t[j].mon.uid === t[i].mon.uid || t[j].species.id === t[i].species.id) return false;
+      }
+      return !strict || !teamApartConflict(t, state.data);
+    };
+    let best = [];
     for (const c of scored) {
-      if (chosen.length >= size) break;
-      if (usedSp.has(c.species.id)) continue;
-      if (strict && chosen.some(x => isMegaSp(x.species, state.data)) && isMegaSp(c.species, state.data)) continue;
-      if (strict && teamApartConflict(chosen.concat([c]), state.data)) continue;
-      chosen.push(c);
-      usedSp.add(c.species.id);
+      if (best.length >= size) break;
+      if (legal(best.concat([c]))) best.push(c);
     }
-    const sim = simCandyFactoryFloor(chosen, dayType, state.data, save, 10);
-    return { team: chosen, scored, sim, dayType, poolSize: pool.length };
+    // 2.0 升级：基于 CRN 真实推层模拟做 1-Swap 局部寻优（验证 Mega 替代与高抗性一穿多组合）
+    const swapPool = scored.slice(0, 26);
+    const keyOf = t => t.map(c => c.mon.uid).sort().join('|');
+    const seen = new Set([keyOf(best)]);
+    let bestSim = simCandyFactoryFloor(best, dayType, state.data, save, 10);
+    const deadline = Date.now() + 450;
+    for (let slot = best.length - 1; slot >= 0 && Date.now() < deadline; slot--) {
+      for (const cand of swapPool) {
+        if (Date.now() >= deadline) break;
+        if (best.some(x => x.mon.uid === cand.mon.uid)) continue;
+        const trial = best.slice();
+        trial[slot] = cand;
+        const k = keyOf(trial);
+        if (seen.has(k) || !legal(trial)) continue;
+        seen.add(k);
+        trial.sort((a, b) => b.cfRaw - a.cfRaw);
+        const s = simCandyFactoryFloor(trial, dayType, state.data, save, 10);
+        if (s.avgFloor > bestSim.avgFloor + 0.15 || (Math.abs(s.avgFloor - bestSim.avgFloor) <= 0.15 && s.minFloor > bestSim.minFloor)) {
+          best = trial; bestSim = s;
+        }
+      }
+    }
+    bestSim = simCandyFactoryFloor(best, dayType, state.data, save, 16);
+    return { team: best, scored, sim: bestSim, dayType, poolSize: pool.length };
   }
   async function runCandyFactoryOptimizer(ctxArg) {
     startRun();
@@ -11520,7 +12068,126 @@
       };
     }, { after: '.rp-side' });
   }
-  // 能量方块 Boss（10人 150s 持续输出 + 3倍大招）优化器
+  // 能量方块 Boss 精确 150s 实时事件流模拟器（100% 对齐 app.c66a5bfb29.js t.BlocBoss：含 BOSS 专属技能池、SPREAD AOE×0.5、逐阶升档、速度味加速）
+  function simBlocBossExact(team, bossId, taste, data, eng, runs = 4) {
+    const BB = data?.cfg?.BLOC_BOSS || {};
+    const spBoss = data?.species?.[bossId];
+    if (!team?.length || !spBoss) return { step: 0, dmg: 0, pct: 0, got: 0, rb: 0 };
+    const isMulti = taste === (BB.MULTI?.TASTE || 'all');
+    const steps = isMulti ? (BB.MULTI?.STEPS || BB.STEPS || []) : (BB.STEPS || []);
+    if (!steps.length) return { step: 0, dmg: 0, pct: 0, got: 0, rb: 0 };
+    const rankStat = data.cfg?.UNDERGROUND?.RANK_STAT ?? data.cfg?.RANK_STAT ?? 1.15;
+    const likeBonus = BB.LIKE ?? 0.2;
+    const bRef = BB.BST ?? 560;
+    const bossBst = Object.values(spBoss.stats || {}).reduce((a, b) => a + b, 0) || bRef;
+    const bstScale = bRef / bossBst;
+    const hpK = BB.HP_K ?? 200;
+    const buildBossStep = idx => {
+      const st = steps[Math.min(idx, steps.length - 1)] || { lv: 100 };
+      const lv = st.lv || 100;
+      const rk = st.r || 0;
+      const mult = Math.pow(rankStat, rk) * bstScale;
+      const likeM = k => (!isMulti && taste === k) ? (1 + likeBonus) : 1;
+      const calcS = k => Math.floor((Math.floor(2 * (spBoss.stats[k] || 50) * lv / 100) + 5) * mult * likeM(k));
+      const baseHp = Math.floor((Math.floor(2 * (spBoss.stats.hp || 80) * lv / 100) + lv + 10) * mult);
+      return {
+        level: lv, rank: rk, types: spBoss.types || [],
+        stats: { atk: calcS('atk'), def: calcS('def'), spa: calcS('spa'), spd: calcS('spd'), spe: calcS('spe') },
+        hp: Math.round(baseHp * hpK * (st.hp ?? 1)),
+      };
+    };
+    const bossSteps = steps.map((_, i) => buildBossStep(i));
+    const dmgFormula = (lv, pow, a, d) => Math.floor(Math.floor(Math.floor(2 * lv / 5 + 2) * pow * a / Math.max(1, d)) / 50) + 2;
+    const moveKeys = (BB.MOVES?.[bossId] || ['body-slam']).filter(k => data.moves[k]);
+    const spreadSet = new Set(BB.SPREAD || ['earthquake', 'heat-wave', 'hyper-voice', 'water-spout']);
+    const bossMoves = moveKeys.map(k => {
+      const mv = data.moves[k];
+      return {
+        key: k, type: mv.type, cat: mv.cat, power: eng.movePower(k),
+        spread: spreadSet.has(k), stab: (spBoss.types || []).includes(mv.type) ? 1.5 : 1,
+      };
+    });
+    const dur = BB.RIPOSTE_S ?? 150, hitS = BB.HIT_S ?? 1.1, spS = BB.SPECIAL_S ?? 12, spX = BB.SPECIAL_X ?? 3;
+    const spreadX = BB.SPREAD_X ?? 0.5, teamK = BB.TEAM_K ?? 1, bossK = BB.BOSS_K ?? 1;
+    const bossDt = (BB.BOSS_S ?? 5) / (taste === 'spe' ? (1 + likeBonus) : 1);
+    const nTeam = team.length;
+    const allyMeta = team.map(c => {
+      const st = eng.statsOf(c.proj);
+      const mv = eng.bestMove(c.proj, spBoss.types || [], { id: bossId, level: 100, types: spBoss.types || [] }) || { key: 'tackle', type: 'normal', cat: 'phys', power: 40 };
+      const cat = mv.cat === 'spec' ? 'spa' : 'atk';
+      const eff = Math.max(0.25, eng.typeEff(mv.type, spBoss.types || []));
+      const stab = (c.species?.types || []).includes(mv.type) ? 1.5 : 1;
+      return {
+        lv: Math.min(100, c.proj.level || 100), pow: mv.power, atk: st[cat], cat, stabEff: stab * eff,
+        def: st.def, spd: st.spd, maxHp: c.hp, types: c.species?.types || [],
+      };
+    });
+    let stepSum = 0, dmgSum = 0, pctSum = 0;
+    for (let r = 0; r < runs; r++) {
+      let s = (0x9e3779b1 + bossId * 131 + r * 65537) >>> 0;
+      const rng = () => { s = (s + 0x6D2B79F5) >>> 0; let z = s; z = Math.imul(z ^ (z >>> 15), z | 1); z ^= z + Math.imul(z ^ (z >>> 7), z | 61); return ((z ^ (z >>> 14)) >>> 0) / 4294967296; };
+      let T = 0, D = bossSteps[0], de = D.hp, totalDmg = 0;
+      const hps = allyMeta.map(a => a.maxHp);
+      const alive = allyMeta.map(() => true);
+      const hitT = allyMeta.map((_, i) => 0.3 + i * hitS / nTeam);
+      const spT = allyMeta.map((_, i) => spS * (0.35 + 0.65 * i / nTeam));
+      let bT = bossDt, mIdx = Math.floor(rng() * bossMoves.length);
+      for (let ev = 0; ev < 8000; ev++) {
+        let aliveCnt = 0;
+        let W = bT, who = -1, kind = 0; // 0=boss, 1=hit, 2=sp
+        for (let i = 0; i < nTeam; i++) {
+          if (!alive[i]) continue;
+          aliveCnt++;
+          if (spT[i] < W) { W = spT[i]; who = i; kind = 2; }
+          if (hitT[i] < W) { W = hitT[i]; who = i; kind = 1; }
+        }
+        if (!aliveCnt || W >= dur) break;
+        if (kind === 1 || kind === 2) {
+          const a = allyMeta[who];
+          const bDef = a.cat === 'atk' ? D.stats.def : D.stats.spd;
+          const crit = rng() < (1 / 16) ? 1.5 : 1;
+          const mult = kind === 2 ? spX : 1;
+          const ft = Math.round(dmgFormula(a.lv, a.pow, a.atk, bDef) * a.stabEff * (0.85 + 0.15 * rng()) * crit * mult * teamK);
+          totalDmg += ft;
+          let rem = ft;
+          while (rem >= de && T < bossSteps.length - 1) {
+            rem -= de; T++; D = bossSteps[T]; de = D.hp;
+          }
+          de = Math.max(0, de - rem);
+          if (kind === 1) hitT[who] = W + hitS * (0.92 + 0.16 * rng());
+          else { spT[who] = W + spS; if (hitT[who] < W + 1) hitT[who] = W + 1; }
+        } else {
+          const bm = bossMoves[mIdx++ % bossMoves.length];
+          const bAtk = bm.cat === 'spec' ? D.stats.spa : D.stats.atk;
+          const hitOne = idx => {
+            const a = allyMeta[idx];
+            const eff = effRaw(bm.type, a.types);
+            if (eff === 0) return;
+            const dVal = Math.round(dmgFormula(D.level, bm.power, bAtk, bm.cat === 'spec' ? a.spd : a.def) * bm.stab * eff * (0.85 + 0.15 * rng()) * (bm.spread ? spreadX : 1) * bossK);
+            hps[idx] = Math.max(0, hps[idx] - dVal);
+            if (hps[idx] <= 0) alive[idx] = false;
+          };
+          if (bm.spread) {
+            for (let i = 0; i < nTeam; i++) if (alive[i]) hitOne(i);
+          } else {
+            let pick = Math.floor(rng() * aliveCnt);
+            for (let i = 0; i < nTeam; i++) {
+              if (!alive[i]) continue;
+              if (pick-- === 0) { hitOne(i); break; }
+            }
+          }
+          bT = W + bossDt;
+        }
+      }
+      stepSum += T; dmgSum += totalDmg; pctSum += 1 - de / Math.max(1, D.hp);
+    }
+    const avgStep = stepSum / runs;
+    const sInt = Math.floor(avgStep);
+    let got = 0, rb = 0;
+    for (let i = 1; i <= sInt && i < steps.length; i++) { got += steps[i].g || 0; rb += steps[i].rb || 0; }
+    return { step: avgStep, dmg: Math.round(dmgSum / runs), pct: pctSum / runs, got, rb };
+  }
+  // 能量方块 Boss（10人 150s 持续输出 + 3倍大招）优化器 2.0：单兵初筛 + 真实 150s 事件流 1-Swap 寻优
   function pickBlocBossTeam(bossId, taste, save, size = 10) {
     if (!state.data || !state.engine || !save) return null;
     const eng = state.engine;
@@ -11534,13 +12201,15 @@
     const cands = maxLv.length >= size ? maxLv : rawCands;
     if (!cands.length) return null;
     const BB = state.data.cfg?.BLOC_BOSS || {};
-    const bossIds = bossId && state.data.species[bossId] ? [bossId] : (BB.BOSSES || [143, 217, 463, 306, 473]).filter(id => state.data.species[id]);
+    const exactBoss = bossId && state.data.species[bossId] ? bossId : null;
+    const bossIds = exactBoss ? [exactBoss] : (BB.BOSSES || [143, 217, 463, 306, 473]).filter(id => state.data.species[id]);
     const foes = bossIds.map(id => {
       const sp = state.data.species[id];
       const proj = { id, level: 100, rank: 4, types: sp?.types || [] };
-      return { proj, sp };
+      return { id, proj, sp };
     });
     const dur = BB.RIPOSTE_S ?? 150, hitS = BB.HIT_S ?? 1.1, spS = BB.SPECIAL_S ?? 12, spX = BB.SPECIAL_X ?? 3, bossS = BB.BOSS_S ?? 5;
+    const spreadSet = new Set(BB.SPREAD || ['earthquake', 'heat-wave', 'hyper-voice', 'water-spout']);
     const scored = cands.map(c => {
       let totalDmg = 0;
       for (const f of foes) {
@@ -11548,25 +12217,65 @@
         const effA = mvA ? Math.max(0.25, eng.typeEff(mvA.type, f.proj.types)) : 1;
         const hitD = mvA ? eng.damage(c.proj, f.proj, mvA, effA) : 1;
         const dps = hitD / hitS + (hitD * spX) / spS;
-        const mvF = eng.bestMove(f.proj, c.proj.types, c.proj);
-        const effF = mvF ? eng.typeEff(mvF.type, c.proj.types) : 1;
-        const bossHit = mvF ? eng.damage(f.proj, c.proj, mvF, effF) * 0.55 : 50;
-        const survSec = Math.min(dur, bossHit > 0 ? (c.hp / bossHit) * bossS * 2.2 : dur);
+        const mvs = (BB.MOVES?.[f.id] || []).filter(k => state.data.moves[k]);
+        let incPerBossHit = 0;
+        if (mvs.length) {
+          for (const k of mvs) {
+            const mv = state.data.moves[k];
+            const eff = effRaw(mv.type, c.species.types);
+            if (eff === 0) continue;
+            const d = eng.damage(f.proj, c.proj, { type: mv.type, cat: mv.cat, power: eng.movePower(k) }, eff);
+            incPerBossHit += d * (spreadSet.has(k) ? (BB.SPREAD_X ?? 0.5) : (1 / size));
+          }
+          incPerBossHit /= mvs.length;
+        } else {
+          const mvF = eng.bestMove(f.proj, c.proj.types, c.proj);
+          const effF = mvF ? eng.typeEff(mvF.type, c.proj.types) : 1;
+          incPerBossHit = mvF ? eng.damage(f.proj, c.proj, mvF, effF) * 0.25 : 40;
+        }
+        const survSec = Math.min(dur, incPerBossHit > 0 ? (c.hp / incPerBossHit) * bossS : dur);
         totalDmg += dps * survSec;
       }
       return { ...c, bbRaw: totalDmg / foes.length };
     }).sort((a, b) => b.bbRaw - a.bbRaw);
     const strict = state.fixStrictRules !== false;
-    const chosen = [], usedSp = new Set();
+    const legal = t => {
+      let megaN = 0;
+      for (let i = 0; i < t.length; i++) {
+        if (strict && isMegaSp(t[i].species, state.data) && ++megaN > 1) return false;
+        for (let j = i + 1; j < t.length; j++) if (t[j].mon.uid === t[i].mon.uid || t[j].species.id === t[i].species.id) return false;
+      }
+      return !strict || !teamApartConflict(t, state.data);
+    };
+    let best = [];
     for (const c of scored) {
-      if (chosen.length >= size) break;
-      if (usedSp.has(c.species.id)) continue;
-      if (strict && chosen.some(x => isMegaSp(x.species, state.data)) && isMegaSp(c.species, state.data)) continue;
-      if (strict && teamApartConflict(chosen.concat([c]), state.data)) continue;
-      chosen.push(c);
-      usedSp.add(c.species.id);
+      if (best.length >= size) break;
+      if (legal(best.concat([c]))) best.push(c);
     }
-    return { team: chosen, scored, bossId: bossId || null };
+    let sim = null;
+    if (exactBoss && best.length) {
+      const swapPool = scored.slice(0, 28);
+      const keyOf = t => t.map(c => c.mon.uid).sort().join('|');
+      const seen = new Set([keyOf(best)]);
+      const scOf = r => r.step * 1e9 + r.dmg;
+      let bestR = simBlocBossExact(best, exactBoss, taste || 'atk', state.data, eng, 4);
+      const deadline = Date.now() + 450;
+      for (let slot = best.length - 1; slot >= Math.max(0, best.length - 6) && Date.now() < deadline; slot--) {
+        for (const cand of swapPool) {
+          if (Date.now() >= deadline) break;
+          if (best.some(x => x.mon.uid === cand.mon.uid)) continue;
+          const trial = best.slice();
+          trial[slot] = cand;
+          const k = keyOf(trial);
+          if (seen.has(k) || !legal(trial)) continue;
+          seen.add(k);
+          const r = simBlocBossExact(trial, exactBoss, taste || 'atk', state.data, eng, 4);
+          if (scOf(r) > scOf(bestR) + 1) { best = trial; bestR = r; }
+        }
+      }
+      sim = simBlocBossExact(best, exactBoss, taste || 'atk', state.data, eng, 8);
+    }
+    return { team: best, scored, sim, bossId: exactBoss };
   }
   async function runBlocBossOptimizer(ctxArg) {
     startRun();
@@ -11582,7 +12291,7 @@
       } else {
         state.bbTeam = res.team;
         state.bbKey = String(ctx.bossId || 'all') + ':' + ctx.taste;
-        state.bbInfo = { bossId: ctx.bossId, taste: ctx.taste };
+        state.bbInfo = { bossId: ctx.bossId, taste: ctx.taste, sim: res.sim || null };
         setScores('bloc:' + state.bbKey, res.scored.map(c => ({
           uid: c.mon.uid, id: c.species.id, level: c.mon.level, shiny: !!c.mon.shiny, rank: c.mon.rank || 0, raw: c.bbRaw,
         })));
@@ -11597,11 +12306,16 @@
   function mountBlocBossBox(ctx) {
     const key = String(ctx.bossId || 'all') + ':' + ctx.taste;
     const team = state.bbKey === key ? state.bbTeam : null;
+    const sim = state.bbKey === key ? state.bbInfo?.sim : null;
     const rows = team && team.length ? pickCards(team, ctx.eventKey, 'bloc:' + key) : '';
     const bossLbl = ctx.bossId ? displayName(ctx.bossId) : '当日Boss（综合高DPS池）';
+    const simLine = sim
+      ? `<div class="pcopt-mut" style="color:#4ade80">🧊 150s 精确推演：预计推进 <b>第 ${sim.step.toFixed(1)} 阶</b> · 总伤 <b>${sim.dmg.toLocaleString()}</b>${sim.got || sim.rb ? `（约得 ${sim.got} 单色${sim.rb ? ' + ' + sim.rb + ' 彩虹' : ''}方块）` : ''}</div>`
+      : '';
     const html = `
-      <div class="rp-side"><h4>方块Boss优化器${state.busy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
-        ${rows || '<div class="pcopt-mut">点右上角「🧊 优化+」算出 150s 总伤最高 10 人队</div>'}
+      <div class="rp-side"><h4>方块Boss优化器 2.0${state.busy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
+        ${rows || '<div class="pcopt-mut">点右上角「🧊 优化+」用 150s 精确模拟器算出最优 10 人队</div>'}
+        ${simLine}
         <div class="pcopt-row" style="margin-top:4px">
           <button type="button" class="btn small" data-bb-apply ${team && team.length && !state.busy ? '' : 'disabled'}>⚡ 一键填入 10 人</button>
           <span class="pcopt-mut" style="font-size:11.5px">目标：<b>${esc(bossLbl)}</b> · 不限神兽 · 10人队</span>
@@ -11609,6 +12323,7 @@
         ${errLine()}
       </div>`;
     const sig = JSON.stringify([key, state.busy, team && team.map(t => t.mon.uid).join(','),
+      sim && `${sim.step.toFixed(1)}:${sim.dmg}`,
       [...teamUidsNow(ctx.eventKey)].join(','), state.scores?.key === 'bloc:' + key ? state.scores.at : null, state.errors]);
     mountBlock(pickerHost(ctx.size), 'blocboss', sig, html, el => {
       bindCards(el);
@@ -11628,6 +12343,7 @@
       if (!ctx) { state.errors = ['无法识别精英联盟选择器']; state.busy = false; refreshUi(); return; }
       const save = requireSave();
       if (!save) return;
+      const started = Date.now();
       const cap = state.data.cfg?.MAX_LEVEL ?? 100;
       const plan = eliteLeaguePlan(state.data, ctx.regionKey, ctx.tier);
       const foes = eliteLeagueFoes(state.data, ctx.regionKey, ctx.tier);
@@ -11641,69 +12357,176 @@
       }
       const scored = scoreCandidates(state.engine, state.data, foes, cands, cap, true);
       rankCandidates(scored, state.preset);
-      const pool = scored.slice(0, 44);
-      const byUid = new Map(pool.map(c => [c.mon.uid, c]));
+      // 多样性候选池（Top 50：兼顾综合、全部 Mega、前 8 传说、高输出、高续航）
+      const pool = [];
+      const seenPool = new Set();
+      const addPool = (arr, limit) => {
+        let n = 0;
+        for (const c of arr) {
+          if (n >= limit || pool.length >= 50) break;
+          if (seenPool.has(c.mon.uid)) continue;
+          seenPool.add(c.mon.uid); pool.push(c); n++;
+        }
+      };
+      addPool(scored, 28);
+      addPool(scored.filter(c => isMegaSp(c.species, state.data)), 10);
+      addPool(scored.filter(c => legendSp(c.species)), 8);
+      addPool(scored.slice().sort((a, b) => b.avgDmg - a.avgDmg), 8);
+      addPool(scored.slice().sort((a, b) => b.avgRounds - a.avgRounds), 8);
+
       const strict = state.fixStrictRules !== false;
       const maxLegends = strict ? (state.data.cfg?.ELITE?.LEGENDS ?? 1) : Infinity;
       const maxMegas = strict ? 1 : Infinity;
-      const legal = team => team.every((c, i) => team.findIndex(x => x.mon.uid === c.mon.uid) === i)
-        && team.every((c, i) => team.findIndex(x => x.species.id === c.species.id) === i)
-        && (maxMegas === Infinity || team.filter(c => isMegaSp(c.species, state.data)).length <= maxMegas)
-        && (maxLegends === Infinity || team.filter(c => legendSp(c.species)).length <= maxLegends)
-        && (!strict || !teamApartConflict(team, state.data));
-      const scoreRes = r => (r.rate * 1e6) + r.avgCleared * 100;
+      const legal = team => {
+        let legN = 0, megaN = 0;
+        for (let i = 0; i < team.length; i++) {
+          const ci = team[i];
+          if (maxLegends !== Infinity && legendSp(ci.species) && ++legN > maxLegends) return false;
+          if (maxMegas !== Infinity && isMegaSp(ci.species, state.data) && ++megaN > maxMegas) return false;
+          for (let j = i + 1; j < team.length; j++) {
+            if (team[j].mon.uid === ci.mon.uid || team[j].species.id === ci.species.id) return false;
+          }
+        }
+        return !strict || !teamApartConflict(team, state.data);
+      };
+      const scoreRes = r => (r.rate * 1e6) + r.avgCleared * 1000 - (r.avgBattles || 0) * 0.1;
       const keyOf = t => t.map(c => c.mon.uid).sort().join('|');
-      const simEval = (t, runs) => simulateChapter(
-        state.fixOnlyHighLv ? t : t.map(c => ({ ...c, mon: { ...c.mon, level: cap } })),
-        plan, cap, runs
-      );
-      let best = [];
-      for (const c of pool) {
-        if (best.length >= ctx.size) break;
-        if (legal(best.concat([c]))) best.push(c);
+      let lastYield = Date.now();
+      const yieldIfNeeded = async () => {
+        const now = Date.now();
+        if (now - lastYield >= 14) { await sleep(0); lastYield = Date.now(); }
+      };
+      const evalCache = new Map();
+      let evaluated = 0;
+      const simEval = async (t, runs) => {
+        const k = keyOf(t);
+        const hit = evalCache.get(k);
+        if (hit && hit.runs >= runs) return hit;
+        const r = simulateChapter(
+          state.fixOnlyHighLv ? t : t.map(c => ({ ...c, mon: { ...c.mon, level: cap } })),
+          plan, cap, runs
+        );
+        evaluated++;
+        evalCache.set(k, r);
+        await yieldIfNeeded();
+        return r;
+      };
+      const fillSeed = (anchor, ordered) => {
+        const out = anchor.slice();
+        for (const c of ordered) {
+          if (out.length >= ctx.size) break;
+          if (out.some(x => x.mon.uid === c.mon.uid)) continue;
+          if (legal(out.concat([c]))) out.push(c);
+        }
+        return out;
+      };
+      // 1. 多锚点起点（前 4 传说 × 前 3 Mega + 综合/纯攻/纯坦）
+      const seedTeams = [];
+      const seenSeed = new Set();
+      const pushSeed = t => { if (t.length && legal(t) && !seenSeed.has(keyOf(t))) { seenSeed.add(keyOf(t)); seedTeams.push(t); } };
+      pushSeed(fillSeed([], pool));
+      pushSeed(fillSeed([], pool.slice().sort((a, b) => b.avgDmg - a.avgDmg)));
+      pushSeed(fillSeed([], pool.slice().sort((a, b) => b.avgRounds - a.avgRounds)));
+      const topLegs = pool.filter(c => legendSp(c.species)).slice(0, 4);
+      const topMegas = pool.filter(c => isMegaSp(c.species, state.data)).slice(0, 3);
+      for (const lg of topLegs) pushSeed(fillSeed([lg], pool));
+      for (const mg of topMegas) pushSeed(fillSeed([mg], pool));
+      for (let li = 0; li < Math.min(3, topLegs.length); li++) {
+        for (let mi = 0; mi < Math.min(2, topMegas.length); mi++) {
+          const p = [topLegs[li], topMegas[mi]];
+          if (legal(p)) pushSeed(fillSeed(p, pool));
+        }
       }
-      const deadline = Date.now() + 5000;
-      const seen = new Set([keyOf(best)]);
-      let bestRes = simEval(best.map(c => byUid.get(c.mon.uid)), 20);
-      await sleep(0);
-      const candidates = [{ team: best.slice(), res: bestRes }];
-      while (Date.now() < deadline) {
-        let improved = false;
-        for (let slot = 0; slot < best.length && Date.now() < deadline; slot++) {
-          for (const cand of pool) {
-            if (Date.now() >= deadline) break;
-            if (best.some(x => x.mon.uid === cand.mon.uid)) continue;
-            const trial = best.slice();
-            trial[slot] = cand;
+
+      const seedScored = [];
+      for (const st of seedTeams) seedScored.push({ team: st, res: await simEval(st, 20) });
+      seedScored.sort((a, b) => scoreRes(b.res) - scoreRes(a.res));
+      const finalists = new Map();
+      const rec = (t, r) => {
+        const k = keyOf(t), prev = finalists.get(k);
+        if (!prev || r.runs > prev.res.runs || (r.runs === prev.res.runs && scoreRes(r) > scoreRes(prev.res))) {
+          finalists.set(k, { team: t.slice(), res: r });
+        }
+      };
+      for (const s of seedScored.slice(0, 4)) rec(s.team, s.res);
+
+      // 2. 双束 1-Swap 爬山（20 场初筛 + 48 场验真防噪声；首束已满 100% 时直接进入决赛提速）
+      const climbEnd = started + 2400;
+      let globalBest = seedScored[0]?.team.slice() || [];
+      let globalBestRes = await simEval(globalBest, 48);
+      rec(globalBest, globalBestRes);
+      for (let bi = 0; bi < Math.min(2, seedScored.length) && Date.now() < climbEnd; bi++) {
+        if (bi > 0 && globalBestRes.rate >= 0.999) break;
+        let cur = seedScored[bi].team.slice();
+        let curRes = await simEval(cur, 48);
+        let pass = 0;
+        while (Date.now() < climbEnd && pass < 3) {
+          pass++;
+          let improved = false;
+          for (let slot = 0; slot < cur.length && Date.now() < climbEnd; slot++) {
+            for (const cand of pool) {
+              if (Date.now() >= climbEnd) break;
+              if (cur.some(x => x.mon.uid === cand.mon.uid)) continue;
+              const trial = cur.slice();
+              trial[slot] = cand;
+              const k = keyOf(trial);
+              if (evalCache.has(k) || !legal(trial)) continue;
+              const rQ = await simEval(trial, 20);
+              if (rQ.rate >= curRes.rate - 0.06 && scoreRes(rQ) >= scoreRes(curRes) * 0.94) {
+                const rM = await simEval(trial, 48);
+                rec(trial, rM);
+                if (scoreRes(rM) > scoreRes(curRes) + 1e-6) {
+                  cur = trial; curRes = rM; improved = true;
+                  if (scoreRes(rM) > scoreRes(globalBestRes) + 1e-6) { globalBest = cur.slice(); globalBestRes = rM; }
+                }
+              }
+            }
+          }
+          if (!improved || curRes.rate >= 0.999) break;
+        }
+      }
+
+      // 3. 成对 2-Swap（同步互换传说 + Mega；未满 100% 时全力冲破局部最优）
+      const pairEnd = started + 3100;
+      const legSlot = globalBest.findIndex(c => legendSp(c.species));
+      const megaSlot = globalBest.findIndex(c => isMegaSp(c.species, state.data));
+      if (globalBestRes.rate < 0.999 && legSlot >= 0 && megaSlot >= 0 && legSlot !== megaSlot) {
+        for (let li = 0; li < Math.min(4, topLegs.length) && Date.now() < pairEnd; li++) {
+          for (let mi = 0; mi < Math.min(3, topMegas.length) && Date.now() < pairEnd; mi++) {
+            const trial = globalBest.slice();
+            trial[legSlot] = topLegs[li];
+            trial[megaSlot] = topMegas[mi];
             const k = keyOf(trial);
-            if (seen.has(k) || !legal(trial)) continue;
-            seen.add(k);
-            const r = simEval(trial, 16);
-            await sleep(0);
-            if (scoreRes(r) > scoreRes(bestRes) + 1e-6) {
-              best = trial; bestRes = r; improved = true;
-              candidates.push({ team: best.slice(), res: r });
+            if (evalCache.has(k) || !legal(trial)) continue;
+            const rQ = await simEval(trial, 20);
+            if (rQ.rate >= globalBestRes.rate - 0.05) {
+              const rM = await simEval(trial, 48);
+              rec(trial, rM);
+              if (scoreRes(rM) > scoreRes(globalBestRes) + 1e-6) { globalBest = trial; globalBestRes = rM; }
             }
           }
         }
-        if (!improved) break;
       }
-      const topList = candidates.sort((a, b) => scoreRes(b.res) - scoreRes(a.res)).slice(0, 4);
-      let winner = best, winnerRes = simEval(best, 100);
+
+      // 4. Top 决赛 120~160 场高精度定胜负（已 100% 稳过则 120 场速验 Top 3，拉锯关 160 场精验 Top 5）
+      const finalRuns = globalBestRes.rate >= 0.98 ? 120 : 160;
+      const topLimit = globalBestRes.rate >= 0.98 ? 3 : 5;
+      const topList = [...finalists.values()].sort((a, b) => scoreRes(b.res) - scoreRes(a.res)).slice(0, topLimit);
+      let winner = globalBest, winnerRes = await simEval(globalBest, finalRuns);
       for (const item of topList) {
-        if (keyOf(item.team) === keyOf(best)) continue;
-        const r = simEval(item.team, 100);
-        await sleep(0);
+        if (keyOf(item.team) === keyOf(winner)) continue;
+        if (winnerRes.rate >= 0.999 && Date.now() - started > 3200) break;
+        const r = await simEval(item.team, finalRuns);
         if (scoreRes(r) > scoreRes(winnerRes) + 1e-6) { winner = item.team; winnerRes = r; }
       }
       const tKey = ctx.regionKey + ':' + ctx.tier;
       state.elTeam = winner;
       state.elTeamKey = tKey;
-      state.elSim = { ...winnerRes, runs: 100, plan, projected: !state.fixOnlyHighLv, at: Date.now() };
+      state.elSim = { ...winnerRes, runs: finalRuns, plan, projected: !state.fixOnlyHighLv, evaluated, ms: Date.now() - started, at: Date.now() };
       setScores('eliteLeague:' + tKey, scored.map(c => ({
         uid: c.mon.uid, id: c.species.id, level: c.mon.level, shiny: !!c.mon.shiny, rank: c.mon.rank || 0, raw: scoreFor(c, state.preset),
       })));
-      log('info', 'elite league optimizer: done', { region: ctx.regionKey, tier: ctx.tier, rate: winnerRes.rate, team: winner.map(t => displayName(t.species.id)) });
+      log('info', 'elite league optimizer v2: done', { region: ctx.regionKey, tier: ctx.tier, rate: winnerRes.rate, evaluated, ms: Date.now() - started, team: winner.map(t => displayName(t.species.id)) });
     } catch (e) {
       logError('elite league optimizer: failed', e);
       state.errors = ['精英联盟优化器错误：' + e.message];
@@ -11745,7 +12568,7 @@
     const tierOpts = [1, 2, 3, 4, 5].map(t =>
       `<option value="${t}" ${t === ctx.tier ? 'selected' : ''}>精英 ${ELITE_ROMAN[t]}</option>`).join('');
     const simLine = sim
-      ? `<div class="pcopt-mut">优化结果（${sim.runs || 100} 场${sim.projected ? ' · 按 Lv.100 投影' : ''}）：通关率 <b>${Math.round((sim.rate || 0) * 1000) / 10}%</b> · 平均推进 ${(sim.avgCleared || 0).toFixed(2)}/${plan.length} 场 · ${summarizeEliteLeagueSim(sim, sim.plan || plan)}</div>`
+      ? `<div class="pcopt-mut">优化 2.0 结果（${sim.runs || 160} 场${sim.projected ? ' · 按 Lv.100 投影' : ''}${sim.evaluated ? ` · ${sim.ms || 0}ms 评估 ${sim.evaluated} 队` : ''}）：通关率 <b>${Math.round((sim.rate || 0) * 1000) / 10}%</b> · 平均推进 ${(sim.avgCleared || 0).toFixed(2)}/${plan.length} 场 · ${summarizeEliteLeagueSim(sim, sim.plan || plan)}</div>`
       : '';
     const pickLine = psim
       ? `<div class="pcopt-mut">当前选中 ${psim.count} 只（${psim.runs || PICK_RUNS} 场估算）：通关率 <b>${Math.round((psim.rate || 0) * 1000) / 10}%</b> · 平均推进 ${(psim.avgCleared || 0).toFixed(2)}/${plan.length} 场 · ${summarizeEliteLeagueSim(psim, psim.plan || plan)}</div>`
@@ -11806,8 +12629,9 @@
       const cands = legendCandidates(zone, state.legTier);
       const greedy = pickLegendTeam(cands, zone, state.legTier, state.engine, state.data);
       await sleep(0);
-      const refined = refineLegendTeam(greedy, cands, zone, state.legTier, state.engine, state.data);
+      const refined = refineLegendTeam(greedy, cands, zone, state.legTier, state.engine, state.data, 1600, state.optGoal || 'smart');
       state.legTeam = refined.team;
+      state.legMeta = { key: zone.id + ':' + state.legTier, evaluated: refined.evaluated || 0, ms: refined.ms || 0 };
       if (cands.length) {
         const sb = legendBoss(zone, state.legTier, refined.team.length ? refined.team : cands.slice(0, 6), state.engine, state.data);
         if (sb) {
@@ -11819,13 +12643,13 @@
       }
       await sleep(0);
       state.legTeamKey = zone.id + ':' + state.legTier;
-      log(refined.gain > 0.001 ? 'info' : 'debug', 'legend refine: ' + (refined.gain > 0.001 ? '+' + Math.round(refined.gain * 100) + '%' : 'unchanged'), { gain: refined.gain });
+      log(refined.gain > 0.001 ? 'info' : 'debug', 'legend refine v2: ' + (refined.gain > 0.001 ? '+' + Math.round(refined.gain * 100) + '%' : 'unchanged'), { gain: refined.gain, evaluated: refined.evaluated, ms: refined.ms });
       state.legOdds = state.legTeam.length
-        ? legendOdds(zone, state.legTier, state.legTeam, state.engine, state.data, save)
+        ? legendOdds(zone, state.legTier, state.legTeam, state.engine, state.data, save, 240)
         : null;
       if (state.legOdds) state.legOdds.key = zone.id + ':' + state.legTier;
       if (state.legOdds && state.legMraid) {
-        const so = legendOdds({ ...zone, shiny: true }, state.legTier, state.legTeam, state.engine, state.data, save);
+        const so = legendOdds({ ...zone, shiny: true }, state.legTier, state.legTeam, state.engine, state.data, save, 200);
         if (so) { state.legOdds.sWinChance = so.winChance; state.legOdds.sRounds = so.rounds; }
       }
       if (!state.legTeam.length) state.errors = ['电脑中没有 100 级候选宝可梦'];
@@ -12323,37 +13147,28 @@
     return { ok: true, why: '' };
   }
 
-  // 针对指定传说 Boss 自动搜索「高胜率优先 + 击杀回合最少（最快）」的 6 人最优队（带 5 分钟缓存）
+  // 针对指定传说/超级团战 Boss 自动搜索「稳赢+最速」6人最优队（已接入 2.0 多锚点束搜索 + CRN 2-Swap，带 5 分钟缓存）
   function tbPickFastStableLegendTeam(zone, save, tier = 0) {
     if (!zone || !save || !state.engine || !state.data) return null;
     const away = awayUids(save);
-    const cacheSig = zone.id + ':' + tier + ':' + (save.mons || []).length + ':' + away.size + ':' + (save.under?.gemsSpent || 0);
+    const cacheSig = zone.id + ':' + tier + ':' + (zone.shiny ? 1 : 0) + ':' + (save.mons || []).length + ':' + away.size + ':' + (save.under?.gemsSpent || 0);
     const cached = state.tbLegOptCache?.[cacheSig];
     if (cached && Date.now() - cached.at < 300e3) return cached;
     const cands = legendCandidates(zone, tier);
     if (!cands.length) return null;
     const greedy = pickLegendTeam(cands, zone, tier, state.engine, state.data);
-    const refined = refineLegendTeam(greedy, cands, zone, tier, state.engine, state.data, 350);
-    const oRef = legendOdds(zone, tier, refined.team, state.engine, state.data, save, 80);
-    const oGrd = greedy.map(c => c.mon.uid).join('|') === refined.team.map(c => c.mon.uid).join('|')
-      ? oRef : legendOdds(zone, tier, greedy, state.engine, state.data, save, 80);
-    // 比较两套队：都 ≥95% 稳赢时挑平均回合数最少的（刷得最快）；否则挑胜率最高的（绝不翻车）
-    const pickBetter = (aTeam, aO, bTeam, bO) => {
-      const aW = aO?.winChance ?? 0, bW = bO?.winChance ?? 0;
-      const aR = aO?.rounds || 999, bR = bO?.rounds || 999;
-      if (aW >= 0.95 && bW >= 0.95) return aR <= bR ? [aTeam, aO] : [bTeam, bO];
-      if (Math.abs(aW - bW) >= 0.03) return aW > bW ? [aTeam, aO] : [bTeam, bO];
-      return aR <= bR ? [aTeam, aO] : [bTeam, bO];
-    };
-    const [bestTeam, bestOdds] = pickBetter(refined.team, oRef, greedy, oGrd);
+    const refined = refineLegendTeam(greedy, cands, zone, tier, state.engine, state.data, 480, 'smart');
+    const bestTeam = refined.team?.length ? refined.team : greedy;
+    const crn = refined.crn || legendEvalCRN(bestTeam, zone, tier, state.engine, state.data, 120);
+    const avgR = crn.winRate > 0 ? crn.avgWinRounds : crn.avgRounds;
     const res = {
       at: Date.now(),
       team: bestTeam,
       uids: bestTeam.map(c => String(c.mon.uid)),
       names: bestTeam.map(c => displayName(c.species.id)),
-      win: bestOdds?.winChance ?? 0,
-      rounds: Math.round(bestOdds?.rounds || 0),
-      secPerTry: Math.round((bestOdds?.rounds || 0) * 3)
+      win: crn.winRate ?? 0,
+      rounds: Math.round(avgR || 0),
+      secPerTry: Math.round((avgR || 0) * 3)
     };
     (state.tbLegOptCache ||= {})[cacheSig] = res;
     return res;
@@ -12524,16 +13339,27 @@
     return hits;
   }
 
-  // 2. 冒险页原地智能自动续树果（零切屏 + 安全库存保护线 + 60s 防连点）
+  // 1b. v0.6.33 常见宝石拆地下碎片统计（常见5 / 少见10 / 稀有20 / 传说50）
+  function tbIdleGemShards(save, data = state.data) {
+    const gems = save?.under?.gems || {};
+    const rates = data?.cfg?.UNDERGROUND?.GEM_SHARDS || [5, 10, 20, 50];
+    let commonCount = 0;
+    for (const [k, v] of Object.entries(gems)) {
+      if (k.endsWith(':0') && +v > 0) commonCount += Math.floor(+v);
+    }
+    return { commonCount, commonShards: commonCount * (rates[0] ?? 5), rate: rates[0] ?? 5 };
+  }
+
+  // 2. 冒险页原地智能自动续树果（零切屏 + 安全库存保护线 + 60s 防连点 + v0.6.33 雾莲果延团战2h & 榴石果野生超级石×5）
   function tbAutoEatBerries(save) {
     if (!tbOnAdv() || !save || !state.data) return false;
     const now = Date.now();
     const minStock = Math.max(5, state.tbBerryMinStock || 20);
-    const tryEat = (itemKey, buffKey, label) => {
+    const tryEat = (itemKey, buffKey, label, minLeftMs = 600e3) => {
       const qty = +(save.items?.[itemKey] || 0);
       if (qty <= minStock) return false;
       const until = +(save.buffs?.[buffKey]?.until || 0);
-      if (until - now >= 600e3) return false;
+      if (until - now >= minLeftMs) return false;
       if (now - (state.tbLastBerryAt?.[itemKey] || 0) < 60000) return false;
       const btn = document.querySelector('#screen-adventure button.bag-cell.berry[data-k="' + itemKey + '"]');
       if (!tbClickable(btn)) return false;
@@ -12543,10 +13369,19 @@
       return true;
     };
     const adv = save.adv || {};
+    const inMraid = !!adv.zone?.mch;
+    const inWildGemLoop = !!(state.loop?.running && state.loop.target?.kind === 'gem');
     const inNormalLeg = !!(adv.zone && !adv.zone.elite && !adv.zone.chroma && !adv.zone.mch);
     const inRedGyara = !!(adv.chapter === 20 && !adv.zone && !adv.event && !adv.tower && !adv.league && !adv.gifts?.['red-gyarados']);
     const inNoXp = !!(adv.event || adv.tower || adv.league || adv.zone?.elite || adv.zone?.chroma || adv.zone?.mch);
     const inNormalAdv = !inNoXp && !adv.zone;
+    // v0.6.33：正在打章节超级团战且目标未出货 → 吃 1 颗雾莲果将团战窗口从 1h 延长至 2h！
+    if (state.tbAutoBerryRowap && inMraid && !tbMegaStoneDone(save, adv.zone.mch, state.tbMegaStopMode)) {
+      const slot = weatherSlotOf(state.data, now);
+      if (!mraidRoamCoversSlot(state.data, save, slot) && tryEat('rowap-berry', 'roam', '雾莲果(超级团战延2h)', 1800e3)) return true;
+    }
+    // v0.6.33：正在循环刷野生超级石 → 补吃榴石果，群战 5 只全部独立判定超级石掉率（效率×5）！
+    if (state.tbAutoBerryPomeg && inWildGemLoop && inNormalAdv && tryEat('pomeg-berry', 'horde', '榴石果(群战超级石×5)')) return true;
     if (state.tbAutoBerryRazz && (inNormalLeg || inRedGyara) && tryEat('golden-razz-berry', 'capture', '金色蔓莓果')) return true;
     if (state.tbAutoBerryPinap && !inNoXp) {
       const cap = state.data.cfg?.MAX_LEVEL ?? 100;
@@ -12600,10 +13435,16 @@
       return '<button type="button" data-daily-go="' + screen + '" title="' + esc(tip) + '" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid;border-radius:999px;font-size:11.5px;background:transparent;cursor:pointer;' + (colors[tone] || colors.mut) + '">' + text + '</button>';
     };
     const parts = [];
+    const shInfo = tbIdleGemShards(save, state.data);
     if (q) {
       const ugTone = ugReady ? 'hot' : (q.left > 0 && q.slots.length < q.bays ? 'warn' : 'ok');
       const priceNote = q.price ? ('/' + q.price) : '';
       parts.push(chip('underground', '⛏ 地下 ' + q.sent + '/' + q.perDay + (ugReady ? ' · 可领' + ugReady : '') + ' · 碎片 ' + shards + priceNote + (geodes ? ' · 晶洞' + geodes : ''), ugTone, '点击直达地下通道'));
+    }
+    if (shInfo.commonCount > 0 && shards < 1000 && shards + shInfo.commonShards >= 1000) {
+      parts.push(chip('underground', '💎 常见宝石可拆 +' + shInfo.commonShards + '碎片（破1000买传说！）', 'gold', 'v0.6.33：常见宝石每颗可打碎得 5 碎片，你当前 ' + shInfo.commonCount + ' 颗常见宝石拆掉即可凑满 1000 碎片在商店买传说宝石！'));
+    } else if (shInfo.commonCount >= 10) {
+      parts.push(chip('underground', '💎 常见宝石' + shInfo.commonCount + '颗(可拆+' + shInfo.commonShards + '碎片)', 'mut', 'v0.6.33 宝石打碎功能：闲置常见宝石每颗可拆 5 碎片'));
     }
     if (shopHits.length) {
       parts.push(chip('underground', '💎 商店命中: ' + esc(shopHits.map(tbGemLabel).join('/')), 'gold', '地下商店 3 小时刷新出现心愿/传说宝石，快去购买！'));
@@ -12624,19 +13465,21 @@
     if (isTue) parts.push(chip('raid', '⚡ 周二传说Mega团战日', 'gold', '每周二开放传说超级石团战'));
     if (wbLive || isSat) parts.push(chip('raid', wbLive ? '👑 阿尔宙斯世界首领开启中！' : '👑 周六世界首领日', wbLive ? 'gold' : 'warn', '世界首领活动'));
     const html = '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px;background:rgba(15,23,42,.35)"><span style="font-size:11.5px;font-weight:600;opacity:.8">📋 日常雷达</span>' + parts.join('') + '</div>';
-    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, geodes, shopHits.join(','), liveMraids.map(r => r.key).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, eggsMax, buddyMissing, isTue, isSat, wbLive]);
+    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, eggsMax, buddyMissing, isTue, isSat, wbLive]);
     mountBlock(host, 'dailybar', sig, html, el => {
       el.querySelectorAll('[data-daily-go]').forEach(b => b.onclick = () => tbJumpScreen(b.dataset.dailyGo));
     }, { prepend: true });
   }
 
-  // 地下通道真实 1v1 车轮战模拟器：精确对齐 app.34dfb8a4eb.js（10层守卫×2属性+FOE_RANKS+守卫前满血复活），为任意 3 人队自动找出收益最高的安全起跑层
-  function tbBestUndergroundStart(save, teamCands, theme, runs = 20) {
+  // 地下通道真实 1v1 车轮战模拟器 2.0：支持 360 层深层（含 FOE_RANKS + EXTRA_FIGHTS 250~400 + 预编译 1v1 缓存 + CRN 确定性种子，速度提升 4×）
+  function tbBestUndergroundStart(save, teamCands, theme, runs = 20, fastOnlyStarts = null) {
     const data = state.data, eng = state.engine;
     const U = data?.cfg?.UNDERGROUND || {};
     const bestEver = +(save?.under?.best || 0);
-    const starts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
-    const maxUnlocked = starts[starts.length - 1] || 1;
+    const allStarts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
+    const starts = fastOnlyStarts?.length ? fastOnlyStarts.filter(f => allStarts.includes(f)) : allStarts;
+    if (!starts.length) starts.push(allStarts[allStarts.length - 1] || 1);
+    const maxUnlocked = allStarts[allStarts.length - 1] || 1;
     const sBonus = U.START_BONUS || { 50: 1.05, 75: 1.1, 100: 1.15, 150: 1.3 };
     if (!data || !eng || !theme || !teamCands?.length) {
       return { bestStart: 1, avgFloor: 1, avgGuards: 0, bonus: 1, score: 0, maxUnlocked, table: [] };
@@ -12656,98 +13499,117 @@
     const lvAt = f => Math.min(data.cfg.MAX_LEVEL ?? 100, Math.round((U.LV0 ?? 30) + (f - 1) * (U.STEP ?? 0.7)));
     const fr = U.FOE_RANKS;
     const rankMax = U.RANK_MAX ?? 5;
-    const rankAt = (f, isGuard) => {
+    const rankAt = (f, isGuard, rng) => {
       if (!fr || f < fr.FROM) return 0;
       const x = (f - fr.FROM) / fr.EVERY;
       if (x >= rankMax) return rankMax;
       const hiR = Math.floor(x) + 1;
-      return isGuard ? hiR : (rnd() < (x % 1) ? hiR : (hiR - 1));
+      return isGuard ? hiR : (rng() < (x % 1) ? hiR : (hiR - 1));
     };
     const smAt = f => fr ? 1 + Math.max(0, f - (fr.FROM + rankMax * fr.EVERY)) * (fr.AFTER || 0) : 1;
+    const exF = U.EXTRA_FIGHTS;
+    const extraFightsAt = f => (!exF || f < exF.FROM) ? 0 : Math.min(exF.MAX ?? 2, Math.floor((f - exF.FROM) / Math.max(1, (exF.TO - exF.FROM) / Math.max(1, exF.MAX ?? 2)) + 1));
     const dmgMult = data.cfg.ENEMY_DAMAGE?.trainer ?? 0.9;
     const guardMult = U.GUARD_MULT ?? 2;
     const campRate = U.CAMP ?? 0.17;
     const BANDS = U.LOOT?.BANDS || [1, 25, 50, 75, 100, 150, 200];
-    // 按真实守卫晶洞/碎片/星桃果/大糖权重折算每只守卫价值（100+开始掉传说晶洞，150+满档2.4，200+至尊×3）
-    const G_VAL = [0.6, 1.5, 4.0, 6.5, 28, 65, 82];
+    const G_VAL = [0.6, 1.5, 4.0, 6.5, 28, 65, 92];
+    const maxFloorSim = Math.max(280, Math.min(400, bestEver + 90));
 
     const baseFighters = teamCands.map(c => {
       const m = c.mon || c;
       const sp = data.species[m.id];
       const proj = {
-        id: m.id, level: m.level || 100, shiny: !!m.shiny, owned: true, types: sp?.types || [],
+        id: m.id, level: m.level || 100, shiny: !!m.shiny, owned: true, reg: m.reg, types: sp?.types || [],
         ...(m.rank > 0 ? { rank: m.rank } : {}), ...(m.taste ? { taste: m.taste } : {}),
         ...(m.ban?.length ? { ban: m.ban } : {}),
       };
       const maxHp = eng.maxHp(proj);
       const spe = eng.statsOf(proj)?.spe ?? 100;
-      return { proj, maxHp, spe };
+      return { uid: m.uid, proj, maxHp, spe };
     });
 
-    const fight1v1 = (ts, foeSp, fLv, fRank, fStatMult) => {
+    const matchMemo = new Map();
+    const getMatch = (a, foeSp, fLv, fRank, smKey, fStatMult) => {
+      const k = a.uid + '|' + foeSp.id + '|' + fLv + '|' + fRank + '|' + smKey;
+      let hit = matchMemo.get(k);
+      if (hit) return hit;
       const foe = { id: foeSp.id, level: fLv, types: foeSp.types, ...(fRank ? { rank: fRank } : {}), statMult: fStatMult };
-      let fHp = eng.maxHp(foe);
+      const fHp = eng.maxHp(foe);
       const fSpe = eng.statsOf(foe)?.spe ?? 80;
-      let rounds = 0;
-      while (fHp > 0 && rounds < 50) {
-        const a = ts.find(x => x.hp > 0);
-        if (!a) return false;
-        rounds++;
-        const allyFirst = a.spe > fSpe || (a.spe === fSpe && rnd() < 0.5);
-        const allyHit = () => {
-          const mv = eng.bestMove(a.proj, foe.types, foe);
-          if (!mv || (mv.acc < 100 && rnd() * 100 > mv.acc)) return;
-          const d = eng.damage(a.proj, foe, mv, eng.typeEff(mv.type, foe.types)) / 0.925 * (0.85 + rnd() * 0.15);
-          fHp -= Math.max(1, Math.round(d));
-        };
-        const foeHit = () => {
-          const fmv = eng.bestMove(foe, a.proj.types, a.proj);
-          if (!fmv || (fmv.acc < 100 && rnd() * 100 > fmv.acc)) return;
-          const fd = eng.damage(foe, a.proj, fmv, eng.typeEff(fmv.type, a.proj.types)) / 0.925 * (0.85 + rnd() * 0.15) * dmgMult;
-          a.hp -= Math.max(1, Math.round(fd));
-        };
-        if (allyFirst) { allyHit(); if (fHp > 0) foeHit(); }
-        else { foeHit(); if (a.hp > 0) allyHit(); }
-      }
-      return fHp <= 0;
+      const mv = eng.bestMove(a.proj, foe.types, foe);
+      const aDmg = mv ? eng.damage(a.proj, foe, mv, eng.typeEff(mv.type, foe.types)) * ((mv.acc || 100) / 100) : 0;
+      const fmv = eng.bestMove(foe, a.proj.types, a.proj);
+      const fDmg = fmv ? eng.damage(foe, a.proj, fmv, eng.typeEff(fmv.type, a.proj.types)) * ((fmv.acc || 100) / 100) * dmgMult : 0;
+      hit = { fHp, fSpe, aDmg: Math.max(0.5, aDmg), fDmg: Math.max(0.5, fDmg) };
+      matchMemo.set(k, hit);
+      return hit;
     };
 
+    const fight1v1Fast = (hps, foeSp, fLv, fRank, fStatMult, rng) => {
+      const smKey = Math.round(fStatMult * 100);
+      let aliveIdx = 0;
+      while (aliveIdx < baseFighters.length && hps[aliveIdx] <= 0) aliveIdx++;
+      if (aliveIdx >= baseFighters.length) return false;
+      let fHp = -1;
+      while (aliveIdx < baseFighters.length) {
+        const a = baseFighters[aliveIdx];
+        const m = getMatch(a, foeSp, fLv, fRank, smKey, fStatMult);
+        if (fHp < 0) fHp = m.fHp;
+        const jitter = 0.92 + rng() * 0.16;
+        const aD = m.aDmg * jitter, fD = m.fDmg * (2 - jitter);
+        const tKill = Math.ceil(fHp / aD);
+        const tDie = Math.ceil(hps[aliveIdx] / fD);
+        const allyFirst = a.spe > m.fSpe || (a.spe === m.fSpe && rng() < 0.5);
+        if (allyFirst) {
+          if (tKill <= tDie) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - (tKill - 1) * fD); return true; }
+          fHp = Math.max(0, fHp - tDie * aD); hps[aliveIdx] = 0; aliveIdx++;
+        } else {
+          if (tKill < tDie) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - tKill * fD); return true; }
+          fHp = Math.max(0, fHp - (tDie - 1) * aD); hps[aliveIdx] = 0; aliveIdx++;
+        }
+      }
+      return false;
+    };
+
+    const themeSeed = (theme.key || 'u').split('').reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 17);
     const table = [];
     for (const sf of starts) {
       const bonus = sBonus[sf] || 1;
       let fSum = 0, gSum = 0, sSum = 0;
       for (let r = 0; r < runs; r++) {
-        const ts = baseFighters.map(b => ({ proj: b.proj, maxHp: b.maxHp, hp: b.maxHp, spe: b.spe }));
+        const rng = mulberry32((themeSeed + sf * 7919 + Math.imul(r + 1, 0x9E3779B1)) >>> 0);
+        const hps = baseFighters.map(b => b.maxHp);
         let lastF = sf - 1, guards = 0, runScore = 0;
-        for (let f = sf; f <= 260; f++) {
-          const wf = wPool[Math.floor(rnd() * wPool.length)];
-          if (!fight1v1(ts, wf, lvAt(f), rankAt(f, false), smAt(f))) break;
-          if (rnd() < campRate) for (const a of ts) a.hp = a.maxHp;
+        for (let f = sf; f <= maxFloorSim; f++) {
+          const flv = lvAt(f), fsm = smAt(f);
+          const nFights = 1 + extraFightsAt(f);
+          let okFloor = true;
+          for (let fi = 0; fi < nFights; fi++) {
+            const wf = wPool[Math.floor(rng() * wPool.length)];
+            if (!fight1v1Fast(hps, wf, flv, rankAt(f, false, rng), fsm, rng)) { okFloor = false; break; }
+          }
+          if (!okFloor) break;
+          if (rng() < campRate) for (let i = 0; i < hps.length; i++) hps[i] = baseFighters[i].maxHp;
           if (f % 10 === 0) {
-            for (const a of ts) a.hp = a.maxHp;
-            const gf = gPool[Math.floor(rnd() * gPool.length)];
-            if (!fight1v1(ts, gf, lvAt(f), rankAt(f, true), smAt(f) * guardMult)) break;
+            for (let i = 0; i < hps.length; i++) hps[i] = baseFighters[i].maxHp;
+            const gf = gPool[Math.floor(rng() * gPool.length)];
+            if (!fight1v1Fast(hps, gf, flv, rankAt(f, true, rng), fsm * guardMult, rng)) break;
             guards++;
             let b = 0;
             for (let bi = BANDS.length - 1; bi >= 0; bi--) if (f >= BANDS[bi]) { b = bi; break; }
-            runScore += (G_VAL[b] ?? 82) * bonus;
+            runScore += (G_VAL[b] ?? 92) * bonus;
           }
           lastF = f;
         }
         fSum += lastF; gSum += guards; sSum += runScore;
       }
-      table.push({
-        sf, bonus,
-        avgFloor: fSum / runs,
-        avgGuards: gSum / runs,
-        score: sSum / runs,
-      });
+      table.push({ sf, bonus, avgFloor: fSum / runs, avgGuards: gSum / runs, score: sSum / runs });
     }
-    // 防暴毙过滤：起跑层必须平均至少能打过 1.0 只守卫；同收益相近（>=92%）时优先选更高起跑层省时间！
     const safe = table.filter(x => x.avgGuards >= 1.0);
-    const pool = safe.length ? safe : table;
-    const maxScore = Math.max(...pool.map(x => x.score));
-    const best = pool
+    const poolRes = safe.length ? safe : table;
+    const maxScore = Math.max(...poolRes.map(x => x.score));
+    const best = poolRes
       .filter(x => x.score >= maxScore * 0.92)
       .sort((a, b) => b.sf - a.sf || b.score - a.score)[0] || table[0];
     return {
@@ -12756,19 +13618,122 @@
     };
   }
 
-  // 为地下通道指定槽位算出「零冲突、未出勤、真实满级优先」的最强 3 人队（1v1 车轮战强队抱团破 100/150 层守卫壁垒）
+  // 地下通道优化器 2.0：直接基于真实 360 层守卫车轮战模拟器做 1-Swap + 2-Swap 寻优 + 全 3! 站位排列优化
+  function optimizeUndergroundTeam(save, theme, cands, size = 3, budgetMs = 800) {
+    const started = Date.now();
+    const foes = undergroundFoes(theme, state.data, save);
+    if (!cands.length || !foes.length) return { team: [], scored: [], plan: null, evaluated: 0, ms: 0 };
+    const cap = state.data.cfg?.MAX_LEVEL ?? 100;
+    const scored = scoreCandidates(state.engine, state.data, foes, cands, cap, true);
+    rankCandidates(scored, state.preset);
+    const strict = state.fixStrictRules !== false;
+    const pool = [];
+    const seenP = new Set();
+    const addP = (arr, limit) => {
+      let n = 0;
+      for (const c of arr) {
+        if (n >= limit || pool.length >= 28) break;
+        if (seenP.has(c.mon.uid)) continue;
+        seenP.add(c.mon.uid); pool.push(c); n++;
+      }
+    };
+    addP(scored, 18);
+    addP(scored.filter(c => isMegaSp(c.species, state.data)), 5);
+    addP(scored.filter(c => (c.mon.rank || 0) >= 2 || c.mon.shiny), 8);
+    const legal = t => {
+      let megaN = 0;
+      for (let i = 0; i < t.length; i++) {
+        if (strict && isMegaSp(t[i].species, state.data) && ++megaN > 1) return false;
+        for (let j = i + 1; j < t.length; j++) if (t[j].mon.uid === t[i].mon.uid || t[j].species.id === t[i].species.id) return false;
+      }
+      return !strict || !teamApartConflict(t, state.data);
+    };
+    const keySet = t => t.map(c => c.mon.uid).sort().join('|');
+    const bestEver = +(save?.under?.best || 0);
+    const U = state.data.cfg?.UNDERGROUND || {};
+    const allStarts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
+    // 快速寻优只测最高的 2 个起跑层（如 100 和 150），终审时再跑全起跑层表
+    const probeStarts = allStarts.slice(-2);
+    const evalScore = p => (p.score || 0) * 100 + (p.avgFloor || 0);
+    const seen = new Set();
+    let evaluated = 0;
+    const fillUgSeed = ordered => {
+      const t = [];
+      for (const c of ordered) {
+        if (t.length >= size) break;
+        if (legal(t.concat([c]))) t.push(c);
+      }
+      return t;
+    };
+    const seedList = [
+      fillUgSeed(pool),
+      fillUgSeed(pool.slice().sort((a, b) => ((b.mon.rank || 0) * 120 + (b.mon.shiny ? 25 : 0) + b.avgDmg * 0.1) - ((a.mon.rank || 0) * 120 + (a.mon.shiny ? 25 : 0) + a.avgDmg * 0.1))),
+      fillUgSeed(pool.slice().sort((a, b) => (b.avgRounds * (1 + (b.mon.rank || 0) * 0.25)) - (a.avgRounds * (1 + (a.mon.rank || 0) * 0.25)))),
+    ].filter(t => t.length);
+    let best = seedList[0] || [];
+    if (!best.length) return { team: [], scored, plan: null, evaluated: 0, ms: Date.now() - started };
+    seen.add(keySet(best));
+    let bestPlan = tbBestUndergroundStart(save, best, theme, 14, probeStarts);
+    evaluated++;
+    for (let si = 1; si < seedList.length; si++) {
+      const k = keySet(seedList[si]);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const p = tbBestUndergroundStart(save, seedList[si], theme, 14, probeStarts);
+      evaluated++;
+      if (evalScore(p) > evalScore(bestPlan) + 1e-6) { best = seedList[si]; bestPlan = p; }
+    }
+    const deadline = started + budgetMs;
+    // 1-Swap 爬山
+    let pass = 0;
+    while (Date.now() < deadline && pass < 2) {
+      pass++;
+      let improved = false;
+      for (let slot = 0; slot < best.length && Date.now() < deadline; slot++) {
+        for (const cand of pool) {
+          if (Date.now() >= deadline) break;
+          if (best.some(x => x.mon.uid === cand.mon.uid)) continue;
+          const trial = best.slice();
+          trial[slot] = cand;
+          const k = keySet(trial);
+          if (seen.has(k) || !legal(trial)) continue;
+          seen.add(k);
+          trial.sort((a, b) => scoreFor(b, state.preset) - scoreFor(a, state.preset));
+          const p = tbBestUndergroundStart(save, trial, theme, 14, probeStarts);
+          evaluated++;
+          if (evalScore(p) > evalScore(bestPlan) + 1e-6) { best = trial; bestPlan = p; improved = true; }
+        }
+      }
+      if (!improved) break;
+    }
+    // 对最终 3 人队穷举全部 3! = 6 种出场站位排列，找到最优 1-2-3 顺序！
+    if (best.length === 3 && Date.now() < deadline + 200) {
+      const perms = [
+        [best[0], best[1], best[2]], [best[0], best[2], best[1]],
+        [best[1], best[0], best[2]], [best[1], best[2], best[0]],
+        [best[2], best[0], best[1]], [best[2], best[1], best[0]],
+      ];
+      let bestOrd = best, bestOrdPlan = tbBestUndergroundStart(save, best, theme, 24);
+      evaluated++;
+      for (let pi = 1; pi < perms.length; pi++) {
+        const p = tbBestUndergroundStart(save, perms[pi], theme, 24);
+        evaluated++;
+        if (evalScore(p) > evalScore(bestOrdPlan) + 1e-6) { bestOrd = perms[pi]; bestOrdPlan = p; }
+      }
+      best = bestOrd;
+      bestPlan = bestOrdPlan;
+    } else {
+      bestPlan = tbBestUndergroundStart(save, best, theme, 24);
+    }
+    return { team: best, scored, plan: bestPlan, evaluated, ms: Date.now() - started };
+  }
+
+  // 为地下通道指定槽位算出「零冲突、未出勤、真实满级优先」的最强 3 人队（接入 2.0 真实模拟 + 站位优化）
   function tbPickUndergroundTeam(save, theme, bayIdx) {
     if (!save || !theme || !state.data || !state.engine) return [];
     const U = state.data.cfg?.UNDERGROUND || {};
     const size = U.TEAM ?? 3;
     const cap = state.data.cfg?.MAX_LEVEL ?? 100;
-    const foes = undergroundFoes(theme, state.data, save);
-    if (!foes.length) return [];
-    const enemies = foes.map(e => {
-      const types = state.data.species[e.id]?.types || [];
-      const proj = { id: e.id, level: e.level, types, ...(e.statMult ? { statMult: e.statMult } : {}) };
-      return { ...e, proj, types, hp: state.engine.maxHp(proj) };
-    });
     const blocked = new Set([...undergroundBlocked(save), ...awayUids(save)]);
     for (const u of save.team || []) if (u) blocked.add(String(u));
     for (const [k, arr] of Object.entries(save.eventTeams || {})) {
@@ -12783,10 +13748,7 @@
     if (!rawCands.length) return [];
     const maxLv = rawCands.filter(c => (c.mon.level || 0) >= cap);
     const cands = maxLv.length >= size ? maxLv : rawCands;
-    const scored = scoreCandidates(state.engine, state.data, foes, cands, cap, true);
-    const picked = pickVsFoes(scored, enemies, state.engine, state.data, state.preset, size) || [];
-    // 1v1 车轮战：把主输出核心排在 1 号位先清场
-    return picked.slice().sort((a, b) => (scoreFor(b, state.preset) - scoreFor(a, state.preset)));
+    return optimizeUndergroundTeam(save, theme, cands, size, 340).team || [];
   }
 
   // 零打扰智能地下通道巡检 + 真·全自动配队 + 按队伍真实实力自动切换最优防暴毙起跑层发车
@@ -13411,19 +14373,23 @@
             teamBtn.click();
             const pickReady = await tbWaitFor(() => document.querySelector('#evt-team .slot, #evt-pop #evt-opt'), 2400, 100);
             if (pickReady) {
-              const optBtn = document.querySelector('#evt-pick.open #evt-opt, #evt-pop #evt-opt');
-              if (optBtn && tbClickable(optBtn)) {
-                optBtn.click();
-                await sleep(320);
-                tbAddLog('超级团战进场前已一键补满「' + label + '」6 人队');
-              } else if (state.engine) {
+              let applied = 0;
+              if (state.engine) {
                 const mz = megaRaidZone(rd, readSave(), state.data, !!rd.shiny);
-                const cands = legendCandidates(mz, 0);
-                const g = pickLegendTeam(cands, mz, 0, state.engine, state.data);
-                const r = refineLegendTeam(g, cands, mz, 0, state.engine, state.data);
-                if (r?.team?.length) {
-                  await applyToEventPicker(r.team);
-                  tbAddLog('超级团战进场前已自动配好「' + label + '」最优 6 人队');
+                const opt = tbPickFastStableLegendTeam(mz, readSave(), 0);
+                if (opt?.team?.length) {
+                  applied = await applyToEventPicker(opt.team);
+                  if (applied >= 6) {
+                    tbAddLog('✨ 超级团战 2.0 配好「' + label + '」稳速队（胜率 ' + Math.round(opt.win * 100) + '% · ~' + opt.rounds + '回合）');
+                  }
+                }
+              }
+              if (applied < 6) {
+                const optBtn = document.querySelector('#evt-pick.open #evt-opt, #evt-pop #evt-opt');
+                if (optBtn && tbClickable(optBtn)) {
+                  optBtn.click();
+                  await sleep(320);
+                  tbAddLog('超级团战进场前已补满「' + label + '」6 人队');
                 }
               }
             }
@@ -14623,14 +15589,14 @@
         if (!ctx.gate || !raidRow.unlocked) {
           timeLine = `<span class="pcopt-mut">🔒 ${esc(primary?.need || '未解锁')}</span>`;
         } else if (raidRow.live) {
-          timeLine = `<span style="color:#4ade80;font-weight:700" data-tb-mraid-cd="${esc(r.key)}">🟢 开放中 · 剩余 ${mmss(Math.max(0, raidRow.until - now))}（至 ${hhmm(new Date(raidRow.until))}）</span>`;
+          timeLine = `<span style="color:#4ade80;font-weight:700" data-tb-mraid-cd="${esc(r.key)}">🟢 开放中${raidRow.rowapExt ? '✨雾莲延2h' : ''} · 剩余 ${mmss(Math.max(0, raidRow.until - now))}（至 ${hhmm(new Date(raidRow.until))}）</span> <span class="pcopt-tag">🍇雾莲果可延2h</span>`;
         } else if (raidRow.next != null) {
-          timeLine = `<span style="color:#fde047">⏰ ${esc(dhm(Math.max(0, raidRow.next - now)))}后开放（${hhmm(new Date(raidRow.next))}）</span>`;
+          timeLine = `<span style="color:#fde047">⏰ ${esc(dhm(Math.max(0, raidRow.next - now)))}后开放（${hhmm(new Date(raidRow.next))}）</span> <span class="pcopt-tag">🍇雾莲果可延2h</span>`;
         } else {
           timeLine = `<span class="pcopt-mut">🌙 未来 24h 无开放窗口</span>`;
         }
       } else if (sec === 'wild' && r.wild) {
-        kindBadge = '<span class="pcopt-tag wild">🌿 野外掉落</span>';
+        kindBadge = '<span class="pcopt-tag wild">🌿 野外掉落</span> <span class="pcopt-tag ok" title="v0.6.33 修复：榴石果群战 5 只全部独立判定超级石">🍒 榴石果×5</span>';
         const wRate = r.wild.rateNow || r.wild.rate;
         const spots = primary?.rank?.place || gemSpots(data, ctx, r.wild.at).zones.join('、') || '全地区野外';
         const famLine = (r.wild.fam || []).slice(0, 3).map(displayName).join('/');
@@ -15039,7 +16005,7 @@
     if (state.tbAutoUnder) activePills.push('地下');
     if (state.tbAutoHatch) activePills.push('孵蛋');
     if (state.tbAutoBuddy) activePills.push('伙伴');
-    if (state.tbAutoBerryPinap || state.tbAutoBerryRazz || state.tbAutoBerryLansat || state.tbAutoBerryStarf) activePills.push('续果');
+    if (state.tbAutoBerryPinap || state.tbAutoBerryRazz || state.tbAutoBerryLansat || state.tbAutoBerryStarf || state.tbAutoBerryRowap || state.tbAutoBerryPomeg) activePills.push('续果');
     if (!state.tbSchedRunning && state.tbEliteRunning) activePills.push('精英接力');
     if (!state.tbSchedRunning && (state.tbMegaRaidAuto || state.tbMegaStoneRunning || loopRunningGem)) activePills.push('超级石');
     if (!state.tbSchedRunning && state.tbLegRunning) activePills.push('传说队列');
@@ -15186,6 +16152,8 @@
               <label><input type="checkbox" data-tb="berry-pinap" ${state.tbAutoBerryPinap ? 'checked' : ''}> 凰梨果(${save.items?.['pinap-berry'] || 0})</label>
               <label><input type="checkbox" data-tb="berry-lansat" ${state.tbAutoBerryLansat ? 'checked' : ''}> 兰萨果(${save.items?.['lansat-berry'] || 0})</label>
               <label><input type="checkbox" data-tb="berry-starf" ${state.tbAutoBerryStarf ? 'checked' : ''}> 星桃果(${save.items?.['starf-berry'] || 0})</label>
+              <label title="v0.6.33：正在打未出货的章节超级团战时自动吃 1 颗雾莲果，将窗口从 1h 延至 2h"><input type="checkbox" data-tb="berry-rowap" ${state.tbAutoBerryRowap ? 'checked' : ''}> 🍇雾莲果(${save.items?.['rowap-berry'] || 0})</label>
+              <label title="v0.6.33：循环刷野生超级石时自动续吃榴石果，群战 5 只全部独立判定超级石(效率×5)"><input type="checkbox" data-tb="berry-pomeg" ${state.tbAutoBerryPomeg ? 'checked' : ''}> 🍒榴石果(${save.items?.['pomeg-berry'] || 0})</label>
             </div>
           </div>
           <div class="pcopt-tb-card">
@@ -15388,7 +16356,7 @@
       schedRows.map(r => r.id + ':' + (r.on ? 1 : 0) + ':' + r.st.badge).join('|'),
       inLegNoRazz, state.tbAutoDismiss, state.tbAutoReturnAdv, state.tbIdleReturnSec, state.tbAutoUnder, state.tbAutoUnderOpt, state.tbAutoHatch, state.tbAutoBuddy, state.tbBuddyMode,
       state.tbDailyAuto, state.tbDailyBloc, state.tbDailyCandy, state.tbDailyRaid, state.tbDailyActive?.kind, blocQ.done, candyQ.done, raidSt.drawn, raidSt.done, raidSt.pity,
-      state.tbAutoBerryRazz, state.tbAutoBerryPinap, state.tbAutoBerryLansat, state.tbAutoBerryStarf, state.tbBerryMinStock,
+      state.tbAutoBerryRazz, state.tbAutoBerryPinap, state.tbAutoBerryLansat, state.tbAutoBerryStarf, state.tbAutoBerryRowap, state.tbAutoBerryPomeg, state.tbBerryMinStock,
       (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key,
       state.tbAutoTrainSwap, state.tbTrainQueue.join(','),
       state.tbMegaStopMode, state.tbMegaRaidAuto, (state.tbMegaRaidFilter || []).join(','), state.tbMegaStoneRunning, state.tbMegaStoneQueue.join(','), state.tbMegaStoneCur,
@@ -15630,6 +16598,8 @@
       bindCb('berry-pinap', 'tbAutoBerryPinap', 'pcopt-berry-pinap');
       bindCb('berry-lansat', 'tbAutoBerryLansat', 'pcopt-berry-lansat');
       bindCb('berry-starf', 'tbAutoBerryStarf', 'pcopt-berry-starf');
+      bindCb('berry-rowap', 'tbAutoBerryRowap', 'pcopt-berry-rowap', v => { tbAddLog(v ? '🍇 已开启超级团战自动续雾莲果（1h → 2h）' : '已关闭自动续雾莲果'); });
+      bindCb('berry-pomeg', 'tbAutoBerryPomeg', 'pcopt-berry-pomeg', v => { tbAddLog(v ? '🍒 已开启野生超级石自动续榴石果（群战×5）' : '已关闭自动续榴石果'); });
       // 🛡️ 温和拟人节流 + 自动作息暂停控件绑定
       bindCb('safe-human', 'tbSafeHuman', 'pcopt-safe-human', v => { tbAddLog(v ? '🛡️ 已开启温和拟人节流（随机停顿+温和上限）' : '已关闭温和拟人节流（恢复原速节流）'); });
       bindCb('safe-rest-on', 'tbSafeRestOn', 'pcopt-safe-rest-on', v => { state.tbSafeWorkLimitMs = 0; tbAddLog(v ? '🛡️ 已开启自动作息休眠' : '已关闭自动作息休眠'); });
@@ -15981,7 +16951,9 @@
     runWhatIfSim, mountDailyBar, mountToolbox, renderFarmItemsHtml, renderMegaCenterHtml, tbStartItemLoopDirect, activeFarmPicks,
     SCRIPT_VER, tbCompareVer, tbCheckScriptUpdate,
     tbSafeIsBreaking, tbSafeHumanDelayMs, tbSafeUpdateClock, tbSafeStartManualBreak, tbSafeEndBreak, tbSafeResetClock, tbPaceText,
-    worldBossContext, pickWorldBossTeam, runWorldBossOptimizer, parseBundle
+    worldBossContext, pickWorldBossTeam, runWorldBossOptimizer, parseBundle,
+    legendEvalCRN, scoreLegendCRN, optimizeUndergroundTeam, simBlocBossExact, tbIdleGemShards,
+    megaRaidBoard, mraidRoamCoversSlot, runEliteLeagueOptimizer, refineLegendTeam, pickLegendTeam, legendCandidates, legendOdds
   };
   try { if (typeof unsafeWindow !== 'undefined') unsafeWindow.__pcopt = window.__pcopt; } catch {}
 })();
