@@ -2,7 +2,7 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.27
+// @version      1.20.9-lite.28
 // @description  精简稳定全能版：支持 GitHub Pages 联网自动检测更新与一键更新；将进阶仪表盘整合进「🧰 全能挂机与日常助手」6页签统一面板；道具刷取支持「🧬 基格尔德细胞(100)」「👻 花岩怪灵魂(108)+夜晚灵魂之塔抓花岩怪」一键截断循环；清晰超级石中心（中文石名+超级形态+精确开放时间+搜索筛选+单击开打/开刷/排队列）；内置统一优先级总控调度器、地下/孵蛋/伙伴/树果自动化、糖果工厂与方块Boss优化器。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.27';
+  const SCRIPT_VER = '1.20.9-lite.28';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -4105,6 +4105,21 @@
     const key = state.learnAll ? gameCounterKey(mon, target, null, eng, data, state.learnAll, {}) : null;
     return key ? asMove(key) : null;
   }
+  // 精确计算首领光环倍率 A（普通队员 C = max(1, lv/100 * 1.15^rank)，闪光队员 C 恒为 1.0；Boss 血量×A、伤害×A²）
+  function teamBossAura(team, data) {
+    if (!team?.length) return 1;
+    const cfg = data?.cfg || {};
+    const maxLv = cfg.MAX_LEVEL ?? 100, rankStat = cfg.RANK_STAT ?? 1.15, rankMax = cfg.UNDERGROUND?.RANK_MAX ?? 5;
+    const sum = team.reduce((a, c) => {
+      const m = c.mon || c;
+      const isSh = !!(c.proj?.shiny ?? m.shiny);
+      if (isSh) return a + 1;
+      const lv = Math.min(c.proj?.level ?? m.level ?? maxLv, maxLv);
+      const rk = Math.min(rankMax, Math.floor(c.proj?.rank ?? m.rank ?? 0));
+      return a + Math.max(1, (lv / maxLv) * Math.pow(rankStat, rk));
+    }, 0);
+    return Math.pow(sum / team.length, cfg.LEGEND_ZONE?.AURA || 1);
+  }
   function legendBoss(zone, tier, team, eng, data) {
     const cfg = data.cfg;
     const sp = data.species[zone.id];
@@ -4664,9 +4679,12 @@
     const q = winChance * pCatch;
     const expected = q > 0 ? Math.min(9999, 1 / q) : 9999;
     const fails = q > 0 ? Math.pow(1 - q, 100) : 1;
+    const hasAura = !tier && !zone?.mega && !zone?.mcap;
+    const aura = hasAura ? teamBossAura(team, data) : 1;
     return {
       winChance, rounds: Math.round(rounds), pCatch, attempts: expected,
       runMs, totalMs: expected * runMs, guaranteed: fails, speed,
+      aura: hasAura ? aura : null,
       noCatch: (tier && !zone.mcap && tier !== 6) ? true : zone.uncatchable ? 'mega' : false
     };
   }
@@ -4773,11 +4791,13 @@
   }
   function buildLegendDiversePool(cands, partOf, boss, zone, tier, data, maxPool = 52) {
     const scored = cands.map(c => ({ c, p: partOf(c) }));
+    const isAuraBattle = !tier && !zone?.mega && !zone?.mcap;
+    const capPool = isAuraBattle ? Math.max(maxPool, 62) : maxPool;
     const picked = new Set();
     const out = [];
     const addTop = (arr, limit) => {
       let n = 0;
-      for (let i = 0; i < arr.length && n < limit && out.length < maxPool; i++) {
+      for (let i = 0; i < arr.length && n < limit && out.length < capPool; i++) {
         const c = arr[i].c;
         if (picked.has(c.mon.uid)) continue;
         picked.add(c.mon.uid);
@@ -4786,6 +4806,11 @@
       }
     };
     addTop(scored.slice().sort((a, b) => (b.p.value + b.p.dot) - (a.p.value + a.p.dot)), 26);
+    if (isAuraBattle) {
+      // 首领光环战专享：强制为「零光环候选（闪光高阶 + R0克制）」留席，防止全被普通高阶挤出搜索池
+      addTop(scored.filter(x => x.c.mon.shiny).sort((a, b) => (b.p.value + b.p.dot) - (a.p.value + a.p.dot)), 10);
+      addTop(scored.filter(x => x.c.mon.shiny || !(x.c.mon.rank || 0)).sort((a, b) => (b.p.value + b.p.dot) - (a.p.value + a.p.dot)), 12);
+    }
     addTop(scored.filter(x => isMegaSp(x.c.species, data)).sort((a, b) => (b.p.value + b.p.dot) - (a.p.value + a.p.dot)), 10);
     addTop(scored.filter(x => legendSp(x.c.species)).sort((a, b) => (b.p.value + b.p.dot) - (a.p.value + a.p.dot)), 8);
     addTop(scored.slice().sort((a, b) => (b.p.dps * Math.min(12, b.p.alive)) - (a.p.dps * Math.min(12, a.p.alive))), 10);
@@ -4880,6 +4905,16 @@
       }
     }
     pushSeed(fillLegendSeed([], pool, partOf, legal, data, size, 'speed'));
+    // 首领光环战（普通传说捕获 / 章节天气超级团战）：额外注入「零光环纯闪/R0 稳态队、零光环极速队、1核心+5零光环混编队」直接 CRN 赛马
+    if (!isEliteMode) {
+      const zeroAuraPool = pool.filter(c => c.mon.shiny || !(c.mon.rank || 0));
+      if (zeroAuraPool.length >= Math.min(size, 4)) {
+        pushSeed(fillLegendSeed([], zeroAuraPool, partOf, legal, data, size, 'bal'));
+        pushSeed(fillLegendSeed([], zeroAuraPool, partOf, legal, data, size, 'speed'));
+        const topNonZero = pool.find(c => !c.mon.shiny && (c.mon.rank || 0) > 0);
+        if (topNonZero) pushSeed(fillLegendSeed([topNonZero], zeroAuraPool, partOf, legal, data, size, 'bal'));
+      }
+    }
     const statusTop = pool.filter(c => {
       const l = partOf(c).land || {};
       return (l.burn || 0) + (l.poison || 0) + (l.sleep || 0) + (l.freeze || 0) > 0.08;
@@ -7649,7 +7684,8 @@
       : ` · 闪光个体（六项能力 +10%）胜率 ${winPct(o.sWinChance)}`
         + (o.sRounds ? `、平均 ${o.sRounds} 回合拿下` : '，模拟里没有拿下');
     if (o.winChance < 0.02) return `胜率 ${winPct(o.winChance)} · 当前队伍还无法取胜` + shiny;
-    const head = `胜率 ${winPct(o.winChance)} · ${o.rounds} 回合 ≈ ${fmtTime(o.runMs)}/次`;
+    const auraTag = o.aura != null ? ` · 光环 ×${o.aura.toFixed(2)}${o.aura <= 1.005 ? '(零增幅)' : ''}` : '';
+    const head = `胜率 ${winPct(o.winChance)} · ${o.rounds} 回合 ≈ ${fmtTime(o.runMs)}/次` + auraTag;
     if (o.noCatch === 'mega') return head + ' · 首领不可捕捉，胜利只结算掉落' + shiny;
     if (o.noCatch) return head + ' · 胜利即结算，无捕获判定' + shiny;
     return head
@@ -7951,6 +7987,10 @@
     tbGemWish: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-gem-wish') || '["dragon:3","ice:3"]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : ['dragon:3', 'ice:3']; } catch { return ['dragon:3', 'ice:3']; } })(),
     tbShopNotifiedAt: '',
     tbBerryMinStock: (() => { try { const n = +localStorage.getItem('pcopt-berry-min'); return [10, 20, 50].includes(n) ? n : 20; } catch { return 20; } })(),
+    tbEliteMines: null,
+    tbEliteMinesBusy: false,
+    tbEliteMinesProg: '',
+    tbEliteMinesFilter: '5',
     optGoal: (() => { try { const v = localStorage.getItem('pcopt-opt-goal'); return (v === 'win' || v === 'speed') ? v : 'smart'; } catch { return 'smart'; } })(),
     tbAutoBerryRazz: (() => { try { return localStorage.getItem('pcopt-berry-razz') === '1'; } catch { return false; } })(),
     tbAutoBerryPinap: (() => { try { return localStorage.getItem('pcopt-berry-pinap') === '1'; } catch { return false; } })(),
@@ -11970,8 +12010,9 @@
     const rows = team && team.length ? pickCards(team, ctx.eventKey, 'under:' + ctx.theme.key) : '';
     const linkNote = save?.link ? `（连接 ${esc(capText(save.link.to))}：${save.link.side === 'to' ? '身在该侧，神奥侧才可派' : '已返回，神奥侧可派'}）` : '';
     const plan = state.ugTeamKey === ctx.theme.key ? state.ugPlan : null;
+    const eqNote = plan?.eqShards ? ` · 约 <b>${Math.round(plan.realShards || 0)}</b> 真碎片 + 晶洞折算 ≈ <b>${Math.round(plan.eqShards).toLocaleString()}</b> 碎片等值` : '';
     const planLine = plan
-      ? `<div class="pcopt-mut" style="color:#f5c518">⛏️ 推荐起跑：<b>${plan.bestStart} 层</b>（倍率 ×${plan.bonus}）· 预计打 <b>${plan.avgGuards.toFixed(1)}</b> 守卫冲至约 <b>${Math.round(plan.avgFloor)} 层</b>${plan.bestStart < 100 && plan.maxUnlocked >= 100 ? '（自动避开 100 层守卫暴毙）' : ''}</div>`
+      ? `<div class="pcopt-mut" style="color:#f5c518">⛏️ 推荐起跑：<b>${plan.bestStart} 层</b>（倍率 ×${plan.bonus}）· 预计打 <b>${plan.avgGuards.toFixed(1)}</b> 守卫冲至约 <b>${Math.round(plan.avgFloor)} 层</b>${eqNote}${plan.bestStart < 100 && plan.maxUnlocked >= 100 ? '（自动避开 100 层守卫暴毙）' : ''}</div>`
       : '';
     const html = `
       <div class="rp-side"><h4>优化器${state.busy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
@@ -12005,10 +12046,48 @@
     }
     return pool;
   }
+  // 精确计算糖果工厂达到 clearedFloor 时的里程碑收益（100% 对齐 app.c66a5bfb29.js t.CandyRun：每 5 层结算，神奇糖果在 10/20/30/50/70/90… 层发放）
+  function candyRunRewardOf(clearedFloor, data, save) {
+    const CR = data?.cfg?.CANDY_RUN || {};
+    const step = CR.STEP ?? 5;
+    const sbAt = CR.SB_AT ?? 10, sbEvery = CR.SB_EVERY ?? 10, sbSlow = CR.SB_SLOW ?? 30, sbSlowEvery = CR.SB_SLOW_EVERY ?? 20, sbN = CR.SB_N ?? 5;
+    const rankFrom = CR.RANK_FROM ?? 60, rankEvery = CR.RANK_EVERY ?? 5, rankMax = data?.cfg?.UNDERGROUND?.RANK_MAX ?? 5;
+    const overPay = CR.OVER_PAY ?? 0.21;
+    const overFloor = rankFrom + (rankMax - 1) * rankEvery;
+    const k1 = CR.K ?? 1, k2 = CR.K2 ?? 1;
+    const curveEnd = CR.CURVE?.[1]?.[0] ?? 56;
+    const sizes = CR.SIZES || [[90, 'exp-candy-xl'], [Infinity, 'exp-candy-big']];
+    const lvAt = f => f >= curveEnd ? 100 : 80 + (f - 1) * 20 / Math.max(1, curveEnd - 1);
+    const isSB = f => f >= sbAt && (f <= sbSlow ? (f - sbAt) % sbEvery === 0 : (f - sbSlow) % sbSlowEvery === 0);
+    const xpXl = Math.max(1, candyXpFor(data, save, 'exp-candy-xl') || 50000);
+    const xpBig = Math.max(1, candyXpFor(data, save, 'exp-candy-big') || 200000);
+    const xpById = id => id === 'exp-candy-big' ? xpBig : xpXl;
+    const kanto = data?.regions?.[0];
+    const xpNext = lv => {
+      try {
+        const be = xpBe(lv), gr = xpGrowth(lv);
+        return Math.max(1000, Math.round(be * gr * (kanto ? regionXpOf(data, kanto) : 1)));
+      } catch { return Math.round(10000 * Math.pow(lv / 50, 2.5)); }
+    };
+    let rare = 0, xl = 0, big = 0, totalExp = 0;
+    const maxPayFloor = Math.floor(Math.max(0, clearedFloor) / step) * step;
+    for (let f = step; f <= maxPayFloor; f += step) {
+      const lv = Math.min(99, Math.round(lvAt(f)));
+      const itemId = (sizes.find(([lim]) => lv < lim) || [Infinity, 'exp-candy-big'])[1];
+      const ft = f > curveEnd ? k2 : k1;
+      const mult = f > overFloor ? Math.pow(1 + overPay, (f - overFloor) / step) : 1;
+      const eachXp = xpById(itemId);
+      const cnt = Math.max(1, Math.round(ft * xpNext(lv) * mult / eachXp));
+      if (itemId === 'exp-candy-big') big += cnt; else xl += cnt;
+      totalExp += cnt * eachXp;
+      if (isSB(f)) rare += sbN;
+    }
+    return { rare, xl, big, expM: totalExp / 1e6, payFloor: maxPayFloor };
+  }
   function simCandyFactoryFloor(team, dayType, data, save, trials = 12, seedBase = 1337) {
-    if (!team?.length || !state.engine) return { avgFloor: 0, minFloor: 0, maxFloor: 0 };
+    if (!team?.length || !state.engine) return { avgFloor: 0, minFloor: 0, maxFloor: 0, avgRare: 0, avgExpM: 0, p50: 0, p70: 0, rewardScore: 0 };
     const pool = candyFactoryPool(dayType, data, save);
-    if (!pool.length) return { avgFloor: 0, minFloor: 0, maxFloor: 0 };
+    if (!pool.length) return { avgFloor: 0, minFloor: 0, maxFloor: 0, avgRare: 0, avgExpM: 0, p50: 0, p70: 0, rewardScore: 0 };
     const eng = state.engine;
     const CR = data.cfg?.CANDY_RUN || {};
     const rankFrom = CR.RANK_FROM ?? 60, rankEvery = CR.RANK_EVERY ?? 5, overAfter = CR.OVER_AFTER ?? 0.04, campEvery = CR.CAMP ?? 5;
@@ -12056,16 +12135,30 @@
             continue;
           }
           const lv = levelAtF(f), rk = rankAtF(f), sm = multAtF(f);
-          let wonFloor = true;
+          let wonFloor = true, floorTurns = 0;
           for (let k = 0; k < 6; k++) {
             const fSp = pool[Math.floor(rng() * pool.length)];
-            let fHp = -1;
+            let fHp = -1, fMaxHp = 1;
             while (aliveIdx < allies.length) {
               const a = allies[aliveIdx];
               const d = getDuel(a, fSp, lv, rk, sm);
-              if (fHp < 0) fHp = d.fHp;
+              if (fHp < 0) { fHp = d.fHp; fMaxHp = d.fHp; }
               const turnsA = Math.ceil(fHp / d.dmgA);
               const turnsF = Math.ceil(hps[aliveIdx] / d.dmgF);
+              const segTurns = Math.min(turnsA, turnsF);
+              // 僵局/回合上限判定（对齐游戏规则：存活总残血比 × 存活数/6 > 敌方残血比才过层，平局算负）
+              if (floorTurns + segTurns > 120) {
+                const allyAlive = allies.length - aliveIdx;
+                const allyHpSum = hps.slice(aliveIdx).reduce((s, v) => s + Math.max(0, v), 0);
+                const allyMaxSum = allies.slice(aliveIdx).reduce((s, x) => s + x.maxHp, 0);
+                const allyScore = (allyHpSum / Math.max(1, allyMaxSum)) * (allyAlive / 6);
+                const foeRem = Math.max(0, 6 - k - 1) + (fHp / Math.max(1, fMaxHp));
+                const foeScore = foeRem / 6;
+                wonFloor = allyScore > foeScore;
+                fHp = wonFloor ? 0 : fHp;
+                break;
+              }
+              floorTurns += segTurns;
               if (a.spe >= d.fSpe) {
                 if (turnsA <= turnsF) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - (turnsA - 1) * d.dmgF); fHp = 0; break; }
                 fHp = Math.max(0, fHp - turnsF * d.dmgA); hps[aliveIdx] = 0; aliveIdx++;
@@ -12074,7 +12167,7 @@
                 fHp = Math.max(0, fHp - (turnsF - 1) * d.dmgA); hps[aliveIdx] = 0; aliveIdx++;
               }
             }
-            if (fHp > 0) { wonFloor = false; break; }
+            if (fHp > 0 || !wonFloor) { wonFloor = false; break; }
           }
           if (!wonFloor) break;
           lastCleared = f;
@@ -12086,7 +12179,24 @@
       floors.push(cleared);
     }
     const avgFloor = floors.reduce((a, b) => a + b, 0) / floors.length;
-    return { avgFloor, minFloor: Math.min(...floors), maxFloor: Math.max(...floors) };
+    let rareSum = 0, expSum = 0, c50 = 0, c70 = 0, c90 = 0;
+    for (const fl of floors) {
+      const rw = candyRunRewardOf(fl, data, save);
+      rareSum += rw.rare;
+      expSum += rw.expM;
+      if (fl >= 50) c50++;
+      if (fl >= 70) c70++;
+      if (fl >= 90) c90++;
+    }
+    const avgRare = rareSum / floors.length;
+    const avgExpM = expSum / floors.length;
+    // 综合里程碑奖励期望分：神奇糖果(10/20/30/50/70/90层)为核心权重 + 经验糖总经验 + 层数破冰
+    const rewardScore = avgRare * 1e6 + avgExpM * 1e4 + avgFloor * 50;
+    return {
+      avgFloor, minFloor: Math.min(...floors), maxFloor: Math.max(...floors),
+      avgRare, avgExpM, p50: c50 / floors.length, p70: c70 / floors.length, p90: c90 / floors.length,
+      rewardScore,
+    };
   }
   function pickCandyFactoryTeam(dayType, save, size = 6) {
     if (!state.data || !state.engine || !save) return null;
@@ -12134,7 +12244,7 @@
       if (best.length >= size) break;
       if (legal(best.concat([c]))) best.push(c);
     }
-    // 2.0 升级：基于 CRN 真实推层模拟做 1-Swap 局部寻优（验证 Mega 替代与高抗性一穿多组合）
+    // 2.0 升级：基于 CRN 里程碑奖励期望（神奇糖果 + 经验糖总值）做 1-Swap 寻优，优先稳过 50/70/90 关键发糖层
     const swapPool = scored.slice(0, 26);
     const keyOf = t => t.map(c => c.mon.uid).sort().join('|');
     const seen = new Set([keyOf(best)]);
@@ -12151,7 +12261,7 @@
         seen.add(k);
         trial.sort((a, b) => b.cfRaw - a.cfRaw);
         const s = simCandyFactoryFloor(trial, dayType, state.data, save, 10);
-        if (s.avgFloor > bestSim.avgFloor + 0.15 || (Math.abs(s.avgFloor - bestSim.avgFloor) <= 0.15 && s.minFloor > bestSim.minFloor)) {
+        if ((s.rewardScore || 0) > (bestSim.rewardScore || 0) + 1) {
           best = trial; bestSim = s;
         }
       }
@@ -12191,7 +12301,7 @@
     const typeZh = (typeof ZH_TYPES !== 'undefined' && ZH_TYPES[ctx.dayType]) || ctx.dayType;
     const rows = team && team.length ? pickCards(team, ctx.eventKey, 'candy:' + ctx.dayType) : '';
     const simLine = sim
-      ? `<div class="pcopt-mut" style="color:#4ade80">🍬 预计推进至约 <b>第 ${Math.round(sim.avgFloor)} 层</b>（区间 ${sim.minFloor}–${sim.maxFloor} 层 · 1号位已放最强一穿多主力）</div>`
+      ? `<div class="pcopt-mut" style="color:#4ade80">🍬 预计推至 <b>第 ${Math.round(sim.avgFloor)} 层</b>（${sim.minFloor}–${sim.maxFloor} 层）· 约得 <b>${(sim.avgRare || 0).toFixed(1)}</b> 神奇糖 + <b>${(sim.avgExpM || 0).toFixed(1)}M</b> 经验糖（过50层 ${Math.round((sim.p50 || 0) * 100)}% / 过70层 ${Math.round((sim.p70 || 0) * 100)}%）</div>`
       : '';
     const html = `
       <div class="rp-side"><h4>糖果工厂优化器${state.busy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
@@ -12359,7 +12469,7 @@
     const dur = BB.RIPOSTE_S ?? 150, hitS = BB.HIT_S ?? 1.1, spS = BB.SPECIAL_S ?? 12, spX = BB.SPECIAL_X ?? 3, bossS = BB.BOSS_S ?? 5;
     const spreadSet = new Set(BB.SPREAD || ['earthquake', 'heat-wave', 'hyper-voice', 'water-spout']);
     const scored = cands.map(c => {
-      let totalDmg = 0;
+      let totalDmg = 0, spBurstSum = 0;
       for (const f of foes) {
         const mvA = eng.bestMove(c.proj, f.proj.types, f.proj);
         const effA = mvA ? Math.max(0.25, eng.typeEff(mvA.type, f.proj.types)) : 1;
@@ -12383,16 +12493,20 @@
         }
         const survSec = Math.min(dur, incPerBossHit > 0 ? (c.hp / incPerBossHit) * bossS : dur);
         totalDmg += dps * survSec;
+        // 大招单发爆发价值（1–3 号位在 150s 满活时各多放 1 次 3 倍大招：13 次 vs 12 次）
+        spBurstSum += hitD * spX * (survSec >= dur * 0.92 ? 1.0 : (survSec / dur) * 0.5);
       }
-      return { ...c, bbRaw: totalDmg / foes.length };
+      return { ...c, bbRaw: totalDmg / foes.length, spBurst: spBurstSum / foes.length };
     }).sort((a, b) => b.bbRaw - a.bbRaw);
     const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1 };
     const legal = t => isTeamLegal(t, state.data, legOpts);
+    const orderTop3Burst = t => t.slice().sort((a, b) => (b.spBurst || b.bbRaw || 0) - (a.spBurst || a.bbRaw || 0));
     let best = [];
     for (const c of scored) {
       if (best.length >= size) break;
       if (legal(best.concat([c]))) best.push(c);
     }
+    best = orderTop3Burst(best);
     let sim = null;
     if (exactBoss && best.length) {
       const swapPool = scored.slice(0, 28);
@@ -12405,8 +12519,7 @@
         for (const cand of swapPool) {
           if (Date.now() >= deadline) break;
           if (best.some(x => x.mon.uid === cand.mon.uid)) continue;
-          const trial = best.slice();
-          trial[slot] = cand;
+          const trial = orderTop3Burst(best.map((x, idx) => idx === slot ? cand : x));
           const k = keyOf(trial);
           if (seen.has(k) || !legal(trial)) continue;
           seen.add(k);
@@ -12414,9 +12527,14 @@
           if (scOf(r) > scOf(bestR) + 1) { best = trial; bestR = r; }
         }
       }
-      sim = simBlocBossExact(best, exactBoss, taste || 'atk', state.data, eng, 8);
+      // 终审比对「爆发 Top3 居 1–3 号位」与原顺序，实测保留总伤/阶数严格更高的站位
+      const ordered = orderTop3Burst(best);
+      const simOrd = simBlocBossExact(ordered, exactBoss, taste || 'atk', state.data, eng, 8);
+      const simRaw = simBlocBossExact(best, exactBoss, taste || 'atk', state.data, eng, 8);
+      if (scOf(simOrd) >= scOf(simRaw)) { best = ordered; sim = simOrd; }
+      else { sim = simRaw; }
     }
-    return { team: best, scored, sim, bossId: exactBoss };
+    return { team: best, scored, sim, bossId: exactBoss, top3Ordered: true };
   }
   async function runBlocBossOptimizer(ctxArg) {
     startRun();
@@ -12459,7 +12577,7 @@
         ${simLine}
         <div class="pcopt-row" style="margin-top:4px">
           <button type="button" class="btn small" data-bb-apply ${team && team.length && !state.busy ? '' : 'disabled'}>⚡ 一键填入 10 人</button>
-          <span class="pcopt-mut" style="font-size:11.5px">目标：<b>${esc(bossLbl)}</b> · 不限神兽 · 10人队</span>
+          <span class="pcopt-mut" style="font-size:11.5px">目标：<b>${esc(bossLbl)}</b> · 1–3号位已锁3大爆发(13次大招) · 不限神兽</span>
         </div>
         ${errLine()}
       </div>`;
@@ -13641,7 +13759,36 @@
     const guardMult = U.GUARD_MULT ?? 2;
     const campRate = U.CAMP ?? 0.17;
     const BANDS = U.LOOT?.BANDS || [1, 25, 50, 75, 100, 150, 200];
-    const G_VAL = [0.6, 1.5, 4.0, 6.5, 28, 65, 92];
+    const LOOT = U.LOOT || {};
+    const lootMult = +(U.LOOT_MULT ?? 1.2);
+    const wallRolls = +(LOOT.WALL_ROLLS ?? 2), guardRolls = +(LOOT.GUARD_ROLLS ?? 2);
+    const wallShardsArr = LOOT.SHARDS || [1, 1, 1, 1, 2, 2, 2];
+    const guardShardsArr = LOOT.GUARD_SHARDS || [1, 1, 1, 1, 2, 3, 3];
+    const gemPrices = U.GEM_PRICE || [100, 170, 340, 1000, 5000];
+    const gemShatter = U.GEM_SHARDS || [5, 10, 20, 50];
+    // 晶洞碎片等值权重：常见按拆碎 5 碎片计，少见/稀有/传说按地下商店价计，至尊按高养成价值 2500 折算
+    const GEODE_EQ = [gemShatter[0] ?? 5, gemPrices[1] ?? 170, gemPrices[2] ?? 340, gemPrices[3] ?? 1000, Math.min(2500, gemPrices[4] ?? 2500)];
+    const lootItems = Array.isArray(LOOT.ITEMS) ? LOOT.ITEMS : [];
+    const bandWallReal = [], bandWallGeoEq = [], bandGuardReal = [], bandGuardGeoEq = [];
+    for (let bi = 0; bi < BANDS.length; bi++) {
+      let totW = 0, totG = 0, shW = 0, geoW = 0, geoG = 0;
+      for (const it of lootItems) {
+        const w = +(it.w?.[bi] || 0);
+        if (w <= 0) continue;
+        totW += w;
+        if (it.guard) totG += w;
+        if (it.kind === 'shards') shW += w;
+        else if (it.kind === 'geode') {
+          const v = GEODE_EQ[it.tier ?? 0] || 0;
+          geoW += w * v;
+          if (it.guard) geoG += w * v;
+        }
+      }
+      bandWallReal.push(totW > 0 ? wallRolls * (shW / totW) * (wallShardsArr[bi] ?? 1) : 0.05);
+      bandWallGeoEq.push(totW > 0 ? wallRolls * (geoW / totW) : 2);
+      bandGuardReal.push(guardShardsArr[bi] ?? 1);
+      bandGuardGeoEq.push(totG > 0 ? guardRolls * (geoG / totG) : ([2, 6, 14, 24, 65, 155, 195][bi] ?? 150));
+    }
     const maxFloorSim = Math.max(280, Math.min(400, bestEver + 90));
 
     const baseFighters = teamCands.map(c => {
@@ -13704,11 +13851,12 @@
     const table = [];
     for (const sf of starts) {
       const bonus = sBonus[sf] || 1;
-      let fSum = 0, gSum = 0, sSum = 0;
+      const effMult = bonus * lootMult;
+      let fSum = 0, gSum = 0, realSum = 0, geoSum = 0;
       for (let r = 0; r < runs; r++) {
         const rng = mulberry32((themeSeed + sf * 7919 + Math.imul(r + 1, 0x9E3779B1)) >>> 0);
         const hps = baseFighters.map(b => b.maxHp);
-        let lastF = sf - 1, guards = 0, runScore = 0;
+        let lastF = sf - 1, guards = 0, runReal = 0, runGeo = 0;
         for (let f = sf; f <= maxFloorSim; f++) {
           const flv = lvAt(f), fsm = smAt(f);
           const nFights = 1 + extraFightsAt(f);
@@ -13718,31 +13866,38 @@
             if (!fight1v1Fast(hps, wf, flv, rankAt(f, false, rng), fsm, rng)) { okFloor = false; break; }
           }
           if (!okFloor) break;
+          let b = 0;
+          for (let bi = BANDS.length - 1; bi >= 0; bi--) if (f >= BANDS[bi]) { b = bi; break; }
+          runReal += bandWallReal[b] * effMult;
+          runGeo += bandWallGeoEq[b] * effMult;
           if (rng() < campRate) for (let i = 0; i < hps.length; i++) hps[i] = baseFighters[i].maxHp;
           if (f % 10 === 0) {
             for (let i = 0; i < hps.length; i++) hps[i] = baseFighters[i].maxHp;
             const gf = gPool[Math.floor(rng() * gPool.length)];
             if (!fight1v1Fast(hps, gf, flv, rankAt(f, true, rng), fsm * guardMult, rng)) break;
             guards++;
-            let b = 0;
-            for (let bi = BANDS.length - 1; bi >= 0; bi--) if (f >= BANDS[bi]) { b = bi; break; }
-            runScore += (G_VAL[b] ?? 92) * bonus;
+            runReal += bandGuardReal[b] * effMult;
+            runGeo += bandGuardGeoEq[b] * effMult;
           }
           lastF = f;
         }
-        fSum += lastF; gSum += guards; sSum += runScore;
+        fSum += lastF; gSum += guards; realSum += runReal; geoSum += runGeo;
       }
-      table.push({ sf, bonus, avgFloor: fSum / runs, avgGuards: gSum / runs, score: sSum / runs });
+      const realShards = realSum / runs;
+      const geodeEq = geoSum / runs;
+      const eqShards = realShards + geodeEq;
+      table.push({ sf, bonus, avgFloor: fSum / runs, avgGuards: gSum / runs, realShards, geodeEq, eqShards, score: eqShards });
     }
     const safe = table.filter(x => x.avgGuards >= 1.0);
     const poolRes = safe.length ? safe : table;
     const maxScore = Math.max(...poolRes.map(x => x.score));
     const best = poolRes
-      .filter(x => x.score >= maxScore * 0.92)
+      .filter(x => x.score >= maxScore * 0.94)
       .sort((a, b) => b.sf - a.sf || b.score - a.score)[0] || table[0];
     return {
       bestStart: best.sf, avgFloor: best.avgFloor, avgGuards: best.avgGuards,
-      bonus: best.bonus, score: best.score, maxUnlocked, table,
+      bonus: best.bonus, realShards: best.realShards, geodeEq: best.geodeEq, eqShards: best.eqShards,
+      score: best.score, maxUnlocked, table,
     };
   }
 
@@ -13873,7 +14028,78 @@
     return optimizeUndergroundTeam(save, theme, cands, size, 340).team || [];
   }
 
-  // 零打扰智能地下通道巡检 + 真·全自动配队 + 按队伍真实实力自动切换最优防暴毙起跑层发车
+  // 多坑协同防内耗统筹：多个空闲地下槽同时发车时，比较「锚点分摊(每坑先保底1只最优克制主力再各自寻优)」与「贪心顺次」，取全槽合计碎片等值(eqShards)最高者
+  function tbPlanUndergroundBays(save, bayThemes) {
+    const out = new Map();
+    if (!save || !Array.isArray(bayThemes) || !bayThemes.length || !state.data || !state.engine) return out;
+    const U = state.data.cfg?.UNDERGROUND || {};
+    const size = U.TEAM ?? 3;
+    const cap = state.data.cfg?.MAX_LEVEL ?? 100;
+    const baseBlocked = new Set([...undergroundBlocked(save), ...awayUids(save)].map(String));
+    for (const u of save.team || []) if (u) baseBlocked.add(String(u));
+    const idleSet = new Set(bayThemes.map(b => b.bayIdx));
+    for (const [k, arr] of Object.entries(save.eventTeams || {})) {
+      if (k.startsWith('under:') && !idleSet.has(+k.slice(6))) {
+        for (const u of arr || []) if (u) baseBlocked.add(String(u));
+      }
+    }
+    const rawAll = projectCandidates(state.engine, state.data, save, cap,
+      { branches: false, region: UNDERGROUND_REGION, linkStash: false, realLevel: true })
+      .filter(c => !baseBlocked.has(String(c.mon.uid)))
+      .map(c => ({ ...c, hpCur: c.hp }));
+    const maxLvAll = rawAll.filter(c => (c.mon.level || 0) >= cap);
+    const allCands = maxLvAll.length >= size * bayThemes.length ? maxLvAll : rawAll;
+    if (allCands.length < size) return out;
+
+    const runPlan = (order, reserveAnchors) => {
+      const used = new Set();
+      const anchors = new Map();
+      if (reserveAnchors && order.length >= 2) {
+        // 先轮转给每个空闲槽保留 1 只该主题最优主力，避免 1 号槽把全部高阶核心一次吃干抹净
+        const pickedAnchorUids = new Set();
+        for (const b of order) {
+          const foes = undergroundFoes(b.theme, state.data, save);
+          const sc = scoreCandidates(state.engine, state.data, foes, allCands.filter(c => !pickedAnchorUids.has(String(c.mon.uid))), cap, true);
+          rankCandidates(sc, state.preset);
+          if (sc[0]) { anchors.set(b.bayIdx, sc[0]); pickedAnchorUids.add(String(sc[0].mon.uid)); }
+        }
+      }
+      const resMap = new Map();
+      let totalEq = 0;
+      for (const b of order) {
+        const myAnchor = anchors.get(b.bayIdx);
+        const otherAnchors = new Set([...anchors.entries()].filter(([idx]) => idx !== b.bayIdx).map(([, c]) => String(c.mon.uid)));
+        const avail = allCands.filter(c => {
+          const u = String(c.mon.uid);
+          if (used.has(u)) return false;
+          if (otherAnchors.has(u)) return false;
+          return true;
+        });
+        const opt = optimizeUndergroundTeam(save, b.theme, avail, size, bayThemes.length >= 3 ? 220 : 280);
+        // 若锚点预留使某槽不足3人，退化放开其他未用池补齐
+        let team = opt.team || [];
+        let plan = opt.plan || null;
+        if (team.length < size) {
+          const opt2 = optimizeUndergroundTeam(save, b.theme, allCands.filter(c => !used.has(String(c.mon.uid))), size, 220);
+          team = opt2.team || []; plan = opt2.plan || null;
+        }
+        for (const m of team) used.add(String(m.mon.uid));
+        totalEq += plan?.eqShards || plan?.score || 0;
+        resMap.set(b.bayIdx, { bayIdx: b.bayIdx, theme: b.theme, team, plan });
+      }
+      return { resMap, totalEq };
+    };
+
+    if (bayThemes.length === 1) {
+      const p = runPlan(bayThemes, false);
+      return p.resMap;
+    }
+    const planGreedy = runPlan(bayThemes, false);
+    const planSpread = runPlan(bayThemes, true);
+    return planSpread.totalEq >= planGreedy.totalEq ? planSpread.resMap : planGreedy.resMap;
+  }
+
+  // 零打扰智能地下通道巡检 + 真·全自动配队（多槽协同防内耗）+ 按队伍真实实力自动切换最优防暴毙起跑层发车
   async function tbRunUndergroundPatrol() {
     const save = readSave();
     if (!save || !state.data) return;
@@ -13908,10 +14134,25 @@
             b.click(); claimed++; await sleep(450);
           }
         }
-        // 2. 逐个空闲槽检查：若出发灰掉或人数不满，自动配最强真实满级 3 人；再按 1v1 真实模拟自动切最优安全起跑层后发车
+        // 2. 若有 2+ 空闲槽同时待发，先做多坑防内耗全局统筹配队，避免 1 号槽吃干所有主力
         const maxBays = underQuota(readSave())?.bays || 2;
         const teamSize = state.data.cfg?.UNDERGROUND?.TEAM ?? 3;
         const ugThemes = state.data.cfg?.UNDERGROUND?.THEMES || [];
+        const prePlan = new Map();
+        if (state.tbAutoUnderOpt) {
+          const sNow = readSave();
+          const idleList = [];
+          for (let bi = 0; bi < maxBays; bi++) {
+            const bayEl = ugScope()?.querySelector('.ug-bay.idle[data-bay="' + bi + '"]');
+            if (!bayEl) continue;
+            const tKey = sNow?.under?.next?.[bi];
+            const th = ugThemes.find(t => t.key === tKey);
+            if (th) idleList.push({ bayIdx: bi, theme: th });
+          }
+          if (idleList.length >= 2) {
+            for (const [k, v] of tbPlanUndergroundBays(sNow, idleList)) prePlan.set(k, v);
+          }
+        }
         for (let bayIdx = 0; bayIdx < maxBays; bayIdx++) {
           const curQ = underQuota(readSave());
           if (!curQ || curQ.left <= 0) break;
@@ -13920,16 +14161,18 @@
           if (!bay || !bay.classList.contains('idle')) continue;
           let go = bay.querySelector('button.mp-go[data-ug-go]');
           const filled = bay.querySelectorAll('.ug-slot.full').length;
-          let chosenTheme = null;
-          let chosenTeam = null;
-          if (state.tbAutoUnderOpt && (filled < teamSize || !tbClickable(go))) {
+          let chosenTheme = prePlan.get(bayIdx)?.theme || null;
+          let chosenTeam = prePlan.get(bayIdx)?.team || null;
+          if (state.tbAutoUnderOpt && (filled < teamSize || !tbClickable(go) || chosenTeam?.length === teamSize)) {
             const slotBtn = bay.querySelector('button.ug-slot[data-ug-slot]');
             if (slotBtn && tbClickable(slotBtn)) {
               slotBtn.click();
               const ctx = await tbWaitFor(() => undergroundContext(), 2500, 100);
               if (ctx && ctx.theme) {
                 chosenTheme = ctx.theme;
-                const pickTeam = tbPickUndergroundTeam(readSave(), ctx.theme, bayIdx);
+                const pickTeam = (chosenTeam?.length === teamSize && prePlan.get(bayIdx)?.theme?.key === ctx.theme.key)
+                  ? chosenTeam
+                  : tbPickUndergroundTeam(readSave(), ctx.theme, bayIdx);
                 if (pickTeam.length > 0) {
                   chosenTeam = pickTeam;
                   await applyToEventPicker(pickTeam);
@@ -14211,6 +14454,138 @@
       return displayName(item.id) + ' 精英' + (ELITE_ROMAN[nextT] || nextT) + (gType ? '(' + gType + ':3)' : '');
     }
     return capText(item.id) + '联盟 精英' + (ELITE_ROMAN[nextT] || nextT) + '(自选:3)';
+  }
+  // 精英可打矿脉雷达（类似攻略站「劳动所得」内置实盘版）：自动扫描全图已解锁且未通的精英神兽与精英联盟，给出真实胜率、掉落传说宝石属性与一键入队
+  async function scanEliteMines(saveArg = null) {
+    if (state.tbEliteMinesBusy) return state.tbEliteMines;
+    await ensureData();
+    const save = saveArg || readSave();
+    if (!save || !state.data || !state.engine) return null;
+    state.tbEliteMinesBusy = true;
+    state.tbEliteMinesProg = '准备中…';
+    refreshUi();
+    const started = Date.now();
+    const data = state.data, eng = state.engine;
+    const cap = data.cfg?.MAX_LEVEL ?? 100;
+    const eliteItems = data.cfg?.ELITE?.ITEMS || {};
+    const itemRewardFor = (id, tier) => {
+      for (const [itemKey, pair] of Object.entries(eliteItems)) {
+        if (Array.isArray(pair) && +pair[0] === +id && +pair[1] === +tier) return displayItem(itemKey);
+      }
+      return null;
+    };
+    const targets = [];
+    for (const r of data.regions || []) {
+      if (!r?.key || !r.dex) continue;
+      const cleared = tbEliteCleared(save, { kind: 'L', id: r.key });
+      if (cleared >= 5) continue;
+      const plan = eliteLeaguePlan(data, r.key, cleared + 1);
+      if (!plan.length) continue;
+      targets.push({ kind: 'L', id: r.key, key: 'L:' + r.key, tier: cleared + 1 });
+    }
+    for (const z of state.legends?.zones || []) {
+      if (!z || z.uncatchable || z.mch) continue;
+      if (!tbIsCaught(save, z.id)) continue;
+      const cleared = tbEliteCleared(save, { kind: 'Z', id: z.id });
+      if (cleared >= 5) continue;
+      targets.push({ kind: 'Z', id: z.id, key: 'Z:' + z.id, tier: cleared + 1, zone: z });
+    }
+    const rows = [];
+    const legOpts = { species: true, maxLegends: data.cfg?.ELITE?.LEGENDS ?? 1, maxMegas: 1 };
+    let lastUiAt = Date.now();
+    try {
+      for (let idx = 0; idx < targets.length; idx++) {
+        const tg = targets[idx];
+        state.tbEliteMinesProg = `${idx + 1}/${targets.length}`;
+        if (Date.now() - lastUiAt >= 180) { refreshUi(); lastUiAt = Date.now(); }
+        await sleep(0);
+        if (tg.kind === 'L') {
+          const plan = eliteLeaguePlan(data, tg.id, tg.tier);
+          const foes = eliteLeagueFoes(data, tg.id, tg.tier);
+          let cands = projectCandidates(eng, data, save, cap, { region: tg.id, branches: false, linkStash: false, eliteTier: tg.tier });
+          const hi = cands.filter(c => (c.mon.level || 0) >= 90);
+          if (hi.length >= 6) cands = hi;
+          if (!cands.length) continue;
+          const scored = scoreCandidates(eng, data, foes, cands, cap, true);
+          rankCandidates(scored, state.preset);
+          const pool = scored.slice(0, 32);
+          const buildSeed = anchor => {
+            const out = anchor.slice();
+            for (const c of pool) {
+              if (out.length >= 6) break;
+              if (out.some(x => x.mon.uid === c.mon.uid)) continue;
+              if (isTeamLegal(out.concat([c]), data, legOpts)) out.push(c);
+            }
+            return out;
+          };
+          const seeds = [buildSeed([])];
+          for (const lg of pool.filter(c => legendSp(c.species)).slice(0, 3)) seeds.push(buildSeed([lg]));
+          for (const mg of pool.filter(c => isMegaSp(c.species, data)).slice(0, 2)) seeds.push(buildSeed([mg]));
+          let bestT = seeds[0], bestR = -1;
+          const seenS = new Set();
+          for (const s of seeds) {
+            if (!s?.length) continue;
+            const sk = s.map(c => c.mon.uid).sort().join('|');
+            if (seenS.has(sk)) continue;
+            seenS.add(sk);
+            const r = simulateChapter(s, plan, cap, 36);
+            if ((r?.rate ?? 0) > bestR) { bestR = r?.rate ?? 0; bestT = s; }
+          }
+          const isFrame = (data.cfg?.ELITE?.LEAGUE?.FRAMES || [3, 5]).includes(tg.tier);
+          rows.push({
+            key: tg.key, kind: 'L', id: tg.id, tier: tg.tier,
+            name: capText(tg.id) + '联盟 ' + (ELITE_ROMAN[tg.tier] || tg.tier),
+            winRate: Math.max(0, bestR), rounds: null,
+            isGem: true, gemType: 'any',
+            reward: isFrame ? '自选传说宝石 + 边框' : '自选传说宝石',
+            teamNames: (bestT || []).map(c => displayName(c.species.id) + (c.mon.shiny ? '✨' : '') + (c.mon.rank ? 'R' + c.mon.rank : '')),
+          });
+        } else {
+          const z = tg.zone;
+          const prevOnlyMax = state.legOnlyMaxLv;
+          state.legOnlyMaxLv = true;
+          const cands = legendCandidates(z, tg.tier);
+          state.legOnlyMaxLv = prevOnlyMax;
+          if (!cands.length) continue;
+          let bestT = pickLegendTeam(cands, z, tg.tier, eng, data);
+          if (!bestT.length) continue;
+          let crn = legendEvalCRN(bestT, z, tg.tier, eng, data, 40);
+          if (crn.winRate < 0.95) {
+            const ref = refineLegendTeam(bestT, cands, z, tg.tier, eng, data, 75, 'win');
+            if (ref?.team?.length && ref.crn && ref.crn.winRate > crn.winRate) {
+              bestT = ref.team; crn = ref.crn;
+            }
+          }
+          const sp = data.species[z.id];
+          const gType = sp?.types?.[0] || '';
+          const gZh = (typeof ZH_TYPES !== 'undefined' && ZH_TYPES[gType]) || gType;
+          const spItem = itemRewardFor(z.id, tg.tier);
+          const isGem = !spItem && tg.tier < 5;
+          const reward = spItem ? ('专属道具·' + spItem) : (tg.tier === 5 ? '专属边框(开闪光试炼)' : (gZh + '传说宝石'));
+          rows.push({
+            key: tg.key, kind: 'Z', id: z.id, tier: tg.tier,
+            name: displayName(z.id) + ' ' + (ELITE_ROMAN[tg.tier] || tg.tier),
+            winRate: crn.winRate || 0,
+            rounds: crn.winRate > 0 ? Math.round(crn.avgWinRounds || 0) : null,
+            isGem, gemType: gType, reward,
+            teamNames: bestT.map(c => displayName(c.species.id) + (c.mon.shiny ? '✨' : '') + (c.mon.rank ? 'R' + c.mon.rank : '')),
+          });
+        }
+      }
+      rows.sort((a, b) => (b.winRate - a.winRate) || (a.tier - b.tier) || ((b.isGem ? 1 : 0) - (a.isGem ? 1 : 0)));
+      state.tbEliteMines = { at: Date.now(), ms: Date.now() - started, total: targets.length, rows };
+      const solid = rows.filter(r => r.winRate >= 0.3).length;
+      const grind = rows.filter(r => r.winRate >= 0.05 && r.winRate < 0.3).length;
+      tbAddLog(`💎 精英矿脉扫描完成（${targets.length} 关，${((Date.now() - started) / 1000).toFixed(1)}s）：稳过 ${solid} 关 · 可凹 ${grind} 关`);
+    } catch (e) {
+      logError('scanEliteMines: failed', e);
+      tbAddLog('精英矿脉扫描出错：' + e.message);
+    } finally {
+      state.tbEliteMinesBusy = false;
+      state.tbEliteMinesProg = '';
+      refreshUi();
+    }
+    return state.tbEliteMines;
   }
   function tbUpdateTabTitle(save) {
     try {
@@ -16373,6 +16748,54 @@
             </div>
             <div style="display:flex;gap:5px;flex-wrap:wrap">${elQHtml}</div>
           </div>
+          ${(() => {
+            const mData = state.tbEliteMines;
+            const flt = state.tbEliteMinesFilter || '5';
+            const minWr = flt === '30' ? 0.3 : (flt === '5' ? 0.05 : -1);
+            const allRows = mData?.rows || [];
+            const shown = allRows.filter(r => r.winRate >= minWr);
+            const solidN = allRows.filter(r => r.winRate >= 0.3).length;
+            const grindN = allRows.filter(r => r.winRate >= 0.05 && r.winRate < 0.3).length;
+            const gemN = allRows.filter(r => r.winRate >= 0.05 && r.isGem).length;
+            const sumLine = mData
+              ? `<div class="pcopt-mut" style="font-size:11.5px;margin-top:3px">已扫 ${mData.total} 关（${(mData.ms / 1000).toFixed(1)}s）：<b style="color:#4ade80">稳过(≥30%) ${solidN} 关</b> · <b style="color:#facc15">可凹(5~29%) ${grindN} 关</b> · 可领传说宝石 <b>${gemN}</b> 颗</div>`
+              : '<div class="pcopt-mut" style="font-size:11.5px;margin-top:3px">一键扫描你当前 Box 在全图未通精英神兽 & 精英联盟中的真实胜率，直接找现成可领的传说宝石。</div>';
+            const listHtml = mData
+              ? (shown.length
+                  ? '<div style="max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:4px;margin-top:5px">' + shown.slice(0, 45).map(r => {
+                      const pct = Math.round(r.winRate * 100);
+                      const col = r.winRate >= 0.5 ? '#4ade80' : (r.winRate >= 0.2 ? '#facc15' : (r.winRate >= 0.05 ? '#fb923c' : '#94a3b8'));
+                      const inQ = state.tbEliteQueue.includes(r.key);
+                      const tip = '推荐 6 人：' + r.teamNames.join(' / ');
+                      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 6px;border:1px solid var(--line);border-radius:5px;font-size:12px" title="${esc(tip)}">
+                        <span style="display:inline-flex;align-items:center;gap:5px;min-width:0;flex:1">
+                          <b style="color:${col};min-width:38px">${pct}%</b>
+                          <span style="font-weight:600;white-space:nowrap">${esc(r.name)}</span>
+                          <span class="pcopt-mut" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.isGem ? '💎 ' : ''}${esc(r.reward)}${r.rounds ? ' · ' + r.rounds + '回' : ''}</span>
+                        </span>
+                        <button class="btn small ${inQ ? 'ghost' : ''}" data-tb-mine-add="${esc(r.key)}" ${inQ ? 'disabled' : ''} style="padding:1px 6px;font-size:11px;white-space:nowrap">${inQ ? '✓ 已在队列' : '+ 入队'}</button>
+                      </div>`;
+                    }).join('') + '</div>'
+                  : '<div class="pcopt-mut" style="font-size:11.5px;margin-top:4px">当前筛选下没有命中目标（可切换「全部未满」查看）</div>')
+              : '';
+            return `<div class="pcopt-tb-card">
+              <div class="pcopt-tb-h">
+                <span>💎 精英可打矿脉雷达（实盘一键领传说宝石）</span>
+                ${state.tbEliteMinesBusy ? `<span class="pcopt-tag wait">扫描中 ${esc(state.tbEliteMinesProg)}</span>` : ''}
+              </div>
+              <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
+                <button class="btn small" data-tb="el-scan" ${state.tbEliteMinesBusy ? 'disabled' : ''}>${state.tbEliteMinesBusy ? '扫描中…' : '🔍 扫全图矿脉'}</button>
+                <select data-tb="el-scan-filter" style="padding:2px 6px;border-radius:4px;font-size:12px">
+                  <option value="5"${flt === '5' ? ' selected' : ''}>可打 (≥5%)</option>
+                  <option value="30"${flt === '30' ? ' selected' : ''}>稳过优先 (≥30%)</option>
+                  <option value="0"${flt === '0' ? ' selected' : ''}>全部未满</option>
+                </select>
+                <button class="btn small ghost" data-tb="el-scan-addall" ${solidN > 0 && !state.tbEliteMinesBusy ? '' : 'disabled'} title="将所有胜率 ≥30% 的未通精英一键加入上方精英接力队列">⚡ 稳过(${solidN})一键入队</button>
+              </div>
+              ${sumLine}
+              ${listHtml}
+            </div>`;
+          })()}
           <div class="pcopt-tb-card">
             <div class="pcopt-tb-h"><span>🐉 传说洞窟抓宠队列（未捕获定点：${missingZones.length} 只）</span></div>
             <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
@@ -16489,6 +16912,7 @@
       state.tbDailyAuto, state.tbDailyBloc, state.tbDailyCandy, state.tbDailyRaid, state.tbDailyActive?.kind, blocQ.done, candyQ.done, raidSt.drawn, raidSt.done, raidSt.pity,
       state.tbAutoBerryRazz, state.tbAutoBerryPinap, state.tbAutoBerryLansat, state.tbAutoBerryStarf, state.tbAutoBerryRowap, state.tbAutoBerryPomeg, state.tbBerryMinStock,
       (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key,
+      state.tbEliteMinesBusy, state.tbEliteMinesProg, state.tbEliteMines?.at, state.tbEliteMinesFilter,
       state.tbAutoTrainSwap, state.tbTrainQueue.join(','),
       state.tbMegaStopMode, state.tbMegaRaidAuto, (state.tbMegaRaidFilter || []).join(','), state.tbMegaStoneRunning, state.tbMegaStoneQueue.join(','), state.tbMegaStoneCur,
       state.tbLegAutoOpt, state.tbLegBeep, state.tbOnlyNow, state.tbNote, state.tbLock, state.busy,
@@ -16894,6 +17318,30 @@
         tbAddLog('🔥 已导入 ' + added + ' 个焰白 R5 推荐精英目标');
         refreshUi();
       };
+      // 精英可打矿脉雷达事件
+      const bElScan = el.querySelector('[data-tb="el-scan"]');
+      if (bElScan) bElScan.onclick = () => { scanEliteMines(); };
+      const sElFlt = el.querySelector('[data-tb="el-scan-filter"]');
+      if (sElFlt) sElFlt.onchange = () => { state.tbEliteMinesFilter = sElFlt.value; refreshUi(); };
+      const bElAddAll = el.querySelector('[data-tb="el-scan-addall"]');
+      if (bElAddAll) bElAddAll.onclick = () => {
+        const rows = (state.tbEliteMines?.rows || []).filter(r => r.winRate >= 0.3);
+        let added = 0;
+        for (const r of rows) {
+          if (!state.tbEliteQueue.includes(r.key)) { state.tbEliteQueue.push(r.key); added++; }
+        }
+        tbSaveEliteQueue();
+        tbAddLog('⚡ 已将 ' + added + ' 个稳过精英矿脉加入精英接力队列');
+        refreshUi();
+      };
+      el.querySelectorAll('[data-tb-mine-add]').forEach(btn => btn.onclick = () => {
+        const k = btn.dataset.tbMineAdd;
+        if (k && !state.tbEliteQueue.includes(k)) {
+          state.tbEliteQueue.push(k); tbSaveEliteQueue();
+          tbAddLog('💎 矿脉入队：' + tbEliteTargetLabel(readSave(), k));
+          refreshUi();
+        }
+      });
       // 练级替补队列事件
       const bTrAdd = el.querySelector('[data-tb="tradd"]');
       if (bTrAdd) bTrAdd.onclick = () => {
@@ -17085,7 +17533,8 @@
     worldBossContext, pickWorldBossTeam, runWorldBossOptimizer, parseBundle,
     legendEvalCRN, scoreLegendCRN, optimizeUndergroundTeam, simBlocBossExact, tbIdleGemShards,
     megaRaidBoard, mraidRoamCoversSlot, runEliteLeagueOptimizer, refineLegendTeam, pickLegendTeam, legendCandidates, legendOdds,
-    singleOfId, teamIdentityKey, isTeamLegal, canUseForCandyOrBloc
+    singleOfId, teamIdentityKey, isTeamLegal, canUseForCandyOrBloc,
+    teamBossAura, candyRunRewardOf, tbPlanUndergroundBays, scanEliteMines
   };
   try { if (typeof unsafeWindow !== 'undefined') unsafeWindow.__pcopt = window.__pcopt; } catch {}
 })();
