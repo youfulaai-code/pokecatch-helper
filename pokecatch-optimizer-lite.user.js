@@ -2,7 +2,7 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.25
+// @version      1.20.9-lite.26
 // @description  精简稳定全能版：支持 GitHub Pages 联网自动检测更新与一键更新；将进阶仪表盘整合进「🧰 全能挂机与日常助手」6页签统一面板；道具刷取支持「🧬 基格尔德细胞(100)」「👻 花岩怪灵魂(108)+夜晚灵魂之塔抓花岩怪」一键截断循环；清晰超级石中心（中文石名+超级形态+精确开放时间+搜索筛选+单击开打/开刷/排队列）；内置统一优先级总控调度器、地下/孵蛋/伙伴/树果自动化、糖果工厂与方块Boss优化器。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.25';
+  const SCRIPT_VER = '1.20.9-lite.26';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -1403,6 +1403,7 @@
     for (const p of save.pension?.mons || []) if (p.mon) out.add(p.mon.uid);
     for (const slot of save.under?.slots || []) for (const m of slot.mons || []) out.add(m.uid);
     for (const row of save.mktOut || []) if (row?.mon) out.add(row.mon.uid);
+    for (const row of save.worldOuts || []) if (row?.mon) out.add(row.mon.uid);
     if (save.tradeOut?.mon) out.add(save.tradeOut.mon.uid);
     if (save.tradeIn?.mon) out.add(save.tradeIn.mon.uid);
     if (opts.linkStash !== false && save.link?.stash?.team) for (const u of save.link.stash.team) out.add(u);
@@ -1419,6 +1420,11 @@
     const link = save.link;
     if (!link) return true;
     return (regionKey === link.to) === (regAlias(mon.reg) === link.to);
+  }
+  function canUseForCandyOrBloc(save, mon) {
+    const link = save?.link;
+    if (!link) return true;
+    return regAlias(mon?.reg) !== link.to;
   }
   function shinyDexProgress(data, save, regionKey) {
     const cfg = data.cfg || {};
@@ -1999,7 +2005,37 @@
     return out;
   };
   const legendSp = sp => !!(sp?.legendary || sp?.mythical);
-  const isMegaSp = (sp, data) => !!(sp?.mega || data?.forms?.[sp?.id]?.mega || (Number(sp?.id) >= 70000));
+  const isMegaSp = (sp, data) => !!(sp?.mega || data?.forms?.[Number(sp?.id || 0)]?.mega);
+  const singleOfId = (id, data) => {
+    const n = Number(id || 0);
+    if (!n) return null;
+    const singles = data?.formSingles;
+    if (!singles) return null;
+    const base = singles.of?.[n] ?? n;
+    return singles.bases?.[base] ? Number(base) : null;
+  };
+  // 1:1 对齐游戏源码 t.Game.beingOf (jn) / speciesOf (zo)：
+  // ① 任意 Mega 统一映射为 'mega'（全模式严格最多 1 只 Mega）；
+  // ② 同本体单形态家族（代欧奇希斯/洛托姆/骑拉帝纳/谢米/阿尔宙斯/三云/酋雷姆(普/暗黑/焰白)/美洛耶塔/盖诺赛克特/胡帕）映射为 'single:<base>'（全模式互斥）；
+  // ③ 精英/精英联盟/周二传说Mega团战(speciesMode=true)映射为 'sp:<id>'（同种普+闪互斥）；
+  // ④ 其余非精英模式(speciesMode=false)映射为 'shiny:<id>' / 'mon:<id>'（同种非single宠允许1普+1闪同队）。
+  const teamIdentityKey = (item, data, speciesMode = false) => {
+    const mon = item?.mon || item;
+    const sp = item?.species || data?.species?.[mon?.id];
+    const id = Number(sp?.id ?? mon?.id ?? 0);
+    if (!id) return null;
+    if (isMegaSp(sp || { id }, data)) return 'mega';
+    const sb = singleOfId(id, data);
+    if (sb != null) return 'single:' + sb;
+    if (speciesMode) return 'sp:' + id;
+    return (mon?.shiny ? 'shiny:' : 'mon:') + id;
+  };
+  const teamApartPair = (idA, idB, data) => {
+    const pairs = data?.cfg?.TEAM_APART || [];
+    if (!pairs.length) return false;
+    const a = Number(idA || 0), b = Number(idB || 0);
+    return pairs.some(([h, list]) => (a === h && (list || []).includes(b)) || (b === h && (list || []).includes(a)));
+  };
   const baseIdOf = (data, id) => {
     const n = Number(id || 0);
     if (!n) return 0;
@@ -2013,18 +2049,54 @@
     const megas = (typeof state !== 'undefined' && state?.legends?.megas) || [];
     return !!(zone?.mega || isMegaSp(data?.species?.[id], data) || megas.some(m => +m.id === id));
   };
-  const sameBaseAsBoss = (cand, zone, data) => {
-    if (!isTuesdayMegaBoss(zone, data)) return false;
-    const bossBase = baseIdOf(data, zone.id);
-    const candBase = baseIdOf(data, cand?.species?.id);
-    return bossBase > 0 && candBase === bossBase;
-  };
+  // 源码验证：t.MegaRaid / t.EventTeam 不存在“与首领同本体禁令”，周二传说 Mega 仅受 elite:1 (maxLegends=1 + speciesOf + maxMegas=1 + TEAM_APART) 约束
+  const sameBaseAsBoss = () => false;
   const teamApartConflict = (team, data) => {
     const pairs = data?.cfg?.TEAM_APART || [];
     if (!pairs.length) return false;
-    const ids = new Set(team.map(c => Number(c?.species?.id)));
+    const ids = new Set(team.map(c => Number(c?.species?.id ?? c?.mon?.id ?? c?.id ?? 0)));
     return pairs.some(([a, bs]) => ids.has(a) && (bs || []).some(b => ids.has(b)));
   };
+  // 统一全模式队伍合法性校验器（严格对齐 app.c66a5bfb29.js t.Game + t.EventTeam）
+  function isTeamLegal(team, data, opts = {}) {
+    if (!Array.isArray(team) || !team.length) return false;
+    const speciesMode = !!opts.species;
+    const maxLegends = opts.maxLegends != null ? opts.maxLegends : Infinity;
+    const maxMegas = opts.maxMegas != null ? opts.maxMegas : 1;
+    if (opts.maxSize != null && team.length > opts.maxSize) return false;
+    const seenUid = new Set();
+    const seenKey = new Set();
+    const ids = [];
+    let legN = 0, megaN = 0;
+    for (let i = 0; i < team.length; i++) {
+      const item = team[i];
+      if (!item) return false;
+      const mon = item.mon || item;
+      const sp = item.species || data?.species?.[mon.id];
+      const uid = mon.uid != null ? String(mon.uid) : null;
+      if (uid != null) {
+        if (seenUid.has(uid)) return false;
+        seenUid.add(uid);
+      }
+      if (isMegaSp(sp || mon, data)) {
+        if (++megaN > maxMegas) return false;
+      }
+      if (legendSp(sp)) {
+        if (++legN > maxLegends) return false;
+      }
+      const key = teamIdentityKey(item, data, speciesMode);
+      if (key != null) {
+        if (seenKey.has(key)) return false;
+        seenKey.add(key);
+      }
+      const id = Number(sp?.id ?? mon.id ?? 0);
+      for (let j = 0; j < ids.length; j++) {
+        if (teamApartPair(id, ids[j], data)) return false;
+      }
+      ids.push(id);
+    }
+    return true;
+  }
   const legendSpecies = (data, id) => legendSp(data.species?.[id]);
   function weatherEncounterMult(data, weather, id) {
     const row = data.cfg.WEATHER?.TYPES?.[weather];
@@ -2818,22 +2890,25 @@
   }
   const rankCandidates = (scored, preset) => scored.sort((a, b) => scoreFor(b, preset) - scoreFor(a, preset)
     || b.mon.level - a.mon.level || (b.hp || 0) - (a.hp || 0));
-  function pickVsFoes(scored, enemies, eng, data, preset, size = 6) {
+  function pickVsFoes(scored, enemies, eng, data, preset, size = 6, ruleOpts = {}) {
     const pool = rankCandidates(scored.slice(), preset).slice(0, 60);
     const chosen = [];
-    const usedSpecies = new Set();
-    const usedUids = new Set();
+    const legOpts = {
+      species: !!ruleOpts.species,
+      maxLegends: ruleOpts.maxLegends != null ? ruleOpts.maxLegends : Infinity,
+      maxMegas: ruleOpts.maxMegas != null ? ruleOpts.maxMegas : 1,
+    };
     while (chosen.length < size) {
       let best = null, bestScore = -Infinity;
       for (const cand of pool) {
-        if (chosen.includes(cand) || usedUids.has(cand.mon.uid) || usedSpecies.has(cand.species.id)) continue;
-        const sc = evaluateTeam(chosen.concat([cand]), enemies, eng, data, preset);
+        if (chosen.includes(cand)) continue;
+        const trial = chosen.concat([cand]);
+        if (!isTeamLegal(trial, data, legOpts)) continue;
+        const sc = evaluateTeam(trial, enemies, eng, data, preset);
         if (sc > bestScore) { bestScore = sc; best = cand; }
       }
       if (!best) break;
       chosen.push(best);
-      usedSpecies.add(best.species.id);
-      usedUids.add(best.mon.uid);
     }
     return chosen;
   }
@@ -4658,28 +4733,23 @@
       .sort((a, b) => (partOf(b).value + partOf(b).dot) - (partOf(a).value + partOf(a).dot))
       .slice(0, 80);
     const chosen = [];
-    const usedSpecies = new Set();
-    const usedUids = new Set();
-    const maxLegends = (tier || zone?.mega || zone?.forceLegCap) ? (data.cfg.ELITE?.LEGENDS ?? 1) : Infinity;
-    const strict = state.fixStrictRules !== false;
-    const isLegend = c => legendSp(c.species);
+    const isEliteMode = !!(tier > 0 || zone?.mega || zone?.mcap || zone?.forceLegCap);
+    const legOpts = {
+      species: isEliteMode,
+      maxLegends: isEliteMode ? (data.cfg.ELITE?.LEGENDS ?? 1) : Infinity,
+      maxMegas: 1,
+    };
     while (chosen.length < size) {
       let best = null, bestScore = -Infinity;
-      const legends = chosen.filter(isLegend).length;
-      const megas = chosen.filter(c => isMegaSp(c.species, data)).length;
       for (const cand of pool) {
-        if (chosen.includes(cand) || usedUids.has(cand.mon.uid) || usedSpecies.has(cand.species.id)) continue;
-        if (legends >= maxLegends && isLegend(cand)) continue;
-        if (strict && megas >= 1 && isMegaSp(cand.species, data)) continue;
-        if (strict && sameBaseAsBoss(cand, zone, data)) continue;
-        if (strict && teamApartConflict(chosen.concat([cand]), data)) continue;
+        if (chosen.includes(cand)) continue;
+        const trial = chosen.concat([cand]);
+        if (!isTeamLegal(trial, data, legOpts)) continue;
         const sc = legendTeamScore(chosen.map(partOf).concat([partOf(cand)]), data);
         if (sc > bestScore) { bestScore = sc; best = cand; }
       }
       if (!best) break;
       chosen.push(best);
-      usedSpecies.add(best.species.id);
-      usedUids.add(best.mon.uid);
     }
     return chosen;
   }
@@ -4702,9 +4772,7 @@
     return wr * 1e6 + dmgProg * 1e4 + spd * 10 + surv * 25;
   }
   function buildLegendDiversePool(cands, partOf, boss, zone, tier, data, maxPool = 52) {
-    const strict = state.fixStrictRules !== false;
-    const usable = cands.filter(c => !strict || !sameBaseAsBoss(c, zone, data));
-    const scored = usable.map(c => ({ c, p: partOf(c) }));
+    const scored = cands.map(c => ({ c, p: partOf(c) }));
     const picked = new Set();
     const out = [];
     const addTop = (arr, limit) => {
@@ -4729,13 +4797,12 @@
   function fillLegendSeed(anchor, pool, partOf, legal, data, size = 6, mode = 'bal') {
     const chosen = anchor.slice();
     const usedUids = new Set(chosen.map(c => c.mon.uid));
-    const usedSp = new Set(chosen.map(c => c.species.id));
     while (chosen.length < size) {
       let best = null, bestSc = -Infinity;
       const curParts = chosen.map(partOf);
       for (let i = 0; i < pool.length; i++) {
         const cand = pool[i];
-        if (usedUids.has(cand.mon.uid) || usedSp.has(cand.species.id)) continue;
+        if (usedUids.has(cand.mon.uid)) continue;
         const next = chosen.concat([cand]);
         if (!legal(next)) continue;
         let sc;
@@ -4750,7 +4817,6 @@
       if (!best) break;
       chosen.push(best);
       usedUids.add(best.mon.uid);
-      usedSp.add(best.species.id);
     }
     return chosen;
   }
@@ -4766,24 +4832,12 @@
       return v;
     };
     const pool = buildLegendDiversePool(cands, partOf, boss, zone, tier, data, budgetMs >= 900 ? 52 : 36);
-    const maxLegends = (tier || zone?.mega || zone?.forceLegCap) ? (data.cfg.ELITE?.LEGENDS ?? 1) : Infinity;
-    const strict = state.fixStrictRules !== false;
+    const isEliteMode = !!(tier > 0 || zone?.mega || zone?.mcap || zone?.forceLegCap);
+    const maxLegends = isEliteMode ? (data.cfg.ELITE?.LEGENDS ?? 1) : Infinity;
+    const legOpts = { species: isEliteMode, maxLegends, maxMegas: 1 };
     const size = Math.min(data.cfg.TEAM_SIZE ?? 6, Math.max(team.length, 6));
     const keyOf = t => t.map(c => c.mon.uid).sort().join('|');
-    const legal = t => {
-      if (!t.length) return false;
-      let legN = 0, megaN = 0;
-      for (let i = 0; i < t.length; i++) {
-        const ci = t[i];
-        if (strict && sameBaseAsBoss(ci, zone, data)) return false;
-        if (legendSp(ci.species)) { if (++legN > maxLegends) return false; }
-        if (strict && isMegaSp(ci.species, data)) { if (++megaN > 1) return false; }
-        for (let j = i + 1; j < t.length; j++) {
-          if (t[j].mon.uid === ci.mon.uid || t[j].species.id === ci.species.id) return false;
-        }
-      }
-      return !strict || !teamApartConflict(t, data);
-    };
+    const legal = t => isTeamLegal(t, data, legOpts);
 
     const seedBase = ((zone.id * 2654435761) ^ ((tier + 1) * 0x45d9f3b) ^ (zone.shiny ? 0x9e3779b9 : 0)) >>> 0;
     const quickRuns = budgetMs >= 900 ? 32 : 24;
@@ -5295,19 +5349,14 @@
     const cfg = data.cfg, pool = [], seen = new Set();
     const away = awayUids(save);
     for (const uid of save.link?.stash?.team || []) away.delete(uid);
-    const singles = data.formSingles || {}, singleBases = singles.bases || {}, singleOf = singles.of || {};
-    const speciesKey = id => {
-      const base = singleOf[id] ?? id;
-      return singleBases[base] ? base : 'sp:' + id;
-    };
     for (const m of save.mons || []) {
       if (away.has(m.uid)) continue;
       const sp = data.species[m.id];
       if (!sp) continue;
       if (!gameCanJoinZone(save, m, zone.region, data)) continue;
-      const key = speciesKey(sp.id);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const key = teamIdentityKey({ mon: m, species: sp }, data, true);
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
       const rank = Math.min(cfg.UNDERGROUND?.RANK_MAX ?? 5, Math.max(0, Math.floor(+m.rank || 0)));
       const mult = (typeof m.statMult === 'number' ? m.statMult : 1) * Math.pow(cfg.RANK_STAT ?? 1, rank);
       const proj = {
@@ -6989,7 +7038,7 @@
       const uid = desired[i];
       if ((readSave().team || [])[i] === uid) { same++; continue; }   // already in the right slot
       let placed = false;
-      for (let attempt = 0; attempt < 2 && !placed; attempt++) {
+      for (let attempt = 0; attempt < 3 && !placed; attempt++) {
         const cur = readSave();
         const teamUids = (cur.team || []).slice();
         if (teamUids[i] === uid) { placed = true; break; }
@@ -7002,9 +7051,20 @@
         const cell = from >= 0 ? slots[from] : await findPcCell(uid, cur);
         if (!cell) { log('warn', 'apply: mon not found in the PC', { slot: i, uid }); await clearPcSearch(); break; }
         dragToSlot(cell, slots[i]);
-        await sleep(700);
+        await sleep(550);
         await clearPcSearch();
-        placed = (readSave().team || [])[i] === uid;
+        const afterTeam = readSave()?.team || [];
+        placed = afterTeam[i] === uid;
+        // 若因冲突替换（Mega/singleOf/TEAM_APART）被游戏放进了其他槽位 k，立刻把槽位 k 拖回槽位 i
+        if (!placed && afterTeam.indexOf(uid) >= 0) {
+          const k = afterTeam.indexOf(uid);
+          const sNow = slotEls();
+          if (sNow[k] && sNow[i]) {
+            dragToSlot(sNow[k], sNow[i]);
+            await sleep(450);
+            placed = (readSave()?.team || [])[i] === uid;
+          }
+        }
         if (!placed) log('warn', 'apply: drop did not land, retrying', { slot: i, uid, attempt, mini: !!document.querySelector('#team-mini.show') });
       }
       if (placed) done++; else failed++;
@@ -7022,7 +7082,11 @@
     const m = txt.match(PICKER_VS_RE);
     const id = +(headEl.querySelector('img[data-id]')?.dataset.id || 0) || (m ? speciesIdByName(m[1].trim()) : null);
     if (!id || !state.data.species[id]) return null;
-    return { id, name: state.data.species[id].name };
+    const slotCount = $$('#evt-team .slot').length;
+    const mineSize = state.data.cfg.RAID?.MINE ?? 2;
+    const lendHidden = document.querySelector('#evt-lendline')?.hidden !== false;
+    const isFete15 = slotCount === mineSize && lendHidden;
+    return { id, name: state.data.species[id].name, isFete15 };
   }
   function raidBoss(rc) {
     const cfg = state.data.cfg;
@@ -7086,36 +7150,73 @@
       port.appendChild(tag);
     });
   }
-  function raidPicks(boss, save) {
+  function raidPicks(boss, save, opts = {}) {
     const cfg = state.data.cfg;
     const levelCap = cfg.RAID?.LEVEL ?? 100;
     const size = Math.max(1, cfg.RAID?.MINE ?? 2);
-    const mine = save.mons
-      .filter(m => state.data.species[m.id] && m.level >= cfg.MAX_LEVEL)
+    const maxLegends = opts.maxLegends != null ? opts.maxLegends : (cfg.RAID?.LEGENDS ?? 1);
+    const away = awayUids(save);
+    const allAvail = (save.mons || []).filter(m => m && !away.has(m.uid) && state.data.species[m.id]);
+    const maxLvPool = allAvail.filter(m => (m.level || 0) >= cfg.MAX_LEVEL);
+    const basePool = maxLvPool.length >= size ? maxLvPool : allAvail;
+    const mine = basePool
       .map(m => {
         try {
-          const proj = { id: m.id, level: Math.min(m.level, levelCap), shiny: m.shiny, rank: m.rank, taste: m.taste, types: state.data.species[m.id].types };
+          const sp = state.data.species[m.id];
+          const proj = { id: m.id, level: Math.min(m.level, levelCap), shiny: m.shiny, rank: m.rank, taste: m.taste, ban: m.ban, types: sp.types };
           const dps = raidDps(proj, boss);
           const incoming = state.engine.bestDamage(boss.mon, proj) / Math.max(1, cfg.TEAM_SIZE) * boss.dmgMult;
-          return { mon: m, proj, dps, hp: state.engine.maxHp(proj), alive: incoming > 0 ? state.engine.maxHp(proj) / incoming : 999 };
+          return { mon: m, species: sp, proj, dps, hp: state.engine.maxHp(proj), alive: incoming > 0 ? state.engine.maxHp(proj) / incoming : 999 };
         } catch (e) {
           logError('raid: dps failed for ' + m.id, e);
-          return { mon: m, proj: { id: m.id, level: m.level, shiny: m.shiny }, dps: 0, hp: 0, alive: 0 };
+          return { mon: m, species: state.data.species[m.id], proj: { id: m.id, level: m.level, shiny: m.shiny }, dps: 0, hp: 0, alive: 0 };
         }
       })
       .sort((a, b) => b.dps - a.dps);
-    const seen = new Set();
-    const uniq = mine.filter(x => !seen.has(x.mon.id) && seen.add(x.mon.id));
-    const team = uniq.slice(0, size);
-    const rounds = boss.maxHp / Math.max(1, team.reduce((a, t) => a + t.dps, 0));
+    // 严格遵守游戏每日团战规则（RAID.LEGENDS=1、最多1只Mega、singleOf互斥、TEAM_APART互斥、允许非single宠普+闪同队）
+    const legOpts = { species: false, maxLegends, maxMegas: 1 };
+    const seenKey = new Set();
+    const uniq = [];
+    for (const x of mine) {
+      const k = teamIdentityKey(x, state.data, false);
+      const dedup = (k === 'mega' || (k && k.startsWith('single:'))) ? String(x.mon.uid) : k;
+      if (dedup && seenKey.has(dedup)) continue;
+      if (dedup) seenKey.add(dedup);
+      uniq.push(x);
+    }
+    let bestTeam = [];
+    if (size === 2 && uniq.length >= 2) {
+      const top = uniq.slice(0, 32);
+      let bestScore = -Infinity;
+      for (let i = 0; i < top.length; i++) {
+        for (let j = i + 1; j < top.length; j++) {
+          const pair = [top[i], top[j]];
+          if (!isTeamLegal(pair, state.data, legOpts)) continue;
+          const totalDps = top[i].dps + top[j].dps;
+          const estRounds = boss.maxHp / Math.max(1, totalDps);
+          const survA = Math.min(1, top[i].alive / Math.max(1, estRounds * 0.5));
+          const survB = Math.min(1, top[j].alive / Math.max(1, estRounds * 0.5));
+          const sc = top[i].dps * survA + top[j].dps * survB;
+          if (sc > bestScore) { bestScore = sc; bestTeam = pair; }
+        }
+      }
+    }
+    if (!bestTeam.length) {
+      for (const x of uniq) {
+        if (bestTeam.length >= size) break;
+        if (isTeamLegal(bestTeam.concat([x]), state.data, legOpts)) bestTeam.push(x);
+      }
+    }
+    const teamDps = bestTeam.reduce((a, t) => a + t.dps, 0);
+    const rounds = boss.maxHp / Math.max(1, teamDps);
     const ranked = uniq.slice().sort((a, b) => raidRankScore(b, rounds) - raidRankScore(a, rounds));
-    return { ranked, team: ranked.slice(0, size), dps: team.reduce((a, t) => a + t.dps, 0), rounds };
+    return { ranked, team: bestTeam, dps: teamDps, rounds };
   }
   const raidRankScore = (x, killRounds) => x.dps * Math.min(x.alive, killRounds);
   async function fastestClear(rc) {
     const boss = state.raidBoss;
     const save = readSave();
-    const picks = raidPicks(boss, save);
+    const picks = raidPicks(boss, save, { maxLegends: rc?.isFete15 ? Infinity : (state.data?.cfg?.RAID?.LEGENDS ?? 1) });
     const team = picks.team.map(x => ({
       mon: x.mon, dps: x.dps, species: state.data.species[x.mon.id],
       proj: x.proj, base: { id: x.mon.id }, hp: x.hp, alive: x.alive,
@@ -7252,7 +7353,7 @@
     const regionKey = detectEliteLeagueRegion(save);
     const cleared = +(save?.eliteLeague?.[regionKey]?.t || 0);
     const tier = state.elTier != null ? state.elTier : Math.min(5, Math.max(1, cleared + 1));
-    const eventKey = 'eliteLeague:' + regionKey;
+    const eventKey = 'league:' + regionKey;
     return { regionKey, tier, size: state.data.cfg?.TEAM_SIZE ?? 6, eventKey };
   }
   function candyFactoryContext() {
@@ -7556,20 +7657,43 @@
       + ` · 约 ${o.attempts < 10 ? o.attempts.toFixed(1) : Math.round(o.attempts)} 次 ≈ ${fmtTime(o.totalMs)}`
       + (o.attempts > (state.data?.cfg?.RAID_PITY ?? 150) * 0.9 ? '（保底）' : '');
   }
+  async function clearEventPickerFilters() {
+    const shinyBtn = document.querySelector('#evt-shiny');
+    if (shinyBtn && (shinyBtn.classList.contains('on') || shinyBtn.classList.contains('active') || shinyBtn.getAttribute('aria-pressed') === 'true')) {
+      shinyBtn.click();
+      await sleep(120);
+    }
+    const active = document.querySelector('#evt-active');
+    if (active && !active.hidden) {
+      let last = -1;
+      for (let i = 0; i < 16; i++) {
+        const all = active.querySelector('[data-clear="all"]');
+        if (all) { all.click(); await sleep(120); break; }
+        const pills = active.querySelectorAll('[data-clear]');
+        if (!pills.length || pills.length === last) break;
+        last = pills.length;
+        pills[0].click();
+        await sleep(120);
+      }
+    }
+    const input = document.querySelector('#evt-search');
+    if (input && input.value) { input.value = ''; syncInput(input); await sleep(120); }
+  }
   async function applyToEventPicker(team) {
     const slots = $$('#evt-team .slot');
     if (!slots.length) return 0;
+    await clearEventPickerFilters();
     const input = document.querySelector('#evt-search');
     let done = 0;
     for (let i = 0; i < Math.min(team.length, slots.length); i++) {
       const uid = String(team[i].mon.uid);
-      const getSlot = () => $$('#evt-team .slot')[i];
-      let slot = getSlot();
+      const getSlot = idx => $$('#evt-team .slot')[idx];
+      let slot = getSlot(i);
       if (!slot) break;
       if (String(slot.dataset.uid || '') === uid) { done++; continue; }
       let placed = false;
-      for (let attempt = 0; attempt < 2 && !placed; attempt++) {
-        slot = getSlot();
+      for (let attempt = 0; attempt < 3 && !placed; attempt++) {
+        slot = getSlot(i);
         if (!slot) break;
         let cell = $$('#evt-team .slot').find(s => String(s.dataset.uid || '') === uid)
           || document.querySelector(`#evt-pc .pc-cell[data-uid="${uid}"]`);
@@ -7580,8 +7704,27 @@
           cell = await waitFor(() => document.querySelector(`#evt-pc .pc-cell[data-uid="${uid}"]`), 1500);
         }
         if (!cell) break;
+        if (cell.classList.contains('evt-lock')) {
+          log('warn', 'applyToEventPicker: mon locked in picker', { slot: i, uid });
+          break;
+        }
         dragToSlot(cell, slot);
-        placed = !!(await tbWaitFor(() => String($$('#evt-team .slot')[i]?.dataset?.uid || '') === uid, 900, 60));
+        // 等待该宝可梦进入目标槽位 i，或因旧 Mega/神兽/TEAM_APART 冲突替换进入其他槽位 k
+        const landedAt = await tbWaitFor(() => {
+          const curSlots = $$('#evt-team .slot');
+          if (String(curSlots[i]?.dataset?.uid || '') === uid) return { idx: i };
+          const k = curSlots.findIndex(s => String(s.dataset?.uid || '') === uid);
+          return k >= 0 ? { idx: k } : null;
+        }, 700, 50);
+        if (landedAt?.idx === i) {
+          placed = true;
+        } else if (landedAt && landedAt.idx >= 0 && landedAt.idx !== i) {
+          const curSlots = $$('#evt-team .slot');
+          if (curSlots[landedAt.idx] && curSlots[i]) {
+            dragToSlot(curSlots[landedAt.idx], curSlots[i]);
+            placed = !!(await tbWaitFor(() => String($$('#evt-team .slot')[i]?.dataset?.uid || '') === uid, 550, 50));
+          }
+        }
       }
       if (placed) done++;
     }
@@ -7603,33 +7746,43 @@
     const cfg = data.cfg || {};
     const WB = wb?.cfg || cfg.WORLDBOSS || { TEAM: 6, RUN_S: 60, REF: 1300, RUN_EXP: 0.5, MIN_S: 20, MAX_S: 80, DPS: 1 };
     const away = awayUids(save);
-    const used = save.wb?.used || {};
+    // 优先结合实时 DOM 中的 .evt-lock（避免跨日 wb.used 尚未刷新造成误锁或漏锁）
+    const domCells = document.querySelector('#evt-pick.open') ? $$('#evt-pc .pc-cell[data-uid]') : [];
+    const lockedSet = new Set();
+    if (domCells.length && worldBossContext()) {
+      for (const el of domCells) if (el.classList.contains('evt-lock')) lockedSet.add(String(el.dataset.uid));
+    } else {
+      for (const [u, v] of Object.entries(save.wb?.used || {})) if (v) lockedSet.add(String(u));
+    }
+    const eng = state.engine;
     const shBonus = cfg.SHINY_STAT_BONUS ?? 0.1;
     const rStat = cfg.RANK_STAT ?? cfg.UNDERGROUND?.RANK_STAT ?? 1.15;
     const scored = [];
-    for (const m of save.mons || []) {
-      if (!m || away.has(m.uid) || used[m.uid]) continue;
-      const sp = data.species[m.id];
-      if (!sp?.stats || !canJoinTeam(save, m)) continue;
-      const mult = (m.shiny ? 1 + shBonus : 1) * Math.pow(rStat, m.rank || 0);
-      const calc = b => Math.floor((Math.floor(2 * b * (m.level || 1) / 100) + 5) * mult);
-      const h = Math.max(calc(sp.stats.atk || 0), calc(sp.stats.spa || 0));
-      scored.push({ mon: m, species: sp, h, name: displayName(m.id) });
-    }
+    withPinnedSave(save, () => {
+      for (const m of save.mons || []) {
+        if (!m || away.has(m.uid) || lockedSet.has(String(m.uid))) continue;
+        const sp = data.species[m.id];
+        if (!sp?.stats) continue;
+        let h;
+        if (eng?.statsOf) {
+          const st = eng.statsOf({ id: m.id, level: m.level || 1, shiny: !!m.shiny, rank: m.rank || 0, taste: m.taste, owned: true, types: sp.types });
+          h = Math.max(st.atk || 0, st.spa || 0);
+        } else {
+          const mult = (m.shiny ? 1 + shBonus : 1) * Math.pow(rStat, m.rank || 0);
+          const calc = b => Math.floor((Math.floor(2 * b * (m.level || 1) / 100) + 5) * mult);
+          h = Math.max(calc(sp.stats.atk || 0), calc(sp.stats.spa || 0));
+        }
+        scored.push({ mon: m, species: sp, h, name: displayName(m.id) });
+      }
+    });
     scored.sort((a, b) => b.h - a.h || (b.mon.rank || 0) - (a.mon.rank || 0) || (b.mon.level || 0) - (a.mon.level || 0));
     const maxPicks = wb?.size ?? WB.TEAM ?? 6;
-    const picks = [], usedBase = new Set();
-    const beingOf = id => {
-      const f = data.forms?.[id];
-      return f && !f.mega ? f.base : id;
-    };
+    const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1 };
+    const picks = [];
     for (const item of scored) {
       if (picks.length >= maxPicks) break;
-      const bk = beingOf(item.mon.id);
-      if (usedBase.has(bk)) continue;
-      if (teamApartConflict(picks.concat([item]), data)) continue;
+      if (!isTeamLegal(picks.concat([item]), data, legOpts)) continue;
       picks.push(item);
-      usedBase.add(bk);
     }
     const totalH = picks.reduce((s, x) => s + x.h, 0);
     const dur = totalH ? Math.min(WB.MAX_S ?? 80, Math.max(WB.MIN_S ?? 20, (WB.RUN_S ?? 60) * Math.pow(totalH / (WB.REF ?? 1300), WB.RUN_EXP ?? 0.5))) : 0;
@@ -10274,8 +10427,8 @@
             <div data-team>${tplLive ? renderTeam(tplLive.cands) : renderTeam()}</div>
             ${sim ? chapterBreakdown(sim) : ''}
             <div class="pcopt-row" style="margin-top:5px;gap:8px;font-size:11.5px;flex-wrap:wrap">
-              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer" title="严格遵守游戏规则：全队最多 1 只 Mega，精英联盟/精英神兽最多 1 只神兽，遵守 TEAM_APART 互斥配对，周二传说 Mega 团战排除与首领同本体的宝可梦（普通联盟不再误限神兽）">
-                <input type="checkbox" data-act="fix-strict" ${state.fixStrictRules ? 'checked' : ''}> 严守规则
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer" title="全模式已内置硬校验（始终遵守：全队最多 1 Mega、同本体多形态 singleOf 互斥、TEAM_APART 互斥、精英/每日团战限 1 神兽、精英同种普闪互斥）；勾选时扩大候选搜索池到 44 只以更充分寻优">
+                <input type="checkbox" data-act="fix-strict" ${state.fixStrictRules ? 'checked' : ''}> 深度规则寻优
               </label>
               <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer" title="仅从当前等级接近满级的现成主力中筛选，不再把 Lv.38/43 未练宠塞进推荐队">
                 <input type="checkbox" data-act="fix-highlv" ${state.fixOnlyHighLv ? 'checked' : ''}> 仅用主力(≥Lv.${Math.min(cap, state.fixMinLv)})
@@ -11504,21 +11657,10 @@
     const started = Date.now();
     const deadline = started + budgetMs;
     const inEliteLeague = !!save.adv?.league;
-    const maxLegends = (state.fixStrictRules && inEliteLeague) ? (state.data.cfg?.ELITE?.LEGENDS ?? 1) : Infinity;
-    const maxMegas = state.fixStrictRules ? 1 : Infinity;
-    log('debug', 'search v2: start', { budgetMs, cands: pool.length, inEliteLeague, maxLegends, maxMegas, onlyHighLv: state.fixOnlyHighLv, planBattles: plan.filter(p => p.kind === 'battle').length });
-    const distinct = team => {
-      let legN = 0, megaN = 0;
-      for (let i = 0; i < team.length; i++) {
-        const ci = team[i];
-        if (maxLegends !== Infinity && legendSp(ci.species) && ++legN > maxLegends) return false;
-        if (maxMegas !== Infinity && isMegaSp(ci.species, state.data) && ++megaN > maxMegas) return false;
-        for (let j = i + 1; j < team.length; j++) {
-          if (team[j].mon.uid === ci.mon.uid || team[j].species.id === ci.species.id) return false;
-        }
-      }
-      return !state.fixStrictRules || !teamApartConflict(team, state.data);
-    };
+    const maxLegends = inEliteLeague ? (state.data.cfg?.ELITE?.LEGENDS ?? 1) : Infinity;
+    const legOpts = { species: inEliteLeague, maxLegends, maxMegas: 1 };
+    log('debug', 'search v2: start', { budgetMs, cands: pool.length, inEliteLeague, maxLegends, maxMegas: 1, onlyHighLv: state.fixOnlyHighLv, planBattles: plan.filter(p => p.kind === 'battle').length });
+    const distinct = team => isTeamLegal(team, state.data, legOpts);
     const fillFrom = (anchor, orderedPool) => {
       const out = anchor.slice();
       for (const c of orderedPool) {
@@ -11778,10 +11920,16 @@
       const foes = undergroundFoes(ctx.theme, state.data, save);
       if (!foes.length) { state.errors = ['该主题没有守卫宝可梦']; state.busy = false; refreshUi(); return; }
       const cap = state.data.cfg.MAX_LEVEL;
-      const blocked = undergroundBlocked(save);
+      const blocked = new Set([...undergroundBlocked(save)].map(String));
+      // 同步排除已被其他地下通道槽位占用的宝可梦（与游戏 EventTeam lock 完全一致）
+      for (const [k, arr] of Object.entries(save.eventTeams || {})) {
+        if (k.startsWith('under:') && (ctx.bay == null || k !== 'under:' + ctx.bay)) {
+          for (const u of arr || []) if (u) blocked.add(String(u));
+        }
+      }
       const rawCands = projectCandidates(state.engine, state.data, save, cap,
         { branches: false, region: UNDERGROUND_REGION, linkStash: false, realLevel: true })
-        .filter(c => !blocked.has(c.mon.uid))
+        .filter(c => !blocked.has(String(c.mon.uid)))
         .map(c => ({ ...c, hpCur: c.hp }));
       const maxLvCands = rawCands.filter(c => (c.mon.level || 0) >= cap);
       const cands = maxLvCands.length >= ctx.size ? maxLvCands : rawCands;
@@ -11942,7 +12090,7 @@
     const away = awayUids(save);
     const rawCands = projectCandidates(eng, state.data, save, cap,
       { anyRegion: true, branches: false, realLevel: true, linkStash: false })
-      .filter(c => !away.has(String(c.mon.uid)))
+      .filter(c => !away.has(c.mon.uid) && canUseForCandyOrBloc(save, c.mon))
       .map(c => ({ ...c, hpCur: c.hp }));
     const maxLv = rawCands.filter(c => (c.mon.level || 0) >= cap);
     const cands = maxLv.length >= size ? maxLv : rawCands;
@@ -11972,15 +12120,8 @@
       const cfRaw = avgKills * (0.7 + 0.6 * avgSpd);
       return { ...c, cfRaw, avgKills };
     }).sort((a, b) => b.cfRaw - a.cfRaw);
-    const strict = state.fixStrictRules !== false;
-    const legal = t => {
-      let megaN = 0;
-      for (let i = 0; i < t.length; i++) {
-        if (strict && isMegaSp(t[i].species, state.data) && ++megaN > 1) return false;
-        for (let j = i + 1; j < t.length; j++) if (t[j].mon.uid === t[i].mon.uid || t[j].species.id === t[i].species.id) return false;
-      }
-      return !strict || !teamApartConflict(t, state.data);
-    };
+    const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1 };
+    const legal = t => isTeamLegal(t, state.data, legOpts);
     let best = [];
     for (const c of scored) {
       if (best.length >= size) break;
@@ -12195,7 +12336,7 @@
     const away = awayUids(save);
     const rawCands = projectCandidates(eng, state.data, save, cap,
       { anyRegion: true, branches: false, realLevel: true, linkStash: false })
-      .filter(c => !away.has(String(c.mon.uid)))
+      .filter(c => !away.has(c.mon.uid) && canUseForCandyOrBloc(save, c.mon))
       .map(c => ({ ...c, hpCur: c.hp }));
     const maxLv = rawCands.filter(c => (c.mon.level || 0) >= cap);
     const cands = maxLv.length >= size ? maxLv : rawCands;
@@ -12238,15 +12379,8 @@
       }
       return { ...c, bbRaw: totalDmg / foes.length };
     }).sort((a, b) => b.bbRaw - a.bbRaw);
-    const strict = state.fixStrictRules !== false;
-    const legal = t => {
-      let megaN = 0;
-      for (let i = 0; i < t.length; i++) {
-        if (strict && isMegaSp(t[i].species, state.data) && ++megaN > 1) return false;
-        for (let j = i + 1; j < t.length; j++) if (t[j].mon.uid === t[i].mon.uid || t[j].species.id === t[i].species.id) return false;
-      }
-      return !strict || !teamApartConflict(t, state.data);
-    };
+    const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1 };
+    const legal = t => isTeamLegal(t, state.data, legOpts);
     let best = [];
     for (const c of scored) {
       if (best.length >= size) break;
@@ -12348,7 +12482,7 @@
       const plan = eliteLeaguePlan(state.data, ctx.regionKey, ctx.tier);
       const foes = eliteLeagueFoes(state.data, ctx.regionKey, ctx.tier);
       if (!plan.length || !foes.length) { state.errors = ['未找到该地区的精英联盟阵容数据']; state.busy = false; refreshUi(); return; }
-      let cands = projectCandidates(state.engine, state.data, save, cap, { anyRegion: true, branches: false, linkStash: false, eliteTier: ctx.tier });
+      let cands = projectCandidates(state.engine, state.data, save, cap, { region: ctx.regionKey, branches: false, linkStash: false, eliteTier: ctx.tier });
       if (!cands.length) { state.errors = ['电脑中未找到候选宝可梦']; state.busy = false; refreshUi(); return; }
       if (state.fixOnlyHighLv) {
         const minLv = Math.min(cap, state.fixMinLv || 90);
@@ -12374,21 +12508,8 @@
       addPool(scored.slice().sort((a, b) => b.avgDmg - a.avgDmg), 8);
       addPool(scored.slice().sort((a, b) => b.avgRounds - a.avgRounds), 8);
 
-      const strict = state.fixStrictRules !== false;
-      const maxLegends = strict ? (state.data.cfg?.ELITE?.LEGENDS ?? 1) : Infinity;
-      const maxMegas = strict ? 1 : Infinity;
-      const legal = team => {
-        let legN = 0, megaN = 0;
-        for (let i = 0; i < team.length; i++) {
-          const ci = team[i];
-          if (maxLegends !== Infinity && legendSp(ci.species) && ++legN > maxLegends) return false;
-          if (maxMegas !== Infinity && isMegaSp(ci.species, state.data) && ++megaN > maxMegas) return false;
-          for (let j = i + 1; j < team.length; j++) {
-            if (team[j].mon.uid === ci.mon.uid || team[j].species.id === ci.species.id) return false;
-          }
-        }
-        return !strict || !teamApartConflict(team, state.data);
-      };
+      const legOpts = { species: true, maxLegends: state.data.cfg?.ELITE?.LEGENDS ?? 1, maxMegas: 1 };
+      const legal = team => isTeamLegal(team, state.data, legOpts);
       const scoreRes = r => (r.rate * 1e6) + r.avgCleared * 1000 - (r.avgBattles || 0) * 0.1;
       const keyOf = t => t.map(c => c.mon.uid).sort().join('|');
       let lastYield = Date.now();
@@ -12672,7 +12793,7 @@
     const level = effTier ? state.data.cfg.MAX_LEVEL : (zone.level ?? state.data.cfg.MAX_LEVEL);
     const onlyMax = state.legOnlyMaxLv !== false;
     return projectCandidates(state.engine, state.data, save, level, {
-      anyRegion: true, branches: false, eliteTier: effTier, noHpBoost: !zone?.mch
+      ...(zone?.region ? { region: zone.region } : { anyRegion: true }), branches: false, eliteTier: effTier, noHpBoost: !zone?.mch
     })
       .filter(c => !onlyMax || c.mon.level >= state.data.cfg.MAX_LEVEL)
       .map(c => ({ ...c, hpCur: c.hp }));
@@ -13640,14 +13761,8 @@
     addP(scored, 18);
     addP(scored.filter(c => isMegaSp(c.species, state.data)), 5);
     addP(scored.filter(c => (c.mon.rank || 0) >= 2 || c.mon.shiny), 8);
-    const legal = t => {
-      let megaN = 0;
-      for (let i = 0; i < t.length; i++) {
-        if (strict && isMegaSp(t[i].species, state.data) && ++megaN > 1) return false;
-        for (let j = i + 1; j < t.length; j++) if (t[j].mon.uid === t[i].mon.uid || t[j].species.id === t[i].species.id) return false;
-      }
-      return !strict || !teamApartConflict(t, state.data);
-    };
+    const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1 };
+    const legal = t => isTeamLegal(t, state.data, legOpts);
     const keySet = t => t.map(c => c.mon.uid).sort().join('|');
     const bestEver = +(save?.under?.best || 0);
     const U = state.data.cfg?.UNDERGROUND || {};
@@ -14280,9 +14395,17 @@
     for (let i = 1; i < nextTeamUids.length && waiting.length; i++) {
       const m = byUid.get(nextTeamUids[i]);
       if (!m || (m.level || 0) >= cap) {
-        const subUid = waiting.shift();
-        const subMon = byUid.get(subUid);
-        if (subMon) {
+        const pickIdx = waiting.findIndex(u => {
+          const candMon = byUid.get(u);
+          if (!candMon || !canJoinTeam(save, candMon)) return false;
+          const trial = nextTeamUids.slice();
+          trial[i] = u;
+          const trialMons = trial.map(x => byUid.get(x)).filter(Boolean);
+          return isTeamLegal(trialMons, state.data, { species: false, maxLegends: Infinity, maxMegas: 1 });
+        });
+        if (pickIdx >= 0) {
+          const subUid = waiting.splice(pickIdx, 1)[0];
+          const subMon = byUid.get(subUid);
           nextTeamUids[i] = subUid;
           swapped++;
           swappedNames.push(displayName(subMon.id) + '(Lv.' + subMon.level + ')');
@@ -14608,11 +14731,12 @@
           const pB = ((b.mon.rank || 0) * 180 + bstOf(state.data, b.species.id)) * (effB > 1 ? 1.25 : 1) * (b.mon.level >= cap ? 1 : 0.6);
           return pB - pA;
         });
-        const picked = [], seenSp = new Set();
+        const fallbackOpts = { species: false, maxLegends: mode === 'raid' ? (state.data.cfg?.RAID?.LEGENDS ?? 1) : Infinity, maxMegas: 1 };
+        const picked = [];
         for (const c of cands) {
           if (picked.length >= expectedSize) break;
-          if (seenSp.has(c.species.id)) continue;
-          seenSp.add(c.species.id);
+          if ((mode === 'candy' || mode === 'bloc') && !canUseForCandyOrBloc(curSave, c.mon)) continue;
+          if (!isTeamLegal(picked.concat([c]), state.data, fallbackOpts)) continue;
           picked.push(c);
         }
         if (picked.length) {
@@ -16953,7 +17077,8 @@
     tbSafeIsBreaking, tbSafeHumanDelayMs, tbSafeUpdateClock, tbSafeStartManualBreak, tbSafeEndBreak, tbSafeResetClock, tbPaceText,
     worldBossContext, pickWorldBossTeam, runWorldBossOptimizer, parseBundle,
     legendEvalCRN, scoreLegendCRN, optimizeUndergroundTeam, simBlocBossExact, tbIdleGemShards,
-    megaRaidBoard, mraidRoamCoversSlot, runEliteLeagueOptimizer, refineLegendTeam, pickLegendTeam, legendCandidates, legendOdds
+    megaRaidBoard, mraidRoamCoversSlot, runEliteLeagueOptimizer, refineLegendTeam, pickLegendTeam, legendCandidates, legendOdds,
+    singleOfId, teamIdentityKey, isTeamLegal, canUseForCandyOrBloc
   };
   try { if (typeof unsafeWindow !== 'undefined') unsafeWindow.__pcopt = window.__pcopt; } catch {}
 })();
