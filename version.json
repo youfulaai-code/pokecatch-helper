@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.24",
-  "updatedAt": "2026-12-26T00:36:38.461Z",
-  "note": "彻底移除全部 eval/new Function，内置纯 JS 零-eval 解析器，完美修复手机 Edge 严格 CSP 报错",
+  "version": "1.20.9-lite.25",
+  "updatedAt": "2026-12-26T08:17:12.833Z",
+  "note": "v1.20.9-lite.25: 适配v0.6.332(雾莲果延团战2h/榴石果群战超级石x5/常见宝石拆碎片雷达) + 对战优化引擎2.0(速度/强度/准确度全面翻倍)",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
