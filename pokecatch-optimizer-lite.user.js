@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.28
-// @description  精简稳定全能版：支持 GitHub Pages 联网自动检测更新与一键更新；将进阶仪表盘整合进「🧰 全能挂机与日常助手」6页签统一面板；道具刷取支持「🧬 基格尔德细胞(100)」「👻 花岩怪灵魂(108)+夜晚灵魂之塔抓花岩怪」一键截断循环；清晰超级石中心（中文石名+超级形态+精确开放时间+搜索筛选+单击开打/开刷/排队列）；内置统一优先级总控调度器、地下/孵蛋/伙伴/树果自动化、糖果工厂与方块Boss优化器。
+// @version      1.20.9-lite.29
+// @description  精简稳定全能版 v29：内置「🎯 冲刺领航」主动提醒（721满图鉴盒内进化直达、v0.6.34玛纳霏100蛋必闪蛋一键领、地区闪光图鉴差1~2只升档点名、培育屋空槽提醒）；修复追闪光超级石秒停手Bug、升级真实截断场次效率评估与跨昼夜0%掉率自动换图；智能防打扰空闲回冒险与精准地下商店碎片可买性判定。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.28';
+  const SCRIPT_VER = '1.20.9-lite.29';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -6088,14 +6088,40 @@
     if ((save?.pension?.mons || []).some(p => has(p?.mon))) return true;
     return (save?.under?.slots || []).some(slot => (slot.mons || []).some(has));
   }
-  function lootBlockedReason(save, cond) {
+  function questEggsOf(save, key, badge, after) {
+    const adv = save?.adv;
+    if (!adv) return 0;
+    if (badge && !(adv.badges || []).includes(badge)) return 0;
+    if (after && !save?.dex?.[after]) return 0;
+    const hatched = +(save?.stats?.hatched || 0);
+    const from = adv.questFrom?.[key];
+    if (from == null) return 0;
+    return Math.max(0, hatched - (+from || 0));
+  }
+  function lootBlockedReason(save, cond, itemKey = '') {
     if (!cond || typeof cond !== 'object') return null;
     const needs = [];
+    if (cond.after && !save?.dex?.[cond.after]) needs.push('先获得 ' + monRef(+cond.after));
     if (Array.isArray(cond.owns) && !cond.owns.every(id => ownsSpecies(save, +id)))
       needs.push('拥有 ' + cond.owns.map(id => monRef(+id)).join(', '));
     if (cond.badge && !(save?.adv?.badges || []).includes(cond.badge)) {
       const bn = zhBadgeName(cond.badge);
       needs.push(/徽章$|冠军$/.test(bn) ? bn : '徽章 ' + bn);
+    }
+    if (cond.eggs && itemKey) {
+      const got = questEggsOf(save, itemKey, cond.badge, cond.after);
+      if (got < cond.eggs) needs.push(`孵化 ${got}/${cond.eggs} 颗蛋`);
+    }
+    if (Array.isArray(cond.team) && cond.team.length) {
+      const byUid = new Map((save?.mons || []).map(m => [String(m.uid), +m.id]));
+      const teamIds = new Set(adventureTeam(save).map(u => byUid.get(String(u))).filter(Boolean));
+      const missTeam = cond.team.filter(id => !teamIds.has(+id));
+      if (missTeam.length) needs.push('当前冒险队需带上 ' + missTeam.map(id => displayName(+id)).join('、'));
+    }
+    if (String(itemKey).startsWith('egg:')) {
+      const curEggs = save?.pension?.eggs?.length || 0;
+      const maxEggs = save?.pension?.open?.eggs || 4;
+      if (curEggs >= maxEggs) needs.push(`培育屋孵化器已满(${curEggs}/${maxEggs})，先孵出空位`);
     }
     return needs.length ? '需要 ' + needs.join(' · ') : null;
   }
@@ -6104,6 +6130,7 @@
     const out = [];
     if (!data?.chapters || !save?.adv) return out;
     const unlocked = Math.min(data.chapters.length - 1, save.adv.unlocked ?? 0);
+    const bestEggLoot = new Map();
     for (let ch = 0; ch <= unlocked; ch++) {
       const steps = data.chapters[ch]?.steps;
       if (!Array.isArray(steps)) continue;
@@ -6118,10 +6145,19 @@
         t.steps.push(step);
         if (kind === 'loot') t.conds.push(fields.cond ?? null);
       };
-      for (const step of steps) {
+      for (let si = 0; si < steps.length; si++) {
+        const step = steps[si];
         for (const [item, entry] of Object.entries(step.loot || {})) {
-          if (item.startsWith('egg:')) continue;
           const cond = entry && typeof entry === 'object' ? entry : null;
+          if (item.startsWith('egg:')) {
+            if (save.adv.gifts?.[item]) continue;
+            // 多章共享同一特殊蛋任务（如神奥220/223/226水路），自动优选进章步数最短的一章（如223号水路为第0步，进章即触发）
+            const prev = bestEggLoot.get(item);
+            if (!prev || si < prev.firstStepIdx) {
+              bestEggLoot.set(item, { ch, firstStepIdx: si, step, item, p: typeof entry === 'number' ? entry : (cond?.p ?? 1), cond });
+            }
+            continue;
+          }
           add(step, item, 'loot', { p: typeof entry === 'number' ? entry : cond?.p, cond });
         }
         if (step.questFind?.item) {
@@ -6138,7 +6174,7 @@
           : t.kind === 'quest' ? ((save.items?.[t.item] || 0) >= t.upTo || !!save.adv.gifts?.[t.once])
             : !!save.adv.gifts?.[t.once];
         if (t.kind === 'loot') {
-          const reasons = t.conds.map(c => lootBlockedReason(save, c)).filter(Boolean);
+          const reasons = t.conds.map(c => lootBlockedReason(save, c, t.item)).filter(Boolean);
           t.blocked = t.conds.length > 0 && reasons.length === t.conds.length;
           t.why = t.blocked ? reasons[0] : '';
         } else {
@@ -6147,6 +6183,22 @@
         }
         out.push(t);
       }
+    }
+    for (const eg of bestEggLoot.values()) {
+      const c = eg.cond;
+      // 二阶段任务（如 egg:490:shiny）在一阶段玛纳霏尚未入图鉴前先隐藏，避免剧透或刷屏
+      if (c?.after && !save.dex?.[c.after]) continue;
+      const why = lootBlockedReason(save, c, eg.item);
+      const gotEggs = c?.eggs ? questEggsOf(save, eg.item, c.badge, c.after) : 0;
+      const note = eg.item === 'egg:490:shiny'
+        ? `v0.6.34 二阶段必闪蛋（进度 ${Math.min(gotEggs, c?.eggs || 100)}/${c?.eggs || 100} 蛋）· 队伍带玛纳霏进水路 100% 秒领必闪蛋至培育屋`
+        : (c?.sure ? '条件达成后进入该路段 100% 必得特殊蛋（自动送入培育屋）' : `进入该路段 ${Math.round((eg.p || 0) * 100)}% 触发特殊蛋`);
+      out.unshift({
+        ch: eg.ch, item: eg.item, kind: 'loot', p: eg.p, zones: [eg.step.name], steps: [eg.step],
+        conds: [c], needTeam: Array.isArray(c?.team) ? c.team.map(Number).filter(Boolean) : null,
+        phase: !!(eg.step.night || eg.step.day || eg.step.tide), done: false,
+        blocked: !!why, why: why || '', note
+      });
     }
     // 新增：核心图鉴收集素材一键截断循环（基格尔德细胞 100 枚、花岩怪灵魂 108 个 + 满 108 夜晚抓花岩怪）
     const C = data.cfg?.CELLS;
@@ -6256,7 +6308,7 @@
           : target.kind === 'cell' || target.kind === 'soul' || target.kind === 'spiritomb'
             ? zoneIdxs.length > 0
             : true;
-    const both = gemLoopDone(save, target.item);
+    const both = gemLoopDone(save, target.item, target);
     const done = target.kind === 'gem' ? both
       : target.kind === 'gem-spot' ? both || gemSpotPending(save, target.item)
         : target.kind === 'cell' ? (keyHeld(save, target.item) >= (target.upTo || 100) || !!save?.dex?.[718])
@@ -6265,8 +6317,10 @@
               : target.kind === 'loot' ? !!save?.adv?.gifts?.[target.item]
                 : target.kind === 'quest' ? ((save?.items?.[target.item] || 0) >= target.upTo || !!save?.adv?.gifts?.[target.once])
                   : !!save?.adv?.gifts?.[target.once];
-    const doneWhy = target.kind === 'gem-spot' && done && !both
+    const doneWhy = target.kind === 'gem-spot' && done && !gemLoopDone(save, target.item, { wantShiny: true })
       ? '定点已判定到手：走到「？」节点领，或去超级石面板领取'
+      : target.kind === 'gem' && done ? `🎉 ${displayItem(target.item)}已刷到手！`
+      : target.item === 'egg:490:shiny' && done ? '🎉 必闪玛纳霏蛋已到手并送入培育屋孵化器！'
       : target.kind === 'cell' && done ? '🎉 基格尔德细胞已集齐 100/100！前往卡洛斯「终结洞窟」即可抓基格尔德'
         : target.kind === 'soul' && done ? '🎉 花岩怪灵魂已集齐 108/108！夜晚（20:00后）去神奥「铺石徽章·灵魂之塔」抓花岩怪'
           : target.kind === 'spiritomb' && done ? '🎉 花岩怪已捕获！' : '';
@@ -6274,7 +6328,8 @@
       ? !gemWhenHolds(data, save, target, now)
       : target.kind === 'spiritomb' ? !gameNight(data, save, now) : false;
     const cool = target.kind === 'gem-spot' ? gemSpotCool(save, target) : 0;
-    const teamOff = target.kind === 'gem-spot' ? !gemTeamOk(data, save, target.needTeam) : false;
+    const teamOff = (target.kind === 'gem-spot' || (target.needTeam && target.needTeam.length))
+      ? !gemTeamOk(data, save, target.needTeam) : false;
     let restartNode = zoneIdxs.length ? zoneIdxs[zoneIdxs.length - 1] + 1 : 0;
     if (zoneIdxs.length && (target.kind === 'cell' || target.kind === 'soul')) {
       const wildZoneIdxs = zoneIdxs.filter(i => nodes[i]?.type === 'wild');
@@ -6353,8 +6408,46 @@
       const gen = this.gen;
       const save = readSave();
       if (!save?.adv) return;
-      const plan = loopPlan(state.data, save, this.target);
-      const d = loopDecision(save, this, plan, Date.now());
+      const now = Date.now();
+      // v29 跨昼夜/狩猎日动态巡航：野生超级石（尤其 when=null 但栖息地按昼夜刷新的如班基拉斯石）每45s复核一次当前章掉率；
+      // 若昼夜切换导致当前章掉率归零（如 08:00 后卡洛斯18号路归零），或新时段出现效率高 1.45 倍以上的章节（如 20:00 后18号路6战截断开启），自动切图！
+      if (this.target?.kind === 'gem' && state.data?.megaStones && now - (this.lastRetargetCheck || 0) >= 45000) {
+        this.lastRetargetCheck = now;
+        try {
+          const rows = megaStoneSources(state.data, save);
+          const ctx = gemCtx(state.data, save, now, rows);
+          const r = rows.find(x => x.key === this.target.item);
+          if (r?.wild) {
+            const rk = gemWildRank(state.data, save, ctx, r);
+            const curRow = (rk?.list || []).find(x => x.ch === this.target.ch);
+            const best = rk?.best;
+            if (best && best.ch !== this.target.ch && (!curRow || !(curRow.score > 0) || best.score > curRow.score * 1.45)) {
+              const pace = huntPacing.canRestart();
+              if (pace.ok) {
+                const prevWant = this.target.wantShiny;
+                const nextT = gemLoopTarget(state.data, r, best.ch, best.zones, save);
+                if (prevWant != null) nextT.wantShiny = prevWant;
+                this.target = nextT;
+                state.loopSel = farmKey(nextT);
+                const msg = !curRow ? `时段变化：原章节当前不刷该怪，自动切至 ${chapterShortLabel(state.data, best.ch)}`
+                  : `时段切换：自动切至更高效率章节 ${chapterShortLabel(state.data, best.ch)}（约${best.estFights}战出）`;
+                try { tbAddLog('🔀 ' + msg); } catch {}
+                this.status = 'restarting';
+                this.last = msg;
+                refreshUi();
+                this.working = true;
+                this.runGuarded(gen, () => this.restart(best.ch, false, gen, true, msg).catch(e => logError('loop: retarget', e)));
+                return;
+              }
+            } else if (!curRow && !best) {
+              this.setWait('当前时段无出没路段，等待昼夜/天气切换后自动恢复');
+              return;
+            }
+          }
+        } catch {}
+      }
+      const plan = loopPlan(state.data, save, this.target, now);
+      const d = loopDecision(save, this, plan, now);
       switch (d.act) {
         case 'stop-obtained': {
           const msg = plan.doneWhy || (this.target?.kind === 'gem' ? '超级石两版都已到手！' : '道具已获得！');
@@ -7975,7 +8068,18 @@
     tbLockSince: 0,
     tbLastUserAt: Date.now(),
     tbAutoReturnAdv: (() => { try { const v = localStorage.getItem('pcopt-auto-ret-adv'); return v == null ? true : v === '1'; } catch { return true; } })(),
-    tbIdleReturnSec: (() => { try { const n = +localStorage.getItem('pcopt-idle-ret-sec'); return [30, 60, 120, 180].includes(n) ? n : 60; } catch { return 60; } })(),
+    tbIdleReturnSec: (() => {
+      try {
+        // v29 平滑升级：旧默认 30s 在看面板/图鉴/交易时过于急促，首次升级自动迁至更舒缓的 90s（之后尊重用户自选）
+        if (!localStorage.getItem('pcopt-idle-v29')) {
+          localStorage.setItem('pcopt-idle-v29', '1');
+          const cur = +localStorage.getItem('pcopt-idle-ret-sec');
+          if (!cur || cur === 30) { localStorage.setItem('pcopt-idle-ret-sec', '90'); return 90; }
+        }
+        const n = +localStorage.getItem('pcopt-idle-ret-sec');
+        return [30, 60, 90, 120, 180, 300].includes(n) ? n : 90;
+      } catch { return 90; }
+    })(),
     tbLegAutoOpt: (() => { try { const v = localStorage.getItem('pcopt-leg-auto-opt'); return v == null ? true : v === '1'; } catch { return true; } })(),
     tbLegBeep: (() => { try { return localStorage.getItem('pcopt-leg-beep') === '1'; } catch { return false; } })(),
     tbAutoUnder: (() => { try { return localStorage.getItem('pcopt-auto-under') === '1'; } catch { return false; } })(),
@@ -8014,7 +8118,19 @@
     tbWhatIf: null,
     tbBanPresets: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-ban-presets') || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } })(),
     // 超级石全自动巡逻（天气超级团战自动开刷 + 野生/定点多目标自动接力）
-    tbMegaStopMode: (() => { try { const v = localStorage.getItem('pcopt-mega-stop'); return v === 'both' ? 'both' : 'plain'; } catch { return 'plain'; } })(),
+    tbMegaStopMode: (() => {
+      try {
+        // v29 平滑升级：旧默认 'plain' 会在用户排入「已有普通版、想追闪光版」的石头时秒判已完成踢出队列，现升级为 'smart'（缺普通补普通、已有普通自动追闪）
+        if (!localStorage.getItem('pcopt-mega-stop-v29')) {
+          localStorage.setItem('pcopt-mega-stop-v29', '1');
+          const old = localStorage.getItem('pcopt-mega-stop');
+          if (!old || old === 'plain') { localStorage.setItem('pcopt-mega-stop', 'smart'); return 'smart'; }
+        }
+        const v = localStorage.getItem('pcopt-mega-stop');
+        return ['smart', 'both', 'plainOnly'].includes(v) ? v : (v === 'plain' ? 'smart' : 'smart');
+      } catch { return 'smart'; }
+    })(),
+    tbMegaChaseShiny: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-mega-chase-sh') || '[]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : []; } catch { return []; } })(),
     tbMegaRaidAuto: (() => { try { return localStorage.getItem('pcopt-mraid-auto') === '1'; } catch { return false; } })(),
     tbMegaRaidFilter: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-mraid-filter') || '[]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : []; } catch { return []; } })(),
     tbMegaRaidBusy: false,
@@ -8099,7 +8215,7 @@
   }
   const ZH_SPECIES = {"1":"妙蛙种子","2":"妙蛙草","3":"妙蛙花","4":"小火龙","5":"火恐龙","6":"喷火龙","7":"杰尼龟","8":"卡咪龟","9":"水箭龟","10":"绿毛虫","11":"铁甲蛹","12":"巴大蝶","13":"独角虫","14":"铁壳蛹","15":"大针蜂","16":"波波","17":"比比鸟","18":"大比鸟","19":"小拉达","20":"拉达","21":"烈雀","22":"大嘴雀","23":"阿柏蛇","24":"阿柏怪","25":"皮卡丘","26":"雷丘","27":"穿山鼠","28":"穿山王","29":"尼多兰","30":"尼多娜","31":"尼多后","32":"尼多朗","33":"尼多力诺","34":"尼多王","35":"皮皮","36":"皮可西","37":"六尾","38":"九尾","39":"胖丁","40":"胖可丁","41":"超音蝠","42":"大嘴蝠","43":"走路草","44":"臭臭花","45":"霸王花","46":"派拉斯","47":"派拉斯特","48":"毛球","49":"摩鲁蛾","50":"地鼠","51":"三地鼠","52":"喵喵","53":"猫老大","54":"可达鸭","55":"哥达鸭","56":"猴怪","57":"火暴猴","58":"卡蒂狗","59":"风速狗","60":"蚊香蝌蚪","61":"蚊香君","62":"蚊香泳士","63":"凯西","64":"勇基拉","65":"胡地","66":"腕力","67":"豪力","68":"怪力","69":"喇叭芽","70":"口呆花","71":"大食花","72":"玛瑙水母","73":"毒刺水母","74":"小拳石","75":"隆隆石","76":"隆隆岩","77":"小火马","78":"烈焰马","79":"呆呆兽","80":"呆壳兽","81":"小磁怪","82":"三合一磁怪","83":"大葱鸭","84":"嘟嘟","85":"嘟嘟利","86":"小海狮","87":"白海狮","88":"臭泥","89":"臭臭泥","90":"大舌贝","91":"刺甲贝","92":"鬼斯","93":"鬼斯通","94":"耿鬼","95":"大岩蛇","96":"催眠貘","97":"引梦貘人","98":"大钳蟹","99":"巨钳蟹","100":"霹雳电球","101":"顽皮雷弹","102":"蛋蛋","103":"椰蛋树","104":"卡拉卡拉","105":"嘎啦嘎啦","106":"飞腿郎","107":"快拳郎","108":"大舌头","109":"瓦斯弹","110":"双弹瓦斯","111":"独角犀牛","112":"钻角犀兽","113":"吉利蛋","114":"蔓藤怪","115":"袋兽","116":"墨海马","117":"海刺龙","118":"角金鱼","119":"金鱼王","120":"海星星","121":"宝石海星","122":"魔墙人偶","123":"飞天螳螂","124":"迷唇姐","125":"电击兽","126":"鸭嘴火兽","127":"凯罗斯","128":"肯泰罗","129":"鲤鱼王","130":"暴鲤龙","131":"拉普拉斯","132":"百变怪","133":"伊布","134":"水伊布","135":"雷伊布","136":"火伊布","137":"多边兽","138":"菊石兽","139":"多刺菊石兽","140":"化石盔","141":"镰刀盔","142":"化石翼龙","143":"卡比兽","144":"急冻鸟","145":"闪电鸟","146":"火焰鸟","147":"迷你龙","148":"哈克龙","149":"快龙","150":"超梦","151":"梦幻","152":"菊草叶","153":"月桂叶","154":"大竺葵","155":"火球鼠","156":"火岩鼠","157":"火暴兽","158":"小锯鳄","159":"蓝鳄","160":"大力鳄","161":"尾立","162":"大尾立","163":"咕咕","164":"猫头夜鹰","165":"芭瓢虫","166":"安瓢虫","167":"圆丝蛛","168":"阿利多斯","169":"叉字蝠","170":"灯笼鱼","171":"电灯怪","172":"皮丘","173":"皮宝宝","174":"宝宝丁","175":"波克比","176":"波克基古","177":"天然雀","178":"天然鸟","179":"咩利羊","180":"茸茸羊","181":"电龙","182":"美丽花","183":"玛力露","184":"玛力露丽","185":"树才怪","186":"蚊香蛙皇","187":"毽子草","188":"毽子花","189":"毽子棉","190":"长尾怪手","191":"向日种子","192":"向日花怪","193":"蜻蜻蜓","194":"乌波","195":"沼王","196":"太阳伊布","197":"月亮伊布","198":"黑暗鸦","199":"呆呆王","200":"梦妖","201":"未知图腾","202":"果然翁","203":"麒麟奇","204":"榛果球","205":"佛烈托斯","206":"土龙弟弟","207":"天蝎","208":"大钢蛇","209":"布鲁","210":"布鲁皇","211":"千针鱼","212":"巨钳螳螂","213":"壶壶","214":"赫拉克罗斯","215":"狃拉","216":"熊宝宝","217":"圈圈熊","218":"熔岩虫","219":"熔岩蜗牛","220":"小山猪","221":"长毛猪","222":"太阳珊瑚","223":"铁炮鱼","224":"章鱼桶","225":"信使鸟","226":"巨翅飞鱼","227":"盔甲鸟","228":"戴鲁比","229":"黑鲁加","230":"刺龙王","231":"小小象","232":"顿甲","233":"多边兽２型","234":"惊角鹿","235":"图图犬","236":"无畏小子","237":"战舞郎","238":"迷唇娃","239":"电击怪","240":"鸭嘴宝宝","241":"大奶罐","242":"幸福蛋","243":"雷公","244":"炎帝","245":"水君","246":"幼基拉斯","247":"沙基拉斯","248":"班基拉斯","249":"洛奇亚","250":"凤王","251":"时拉比","252":"木守宫","253":"森林蜥蜴","254":"蜥蜴王","255":"火稚鸡","256":"力壮鸡","257":"火焰鸡","258":"水跃鱼","259":"沼跃鱼","260":"巨沼怪","261":"土狼犬","262":"大狼犬","263":"蛇纹熊","264":"直冲熊","265":"刺尾虫","266":"甲壳茧","267":"狩猎凤蝶","268":"盾甲茧","269":"毒粉蛾","270":"莲叶童子","271":"莲帽小童","272":"乐天河童","273":"橡实果","274":"长鼻叶","275":"狡猾天狗","276":"傲骨燕","277":"大王燕","278":"长翅鸥","279":"大嘴鸥","280":"拉鲁拉丝","281":"奇鲁莉安","282":"沙奈朵","283":"溜溜糖球","284":"雨翅蛾","285":"蘑蘑菇","286":"斗笠菇","287":"懒人獭","288":"过动猿","289":"请假王","290":"土居忍士","291":"铁面忍者","292":"脱壳忍者","293":"咕妞妞","294":"吼爆弹","295":"爆音怪","296":"幕下力士","297":"铁掌力士","298":"露力丽","299":"朝北鼻","300":"向尾喵","301":"优雅猫","302":"勾魂眼","303":"大嘴娃","304":"可可多拉","305":"可多拉","306":"波士可多拉","307":"玛沙那","308":"恰雷姆","309":"落雷兽","310":"雷电兽","311":"正电拍拍","312":"负电拍拍","313":"电萤虫","314":"甜甜萤","315":"毒蔷薇","316":"溶食兽","317":"吞食兽","318":"利牙鱼","319":"巨牙鲨","320":"吼吼鲸","321":"吼鲸王","322":"呆火驼","323":"喷火驼","324":"煤炭龟","325":"跳跳猪","326":"噗噗猪","327":"晃晃斑","328":"大颚蚁","329":"超音波幼虫","330":"沙漠蜻蜓","331":"刺球仙人掌","332":"梦歌仙人掌","333":"青绵鸟","334":"七夕青鸟","335":"猫鼬斩","336":"饭匙蛇","337":"月石","338":"太阳岩","339":"泥泥鳅","340":"鲶鱼王","341":"龙虾小兵","342":"铁螯龙虾","343":"天秤偶","344":"念力土偶","345":"触手百合","346":"摇篮百合","347":"太古羽虫","348":"太古盔甲","349":"丑丑鱼","350":"美纳斯","351":"飘浮泡泡","352":"变隐龙","353":"怨影娃娃","354":"诅咒娃娃","355":"夜巡灵","356":"彷徨夜灵","357":"热带龙","358":"风铃铃","359":"阿勃梭鲁","360":"小果然","361":"雪童子","362":"冰鬼护","363":"海豹球","364":"海魔狮","365":"帝牙海狮","366":"珍珠贝","367":"猎斑鱼","368":"樱花鱼","369":"古空棘鱼","370":"爱心鱼","371":"宝贝龙","372":"甲壳龙","373":"暴飞龙","374":"铁哑铃","375":"金属怪","376":"巨金怪","377":"雷吉洛克","378":"雷吉艾斯","379":"雷吉斯奇鲁","380":"拉帝亚斯","381":"拉帝欧斯","382":"盖欧卡","383":"固拉多","384":"烈空坐","385":"基拉祈","386":"代欧奇希斯","387":"草苗龟","388":"树林龟","389":"土台龟","390":"小火焰猴","391":"猛火猴","392":"烈焰猴","393":"波加曼","394":"波皇子","395":"帝王拿波","396":"姆克儿","397":"姆克鸟","398":"姆克鹰","399":"大牙狸","400":"大尾狸","401":"圆法师","402":"音箱蟀","403":"小猫怪","404":"勒克猫","405":"伦琴猫","406":"含羞苞","407":"罗丝雷朵","408":"头盖龙","409":"战槌龙","410":"盾甲龙","411":"护城龙","412":"结草儿","413":"结草贵妇","414":"绅士蛾","415":"三蜜蜂","416":"蜂女王","417":"帕奇利兹","418":"泳圈鼬","419":"浮潜鼬","420":"樱花宝","421":"樱花儿","422":"无壳海兔","423":"海兔兽","424":"双尾怪手","425":"飘飘球","426":"随风球","427":"卷卷耳","428":"长耳兔","429":"梦妖魔","430":"乌鸦头头","431":"魅力喵","432":"东施喵","433":"铃铛响","434":"臭鼬噗","435":"坦克臭鼬","436":"铜镜怪","437":"青铜钟","438":"盆才怪","439":"魔尼尼","440":"小福蛋","441":"聒噪鸟","442":"花岩怪","443":"圆陆鲨","444":"尖牙陆鲨","445":"烈咬陆鲨","446":"小卡比兽","447":"利欧路","448":"路卡利欧","449":"沙河马","450":"河马兽","451":"钳尾蝎","452":"龙王蝎","453":"不良蛙","454":"毒骷蛙","455":"尖牙笼","456":"荧光鱼","457":"霓虹鱼","458":"小球飞鱼","459":"雪笠怪","460":"暴雪王","461":"玛狃拉","462":"自爆磁怪","463":"大舌舔","464":"超甲狂犀","465":"巨蔓藤","466":"电击魔兽","467":"鸭嘴炎兽","468":"波克基斯","469":"远古巨蜓","470":"叶伊布","471":"冰伊布","472":"天蝎王","473":"象牙猪","474":"多边兽乙型","475":"艾路雷朵","476":"大朝北鼻","477":"黑夜魔灵","478":"雪妖女","479":"洛托姆","480":"由克希","481":"艾姆利多","482":"亚克诺姆","483":"帝牙卢卡","484":"帕路奇亚","485":"席多蓝恩","486":"雷吉奇卡斯","487":"骑拉帝纳","488":"克雷色利亚","489":"霏欧纳","490":"玛纳霏","491":"达克莱伊","492":"谢米","493":"阿尔宙斯","494":"比克提尼","495":"藤藤蛇","496":"青藤蛇","497":"君主蛇","498":"暖暖猪","499":"炒炒猪","500":"炎武王","501":"水水獭","502":"双刃丸","503":"大剑鬼","504":"探探鼠","505":"步哨鼠","506":"小约克","507":"哈约克","508":"长毛狗","509":"扒手猫","510":"酷豹","511":"花椰猴","512":"花椰猿","513":"爆香猴","514":"爆香猿","515":"冷水猴","516":"冷水猿","517":"食梦梦","518":"梦梦蚀","519":"豆豆鸽","520":"咕咕鸽","521":"高傲雉鸡","522":"斑斑马","523":"雷电斑马","524":"石丸子","525":"地幔岩","526":"庞岩怪","527":"滚滚蝙蝠","528":"心蝙蝠","529":"螺钉地鼠","530":"龙头地鼠","531":"差不多娃娃","532":"搬运小匠","533":"铁骨土人","534":"修建老匠","535":"圆蝌蚪","536":"蓝蟾蜍","537":"蟾蜍王","538":"投摔鬼","539":"打击鬼","540":"虫宝包","541":"宝包茧","542":"保姆虫","543":"百足蜈蚣","544":"车轮球","545":"蜈蚣王","546":"木棉球","547":"风妖精","548":"百合根娃娃","549":"裙儿小姐","550":"野蛮鲈鱼","551":"黑眼鳄","552":"混混鳄","553":"流氓鳄","554":"火红不倒翁","555":"达摩狒狒","556":"沙铃仙人掌","557":"石居蟹","558":"岩殿居蟹","559":"滑滑小子","560":"头巾混混","561":"象征鸟","562":"哭哭面具","563":"迭失棺","564":"原盖海龟","565":"肋骨海龟","566":"始祖小鸟","567":"始祖大鸟","568":"破破袋","569":"灰尘山","570":"索罗亚","571":"索罗亚克","572":"泡沫栗鼠","573":"奇诺栗鼠","574":"哥德宝宝","575":"哥德小童","576":"哥德小姐","577":"单卵细胞球","578":"双卵细胞球","579":"人造细胞卵","580":"鸭宝宝","581":"舞天鹅","582":"迷你冰","583":"多多冰","584":"双倍多多冰","585":"四季鹿","586":"萌芽鹿","587":"电飞鼠","588":"盖盖虫","589":"骑士蜗牛","590":"哎呀球菇","591":"败露球菇","592":"轻飘飘","593":"胖嘟嘟","594":"保姆曼波","595":"电电虫","596":"电蜘蛛","597":"种子铁球","598":"坚果哑铃","599":"齿轮儿","600":"齿轮组","601":"齿轮怪","602":"麻麻小鱼","603":"麻麻鳗","604":"麻麻鳗鱼王","605":"小灰怪","606":"大宇怪","607":"烛光灵","608":"灯火幽灵","609":"水晶灯火灵","610":"牙牙","611":"斧牙龙","612":"双斧战龙","613":"喷嚏熊","614":"冻原熊","615":"几何雪花","616":"小嘴蜗","617":"敏捷虫","618":"泥巴鱼","619":"功夫鼬","620":"师父鼬","621":"赤面龙","622":"泥偶小人","623":"泥偶巨人","624":"驹刀小兵","625":"劈斩司令","626":"爆炸头水牛","627":"毛头小鹰","628":"勇士雄鹰","629":"秃鹰丫头","630":"秃鹰娜","631":"熔蚁兽","632":"铁蚁","633":"单首龙","634":"双首暴龙","635":"三首恶龙","636":"燃烧虫","637":"火神蛾","638":"勾帕路翁","639":"代拉基翁","640":"毕力吉翁","641":"龙卷云","642":"雷电云","643":"莱希拉姆","644":"捷克罗姆","645":"土地云","646":"酋雷姆","647":"凯路迪欧","648":"美洛耶塔","649":"盖诺赛克特","650":"哈力栗","651":"胖胖哈力","652":"布里卡隆","653":"火狐狸","654":"长尾火狐","655":"妖火红狐","656":"呱呱泡蛙","657":"呱头蛙","658":"甲贺忍蛙","659":"掘掘兔","660":"掘地兔","661":"小箭雀","662":"火箭雀","663":"烈箭鹰","664":"粉蝶虫","665":"粉蝶蛹","666":"彩粉蝶","667":"小狮狮","668":"火炎狮","669":"花蓓蓓","670":"花叶蒂","671":"花洁夫人","672":"坐骑小羊","673":"坐骑山羊","674":"顽皮熊猫","675":"霸道熊猫","676":"多丽米亚","677":"妙喵","678":"超能妙喵","679":"独剑鞘","680":"双剑鞘","681":"坚盾剑怪","682":"粉香香","683":"芳香精","684":"绵绵泡芙","685":"胖甜妮","686":"好啦鱿","687":"乌贼王","688":"龟脚脚","689":"龟足巨铠","690":"垃垃藻","691":"毒藻龙","692":"铁臂枪虾","693":"钢炮臂虾","694":"伞电蜥","695":"光电伞蜥","696":"宝宝暴龙","697":"怪颚龙","698":"冰雪龙","699":"冰雪巨龙","700":"仙子伊布","701":"摔角鹰人","702":"咚咚鼠","703":"小碎钻","704":"黏黏宝","705":"黏美儿","706":"黏美龙","707":"钥圈儿","708":"小木灵","709":"朽木妖","710":"南瓜精","711":"南瓜怪人","712":"冰宝","713":"冰岩怪","714":"嗡蝠","715":"音波龙","716":"哲尔尼亚斯","717":"伊裴尔塔尔","718":"基格尔德","719":"蒂安希","720":"胡帕","721":"波尔凯尼恩"};
   const ZH_MOVES = {"pound":"拍击","karate-chop":"空手劈","double-slap":"连环巴掌","comet-punch":"连续拳","mega-punch":"百万吨重拳","pay-day":"聚宝功","fire-punch":"火焰拳","ice-punch":"冰冻拳","thunder-punch":"雷电拳","scratch":"抓","vice-grip":"夹住","guillotine":"极落钳","razor-wind":"旋风刀","swords-dance":"剑舞","cut":"居合劈","gust":"起风","wing-attack":"翅膀攻击","whirlwind":"吹飞","fly":"飞翔","bind":"绑紧","slam":"摔打","vine-whip":"藤鞭","stomp":"踩踏","double-kick":"二连踢","mega-kick":"百万吨重踢","jump-kick":"飞踢","sand-attack":"泼沙","headbutt":"头锤","horn-attack":"角撞","fury-attack":"乱击","horn-drill":"角钻","tackle":"撞击","body-slam":"泰山压顶","wrap":"紧束","take-down":"猛撞","thrash":"大闹一番","double-edge":"舍身冲撞","tail-whip":"摇尾巴","poison-sting":"毒针","twineedle":"双针","pin-missile":"飞弹针","leer":"瞪眼","bite":"咬住","growl":"叫声","roar":"吼叫","sing":"唱歌","supersonic":"超音波","sonic-boom":"音爆","disable":"定身法","acid":"溶解液","ember":"火花","flamethrower":"喷射火焰","mist":"白雾","water-gun":"水枪","hydro-pump":"水炮","surf":"冲浪","ice-beam":"冰冻光束","blizzard":"暴风雪","psybeam":"幻象光线","bubble-beam":"泡沫光线","aurora-beam":"极光束","hyper-beam":"破坏光线","peck":"啄","drill-peck":"啄钻","submission":"深渊翻滚","low-kick":"踢倒","counter":"双倍奉还","seismic-toss":"地球上投","strength":"怪力","absorb":"吸取","mega-drain":"超级吸取","leech-seed":"寄生种子","growth":"生长","razor-leaf":"飞叶快刀","solar-beam":"日光束","poison-powder":"毒粉","stun-spore":"麻痹粉","sleep-powder":"催眠粉","petal-dance":"花瓣舞","string-shot":"吐丝","dragon-rage":"龙之怒","fire-spin":"火焰旋涡","thunder-shock":"电击","thunderbolt":"十万伏特","thunder-wave":"电磁波","thunder":"打雷","rock-throw":"落石","earthquake":"地震","fissure":"地裂","dig":"挖洞","toxic":"剧毒","confusion":"念力","psychic":"精神强念","hypnosis":"催眠术","meditate":"瑜伽姿势","agility":"高速移动","quick-attack":"电光一闪","rage":"愤怒","teleport":"瞬间移动","night-shade":"黑夜魔影","mimic":"模仿","screech":"刺耳声","double-team":"影子分身","recover":"自我再生","harden":"变硬","minimize":"变小","smokescreen":"烟幕","confuse-ray":"奇异之光","withdraw":"缩入壳中","defense-curl":"变圆","barrier":"屏障","light-screen":"光墙","haze":"黑雾","reflect":"反射壁","focus-energy":"聚气","bide":"忍耐","metronome":"挥指","mirror-move":"鹦鹉学舌","self-destruct":"玉石俱碎","egg-bomb":"炸蛋","lick":"舌舔","smog":"浊雾","sludge":"污泥攻击","bone-club":"骨棒","fire-blast":"大字爆炎","waterfall":"攀瀑","clamp":"贝壳夹击","swift":"高速星星","skull-bash":"火箭头锤","spike-cannon":"尖刺加农炮","constrict":"缠绕","amnesia":"瞬间失忆","kinesis":"折弯汤匙","soft-boiled":"生蛋","high-jump-kick":"飞膝踢","glare":"大蛇瞪眼","dream-eater":"食梦","poison-gas":"毒瓦斯","barrage":"投球","leech-life":"汲取","lovely-kiss":"恶魔之吻","sky-attack":"神鸟猛击","transform":"变身","bubble":"泡沫","dizzy-punch":"迷昏拳","spore":"蘑菇孢子","flash":"闪光","psywave":"精神波","splash":"跃起","acid-armor":"溶化","crabhammer":"蟹钳锤","explosion":"大爆炸","fury-swipes":"乱抓","bonemerang":"骨头回力镖","rest":"睡觉","rock-slide":"岩崩","hyper-fang":"终结门牙","sharpen":"棱角化","conversion":"纹理","tri-attack":"三重攻击","super-fang":"愤怒门牙","slash":"劈开","substitute":"替身","struggle":"挣扎","sketch":"写生","triple-kick":"三连踢","thief":"小偷","spider-web":"蛛网","mind-reader":"心之眼","nightmare":"恶梦","flame-wheel":"火焰轮","snore":"打鼾","curse":"咒术","flail":"抓狂","conversion-2":"纹理２","aeroblast":"气旋攻击","cotton-spore":"棉孢子","reversal":"绝处逢生","spite":"怨恨","powder-snow":"细雪","protect":"守住","mach-punch":"音速拳","scary-face":"可怕面孔","feint-attack":"出奇一击","sweet-kiss":"天使之吻","belly-drum":"腹鼓","sludge-bomb":"污泥炸弹","mud-slap":"掷泥","octazooka":"章鱼桶炮","spikes":"撒菱","zap-cannon":"电磁炮","foresight":"识破","destiny-bond":"同命","perish-song":"终焉之歌","icy-wind":"冰冻之风","detect":"看穿","bone-rush":"骨棒乱打","lock-on":"锁定","outrage":"逆鳞","sandstorm":"沙暴","giga-drain":"终极吸取","endure":"挺住","charm":"撒娇","rollout":"滚动","false-swipe":"点到为止","swagger":"虚张声势","milk-drink":"喝牛奶","spark":"电光","fury-cutter":"连斩","steel-wing":"钢翼","mean-look":"黑色目光","attract":"迷人","sleep-talk":"梦话","heal-bell":"治愈铃声","return":"报恩","present":"礼物","frustration":"迁怒","safeguard":"神秘守护","pain-split":"分担痛楚","sacred-fire":"神圣之火","magnitude":"震级","dynamic-punch":"爆裂拳","megahorn":"超级角击","dragon-breath":"龙息","baton-pass":"接棒","encore":"再来一次","pursuit":"追打","rapid-spin":"高速旋转","sweet-scent":"甜甜香气","iron-tail":"铁尾","metal-claw":"金属爪","vital-throw":"借力摔","morning-sun":"晨光","synthesis":"光合作用","moonlight":"月光","hidden-power":"觉醒力量","cross-chop":"十字劈","twister":"龙卷风","rain-dance":"求雨","sunny-day":"大晴天","crunch":"咬碎","mirror-coat":"镜面反射","psych-up":"自我暗示","extreme-speed":"神速","ancient-power":"原始之力","shadow-ball":"暗影球","future-sight":"预知未来","rock-smash":"碎岩","whirlpool":"潮旋","beat-up":"围攻","fake-out":"击掌奇袭","uproar":"吵闹","stockpile":"蓄力","spit-up":"喷出","swallow":"吞下","heat-wave":"热风","hail":"冰雹","torment":"无理取闹","flatter":"吹捧","will-o-wisp":"磷火","memento":"临别礼物","facade":"硬撑","focus-punch":"真气拳","smelling-salts":"清醒","follow-me":"看我嘛","nature-power":"自然之力","charge":"充电","taunt":"挑衅","helping-hand":"帮助","trick":"戏法","role-play":"扮演","wish":"祈愿","assist":"借助","ingrain":"扎根","superpower":"蛮力","magic-coat":"魔法反射","recycle":"回收利用","revenge":"报复","brick-break":"劈瓦","yawn":"哈欠","knock-off":"拍落","endeavor":"蛮干","eruption":"喷火","skill-swap":"特性互换","imprison":"封印","refresh":"焕然一新","grudge":"怨念","snatch":"化为己用","secret-power":"秘密之力","dive":"潜水","arm-thrust":"猛推","camouflage":"保护色","tail-glow":"萤火","luster-purge":"洁净光芒","mist-ball":"薄雾球","feather-dance":"羽毛舞","teeter-dance":"摇晃舞","blaze-kick":"火焰踢","mud-sport":"玩泥巴","needle-arm":"尖刺臂","slack-off":"偷懒","hyper-voice":"巨声","poison-fang":"剧毒牙","crush-claw":"撕裂爪","meteor-mash":"彗星拳","astonish":"惊吓","weather-ball":"气象球","aromatherapy":"芳香治疗","fake-tears":"假哭","air-cutter":"空气利刃","overheat":"过热","odor-sleuth":"气味侦测","rock-tomb":"岩石封锁","silver-wind":"银色旋风","metal-sound":"金属音","grass-whistle":"草笛","tickle":"挠痒","cosmic-power":"宇宙力量","water-spout":"喷水","signal-beam":"信号光束","shadow-punch":"暗影拳","extrasensory":"神通力","sky-uppercut":"冲天拳","sand-tomb":"流沙深渊","sheer-cold":"绝对零度","muddy-water":"浊流","bullet-seed":"种子机关枪","aerial-ace":"燕返","icicle-spear":"冰锥","iron-defense":"铁壁","block":"挡路","howl":"长嚎","dragon-claw":"龙爪","bulk-up":"健美","bounce":"弹跳","mud-shot":"泥巴射击","poison-tail":"毒尾","covet":"渴望","magical-leaf":"魔法叶","water-sport":"玩水","calm-mind":"冥想","leaf-blade":"叶刃","dragon-dance":"龙之舞","rock-blast":"岩石爆击","shock-wave":"电击波","water-pulse":"水之波动","doom-desire":"破灭之愿","psycho-boost":"精神突进","roost":"羽栖","gravity":"重力","miracle-eye":"奇迹之眼","wake-up-slap":"唤醒巴掌","hammer-arm":"臂锤","gyro-ball":"陀螺球","healing-wish":"治愈之愿","brine":"盐水","natural-gift":"自然之恩","feint":"佯攻","pluck":"啄食","tailwind":"顺风","acupressure":"点穴","metal-burst":"金属爆炸","u-turn":"急速折返","close-combat":"近身战","payback":"以牙还牙","assurance":"恶意追击","embargo":"查封","fling":"投掷","psycho-shift":"精神转移","trump-card":"王牌","heal-block":"回复封锁","wring-out":"绞紧","power-trick":"力量戏法","gastro-acid":"胃液","lucky-chant":"幸运咒语","me-first":"抢先一步","copycat":"仿效","power-swap":"力量互换","guard-swap":"防守互换","punishment":"惩罚","last-resort":"珍藏","worry-seed":"烦恼种子","sucker-punch":"突袭","toxic-spikes":"毒菱","heart-swap":"心灵互换","aqua-ring":"水流环","magnet-rise":"电磁飘浮","flare-blitz":"闪焰冲锋","force-palm":"发劲","aura-sphere":"波导弹","rock-polish":"岩石打磨","poison-jab":"毒击","dark-pulse":"恶之波动","night-slash":"暗袭要害","aqua-tail":"水流尾","seed-bomb":"种子炸弹","air-slash":"空气之刃","x-scissor":"十字剪","bug-buzz":"虫鸣","dragon-pulse":"龙之波动","dragon-rush":"龙之俯冲","power-gem":"力量宝石","drain-punch":"吸取拳","vacuum-wave":"真空波","focus-blast":"真气弹","energy-ball":"能量球","brave-bird":"勇鸟猛攻","earth-power":"大地之力","switcheroo":"掉包","giga-impact":"终极冲击","nasty-plot":"诡计","bullet-punch":"子弹拳","avalanche":"雪崩","ice-shard":"冰砾","shadow-claw":"暗影爪","thunder-fang":"雷电牙","ice-fang":"冰冻牙","fire-fang":"火焰牙","shadow-sneak":"影子偷袭","mud-bomb":"泥巴炸弹","psycho-cut":"精神利刃","zen-headbutt":"意念头锤","mirror-shot":"镜光射击","flash-cannon":"加农光炮","rock-climb":"攀岩","defog":"清除浓雾","trick-room":"戏法空间","draco-meteor":"流星群","discharge":"放电","lava-plume":"喷烟","leaf-storm":"飞叶风暴","power-whip":"强力鞭打","rock-wrecker":"岩石炮","cross-poison":"十字毒刃","gunk-shot":"垃圾射击","iron-head":"铁头","magnet-bomb":"磁铁炸弹","stone-edge":"尖石攻击","captivate":"诱惑","stealth-rock":"隐形岩","grass-knot":"打草结","chatter":"喋喋不休","judgment":"制裁光砾","bug-bite":"虫咬","charge-beam":"充电光束","wood-hammer":"木槌","aqua-jet":"水流喷射","attack-order":"攻击指令","defend-order":"防御指令","heal-order":"回复指令","head-smash":"双刃头锤","double-hit":"二连击","roar-of-time":"时光咆哮","spacial-rend":"亚空裂斩","lunar-dance":"新月舞","crush-grip":"捏碎","magma-storm":"熔岩风暴","dark-void":"暗黑洞","seed-flare":"种子闪光","ominous-wind":"奇异之风","shadow-force":"暗影潜袭","hone-claws":"磨爪","wide-guard":"广域防守","guard-split":"防守平分","power-split":"力量平分","wonder-room":"奇妙空间","psyshock":"精神冲击","venoshock":"毒液冲击","autotomize":"身体轻量化","rage-powder":"愤怒粉","telekinesis":"意念移物","magic-room":"魔法空间","smack-down":"击落","storm-throw":"山岚摔","flame-burst":"烈焰溅射","sludge-wave":"污泥波","quiver-dance":"蝶舞","heavy-slam":"重磅冲撞","synchronoise":"同步干扰","electro-ball":"电球","soak":"浸水","flame-charge":"蓄能焰袭","coil":"盘蜷","low-sweep":"下盘踢","acid-spray":"酸液炸弹","foul-play":"移花接木","simple-beam":"单纯光束","entrainment":"找伙伴","after-you":"您先请","round":"轮唱","echoed-voice":"回声","chip-away":"逐步击破","clear-smog":"清除之烟","stored-power":"辅助力量","quick-guard":"快速防守","ally-switch":"交换场地","scald":"热水","shell-smash":"破壳","heal-pulse":"治愈波动","hex":"祸不单行","sky-drop":"自由落体","shift-gear":"换档","circle-throw":"巴投","incinerate":"烧净","quash":"延后","acrobatics":"杂技","reflect-type":"镜面属性","retaliate":"报仇","final-gambit":"搏命","bestow":"传递礼物","inferno":"烈火深渊","fire-pledge":"火之誓约","grass-pledge":"草之誓约","volt-switch":"伏特替换","struggle-bug":"虫之抵抗","bulldoze":"重踏","frost-breath":"冰息","dragon-tail":"龙尾","work-up":"自我激励","electroweb":"电网","wild-charge":"疯狂伏特","drill-run":"直冲钻","dual-chop":"二连劈","heart-stamp":"爱心印章","horn-leech":"木角","sacred-sword":"圣剑","razor-shell":"贝壳刃","heat-crash":"高温重压","leaf-tornado":"青草搅拌器","steamroller":"疯狂滚压","cotton-guard":"棉花防守","night-daze":"暗黑爆破","psystrike":"精神击破","tail-slap":"扫尾拍打","hurricane":"暴风","head-charge":"爆炸头突击","gear-grind":"齿轮飞盘","searing-shot":"火焰弹","techno-blast":"高科技光炮","relic-song":"古老之歌","secret-sword":"神秘之剑","glaciate":"冰封世界","bolt-strike":"雷击","blue-flare":"青焰","freeze-shock":"冰冻伏特","ice-burn":"极寒冷焰","snarl":"大声咆哮","icicle-crash":"冰柱坠击","v-create":"Ｖ热焰","fusion-flare":"交错火焰","fusion-bolt":"交错闪电","flying-press":"飞身重压","mat-block":"掀榻榻米","belch":"打嗝","sticky-web":"黏黏网","fell-stinger":"致命针刺","phantom-force":"潜灵奇袭","trick-or-treat":"万圣夜","noble-roar":"战吼","ion-deluge":"等离子浴","parabolic-charge":"抛物面充电","forests-curse":"森林咒术","petal-blizzard":"落英缤纷","freeze-dry":"冷冻干燥","disarming-voice":"魅惑之声","parting-shot":"抛下狠话","topsy-turvy":"颠倒","draining-kiss":"吸取之吻","crafty-shield":"戏法防守","grassy-terrain":"青草场地","misty-terrain":"薄雾场地","electrify":"输电","play-rough":"嬉闹","fairy-wind":"妖精之风","moonblast":"月亮之力","boomburst":"爆音波","fairy-lock":"妖精之锁","kings-shield":"王者盾牌","play-nice":"和睦相处","confide":"密语","diamond-storm":"钻石风暴","steam-eruption":"蒸汽爆炸","hyperspace-hole":"异次元洞","water-shuriken":"飞水手里剑","mystical-fire":"魔法火焰","spiky-shield":"尖刺防守","aromatic-mist":"芳香薄雾","eerie-impulse":"怪异电波","venom-drench":"毒液陷阱","powder":"粉尘","geomancy":"大地掌控","magnetic-flux":"磁场操控","electric-terrain":"电气场地","dazzling-gleam":"魔法闪耀","baby-doll-eyes":"圆瞳","nuzzle":"蹭蹭脸颊","infestation":"纠缠不休","power-up-punch":"增强拳","oblivion-wing":"归天之翼","thousand-arrows":"千箭齐发","thousand-waves":"千波激荡","lands-wrath":"大地神力","origin-pulse":"根源波动","precipice-blades":"断崖之剑","dragon-ascent":"画龙点睛","darkest-lariat":"ＤＤ金勾臂","high-horsepower":"十万马力","solar-blade":"日光刃","leafage":"树叶","toxic-thread":"毒丝","laser-focus":"磨砺","throat-chop":"深渊突刺","lunge":"猛扑","fire-lash":"火焰鞭","power-trip":"嚣张","smart-strike":"修长之角","core-enforcer":"核心惩罚者","aurora-veil":"极光幕","psychic-fangs":"精神之牙","stomping-tantrum":"跺脚","liquidation":"水流裂破","tearful-look":"泪眼汪汪","body-press":"扑击","breaking-swipe":"广域破坏","branch-poke":"木枝突刺","life-dew":"生命水滴","expanding-force":"广域战力","scale-shot":"鳞射","meteor-beam":"流星光束","grassy-glide":"青草滑梯","skitter-smack":"爬击","burning-jealousy":"妒火","lash-out":"泄愤","poltergeist":"灵骚","flip-turn":"快速折返","triple-axel":"三旋击","dual-wingbeat":"双翼","scorching-sands":"热沙大地","mystical-power":"神秘之力","raging-fury":"大愤慨","wave-crash":"波动冲","headlong-rush":"突飞猛扑","bleakwind-storm":"枯叶风暴","wildbolt-storm":"鸣雷风暴","sandsear-storm":"热沙风暴","lunar-blessing":"新月祈祷","take-heart":"勇气填充","tera-blast":"太晶爆发","axe-kick":"下压踢","ice-spinner":"冰旋","raging-bull":"怒牛","snowscape":"雪景","pounce":"虫扑","trailblaze":"起草","chilling-water":"泼冷水","hyper-drill":"强力钻","twin-beam":"双光束","rage-fist":"愤怒之拳","comeuppance":"复仇","alluring-voice":"魅诱之声","temper-flare":"豁出去","supercell-slam":"闪电强袭","psychic-noise":"精神噪音"};
-  const ZH_ITEMS = {"master-ball":"大师球","ultra-ball":"高级球","great-ball":"超级球","poke-ball":"精灵球","safari-ball":"狩猎球","net-ball":"捕网球","dive-ball":"潜水球","nest-ball":"巢穴球","repeat-ball":"重复球","timer-ball":"计时球","luxury-ball":"豪华球","premier-ball":"纪念球","dusk-ball":"黑暗球","heal-ball":"治愈球","quick-ball":"先机球","cherish-ball":"贵重球","potion":"伤药","max-potion":"全满药","hyper-potion":"厉害伤药","super-potion":"好伤药","revive":"活力碎片","max-revive":"活力块","energy-powder":"元气粉","energy-root":"元气根","heal-powder":"万能粉","revival-herb":"复活草","elixir":"ＰＰ多项小补剂","max-elixir":"ＰＰ多项全补剂","berry-juice":"树果汁","rare-candy":"神奇糖果","red-shard":"红色碎片","blue-shard":"蓝色碎片","yellow-shard":"黄色碎片","green-shard":"绿色碎片","sun-stone":"日之石","moon-stone":"月之石","fire-stone":"火之石","thunder-stone":"雷之石","water-stone":"水之石","leaf-stone":"叶之石","stardust":"星星沙子","heart-scale":"心之鳞片","honey":"甜甜蜜","root-fossil":"根状化石","claw-fossil":"爪子化石","helix-fossil":"贝壳化石","dome-fossil":"甲壳化石","old-amber":"秘密琥珀","armor-fossil":"盾甲化石","skull-fossil":"头盖化石","rare-bone":"贵重骨头","shiny-stone":"光之石","dusk-stone":"暗之石","dawn-stone":"觉醒之石","oval-stone":"浑圆之石","odd-keystone":"楔石","adamant-orb":"金刚宝珠","lustrous-orb":"白玉宝珠","cheri-berry":"樱子果","chesto-berry":"零余果","pecha-berry":"桃桃果","rawst-berry":"莓莓果","aspear-berry":"利木果","leppa-berry":"苹野果","oran-berry":"橙橙果","persim-berry":"柿仔果","lum-berry":"木子果","sitrus-berry":"文柚果","figy-berry":"勿花果","wiki-berry":"异奇果","mago-berry":"芒芒果","aguav-berry":"乐芭果","iapapa-berry":"芭亚果","razz-berry":"蔓莓果","bluk-berry":"墨莓果","nanab-berry":"蕉香果","wepear-berry":"西梨果","pinap-berry":"凰梨果","pomeg-berry":"榴石果","kelpsy-berry":"藻根果","qualot-berry":"比巴果","hondew-berry":"哈密果","grepa-berry":"萄葡果","tamato-berry":"茄番果","cornn-berry":"玉黍果","magost-berry":"岳竹果","rabuta-berry":"茸丹果","nomel-berry":"檬柠果","spelon-berry":"刺角果","pamtre-berry":"椰木果","watmel-berry":"瓜西果","durin-berry":"金枕果","belue-berry":"靛莓果","occa-berry":"巧可果","passho-berry":"千香果","wacan-berry":"烛木果","rindo-berry":"罗子果","yache-berry":"番荔果","chople-berry":"莲蒲果","kebia-berry":"通通果","shuca-berry":"腰木果","coba-berry":"棱瓜果","payapa-berry":"福禄果","tanga-berry":"扁樱果","charti-berry":"草蚕果","kasib-berry":"佛柑果","haban-berry":"莓榴果","colbur-berry":"刺耳果","babiri-berry":"霹霹果","chilan-berry":"灯浆果","liechi-berry":"枝荔果","ganlon-berry":"龙睛果","salac-berry":"沙鳞果","petaya-berry":"龙火果","apicot-berry":"杏仔果","lansat-berry":"兰萨果","starf-berry":"星桃果","enigma-berry":"谜芝果","micle-berry":"奇秘果","custap-berry":"释陀果","jaboca-berry":"嘉珍果","rowap-berry":"雾莲果","bright-powder":"光粉","white-herb":"白色香草","exp-share":"学习装置","quick-claw":"先制之爪","soothe-bell":"安抚之铃","mental-herb":"心灵香草","kings-rock":"王者之证","silver-powder":"银粉","amulet-coin":"护符金币","soul-dew":"心之水滴","deep-sea-tooth":"深海之牙","deep-sea-scale":"深海鳞片","smoke-ball":"烟雾球","everstone":"不变之石","metal-coat":"金属膜","dragon-scale":"龙之鳞片","light-ball":"电气球","hard-stone":"硬石头","black-glasses":"黑色眼镜","dragon-fang":"龙之牙","up-grade":"升级数据","shell-bell":"贝壳之铃","sea-incense":"海潮薰香","lax-incense":"悠闲薰香","metal-powder":"金属粉","wise-glasses":"博识眼镜","expert-belt":"达人带","life-orb":"生命宝珠","power-herb":"强力香草","toxic-orb":"剧毒宝珠","flame-orb":"火焰宝珠","quick-powder":"速度粉","metronome":"节拍器","iron-ball":"黑色铁球","icy-rock":"冰冷岩石","smooth-rock":"沙沙岩石","heat-rock":"炽热岩石","damp-rock":"潮湿岩石","grip-claw":"紧缠钩爪","shed-shell":"美丽空壳","big-root":"大根茎","flame-plate":"火球石板","splash-plate":"水滴石板","zap-plate":"雷电石板","meadow-plate":"碧绿石板","icicle-plate":"冰柱石板","fist-plate":"拳头石板","toxic-plate":"剧毒石板","earth-plate":"大地石板","sky-plate":"蓝天石板","mind-plate":"神奇石板","insect-plate":"玉虫石板","stone-plate":"岩石石板","spooky-plate":"妖怪石板","draco-plate":"龙之石板","dread-plate":"恶颜石板","iron-plate":"钢铁石板","odd-incense":"奇异薰香","rock-incense":"岩石薰香","full-incense":"饱腹薰香","wave-incense":"涟漪薰香","rose-incense":"花朵薰香","luck-incense":"幸运薰香","pure-incense":"洁净薰香","protector":"护具","electirizer":"电力增幅器","magmarizer":"熔岩增幅器","dubious-disc":"可疑补丁","reaper-cloth":"灵界之布","razor-claw":"锐利之爪","razor-fang":"锐利之牙","explorer-kit":"探险套装","point-card":"点数卡","old-charm":"古代护符","coin-case":"代币盒","old-rod":"破旧钓竿","good-rod":"好钓竿","super-rod":"厉害钓竿","lunar-wing":"新月之羽","ss-ticket":"船票","magma-stone":"火山镇石","secret-potion":"秘传之药","griseous-orb":"白金宝珠","gracidea":"葛拉西蒂亚花","berry-pots":"树果种植盆","squirt-bottle":"杰尼龟喷壶","lure-ball":"诱饵球","level-ball":"等级球","moon-ball":"月亮球","heavy-ball":"沉重球","fast-ball":"速度球","friend-ball":"友友球","love-ball":"甜蜜球","park-ball":"公园球","sport-ball":"竞赛球","rage-candy-bar":"愤怒馒头","red-orb":"朱红色宝珠","blue-orb":"靛蓝色宝珠","jade-orb":"草绿色宝珠","enigma-stone":"谜之水晶","clear-bell":"透明铃铛","red-scale":"红色鳞片","pass":"磁浮列车自由票","machine-part":"机械零件","silver-wing":"银色之羽","rainbow-wing":"虹色之羽","mystery-egg":"神奇蛋","tidal-bell":"海声铃铛","lock-capsule":"上锁的容器","wailmer-pail":"吼吼鲸喷壶","eon-ticket":"无限船票","meteorite":"陨石","devon-scope":"得文侦测镜","silph-scope":"西尔佛检视镜","douse-drive":"水流卡带","shock-drive":"闪电卡带","burn-drive":"火焰卡带","chill-drive":"冰冻卡带","sweet-heart":"心形甜点","prism-scale":"美丽鳞片","eviolite":"进化奇石","float-stone":"轻石","rocky-helmet":"凸凸头盔","air-balloon":"气球","absorb-bulb":"球根","cell-battery":"充电电池","fire-gem":"火之宝石","water-gem":"水之宝石","electric-gem":"电之宝石","grass-gem":"草之宝石","ice-gem":"冰之宝石","fighting-gem":"格斗宝石","poison-gem":"毒之宝石","ground-gem":"地面宝石","flying-gem":"飞行宝石","psychic-gem":"超能力宝石","bug-gem":"虫之宝石","rock-gem":"岩石宝石","ghost-gem":"幽灵宝石","dark-gem":"恶之宝石","steel-gem":"钢之宝石","health-wing":"体力之羽","muscle-wing":"肌力之羽","resist-wing":"抵抗之羽","genius-wing":"智力之羽","clever-wing":"精神之羽","swift-wing":"瞬发之羽","pretty-wing":"美丽之羽","cover-fossil":"背盖化石","plume-fossil":"羽毛化石","pass-orb":"释出之玉","dream-ball":"梦境球","dragon-skull":"龙之骨","comet-shard":"彗星碎片","light-stone":"光明石","dark-stone":"黑暗石","dragon-gem":"龙之宝石","normal-gem":"一般宝石","dna-splicers":"基因之楔","oval-charm":"圆形护符","shiny-charm":"闪耀护符","reveal-glass":"现形镜","pixie-plate":"妖精石板","ability-capsule":"特性胶囊","whipped-dream":"泡沫奶油","sachet":"香袋","snowball":"雪球","gengarite":"耿鬼进化石","gardevoirite":"沙奈朵进化石","ampharosite":"电龙进化石","venusaurite":"妙蛙花进化石","charizardite-x":"喷火龙进化石Ｘ","blastoisinite":"水箭龟进化石","mewtwonite-x":"超梦进化石Ｘ","mewtwonite-y":"超梦进化石Ｙ","blazikenite":"火焰鸡进化石","medichamite":"恰雷姆进化石","houndoominite":"黑鲁加进化石","aggronite":"波士可多拉进化石","banettite":"诅咒娃娃进化石","tyranitarite":"班基拉斯进化石","scizorite":"巨钳螳螂进化石","pinsirite":"凯罗斯进化石","aerodactylite":"化石翼龙进化石","lucarionite":"路卡利欧进化石","abomasite":"暴雪王进化石","kangaskhanite":"袋兽进化石","gyaradosite":"暴鲤龙进化石","absolite":"阿勃梭鲁进化石","charizardite-y":"喷火龙进化石Ｙ","alakazite":"胡地进化石","heracronite":"赫拉克罗斯进化石","mawilite":"大嘴娃进化石","manectite":"雷电兽进化石","garchompite":"烈咬陆鲨进化石","roseli-berry":"洛玫果","kee-berry":"亚开果","maranga-berry":"香罗果","jaw-fossil":"颚之化石","sail-fossil":"鳍之化石","fairy-gem":"妖精宝石","intriguing-stone":"似珍石","looker-ticket":"帅哥券","mega-ring":"超级环","latiasite":"拉帝亚斯进化石","latiosite":"拉帝欧斯进化石","common-stone":"常见石","mega-charm":"超级坠饰","mega-glove":"超级手套","pair-of-tickets":"双人票","mega-bracelet":"超级手镯","mega-pendant":"超级吊坠","mega-glasses":"超级眼镜","mega-anchor":"超级船锚","mega-stickpin":"超级领针","mega-tiara":"超级头冠","mega-anklet":"超级脚镯","swampertite":"巨沼怪进化石","sceptilite":"蜥蜴王进化石","sablenite":"勾魂眼进化石","altarianite":"七夕青鸟进化石","galladite":"艾路雷朵进化石","audinite":"差不多娃娃进化石","metagrossite":"巨金怪进化石","sharpedonite":"巨牙鲨进化石","slowbronite":"呆壳兽进化石","steelixite":"大钢蛇进化石","pidgeotite":"大比鸟进化石","glalitite":"冰鬼护进化石","diancite":"蒂安希进化石","prison-bottle":"惩戒之壶","mega-cuff":"超级护腕","cameruptite":"喷火驼进化石","lopunnite":"长耳兔进化石","salamencite":"暴飞龙进化石","beedrillite":"大针蜂进化石","key-stone":"钥石","meteorite-shard":"陨石碎片","rockium-z--held":"岩石Ｚ","bottle-cap":"银色王冠","gold-bottle-cap":"金色王冠","festival-ticket":"圆庆票","sparkling-stone":"光辉石","adrenaline-orb":"胆怯球","zygarde-cell":"基格尔德细胞","soul":"花岩怪灵魂","axew-fang":"牙牙断牙","ice-stone":"冰之石","beast-ball":"究极球","red-nectar":"朱红色花蜜","yellow-nectar":"金黄色花蜜","pink-nectar":"桃粉色花蜜","purple-nectar":"兰紫色花蜜","rock-memory":"岩石存储碟","dna-splicers--merge":"基因之楔","dna-splicers--split":"基因之楔","ss-ticket--hoenn":"船票","rockium-z--bag":"岩石Ｚ","left-poke-ball":"留下的精灵球","roto-exp-points":"经验碰碰","candy-jar":"糖果罐","clothing-trunk":"换装箱","silver-razz-berry":"银色蔓莓果","golden-razz-berry":"金色蔓莓果","silver-nanab-berry":"银色蕉香果","golden-nanab-berry":"金色蕉香果","silver-pinap-berry":"银色凰梨果","golden-pinap-berry":"金色凰梨果","ss-ticket--letsgo":"船票","chalky-stone":"粉笔石","beach-glass":"海边的玻璃","polished-mud-ball":"光滑泥球","health-candy":"元气糖果","mighty-candy":"力量糖果","tough-candy":"守护糖果","smart-candy":"知识糖果","courage-candy":"心灵糖果","quick-candy":"敏捷糖果","health-candy-l":"元气糖果Ｌ","mighty-candy-l":"力量糖果Ｌ","tough-candy-l":"守护糖果Ｌ","smart-candy-l":"知识糖果Ｌ","courage-candy-l":"心灵糖果Ｌ","quick-candy-l":"敏捷糖果Ｌ","health-candy-xl":"元气糖果ＸＬ","mighty-candy-xl":"力量糖果ＸＬ","tough-candy-xl":"守护糖果ＸＬ","smart-candy-xl":"知识糖果ＸＬ","courage-candy-xl":"心灵糖果ＸＬ","quick-candy-xl":"敏捷糖果ＸＬ","bulbasaur-candy":"妙蛙种子的糖果","charmander-candy":"小火龙的糖果","squirtle-candy":"杰尼龟的糖果","caterpie-candy":"绿毛虫的糖果","weedle-candy":"独角虫的糖果","pidgey-candy":"波波的糖果","rattata-candy":"小拉达的糖果","spearow-candy":"烈雀的糖果","ekans-candy":"阿柏蛇的糖果","pikachu-candy":"皮卡丘的糖果","sandshrew-candy":"穿山鼠的糖果","nidoran-f-candy":"尼多兰的糖果","nidoran-m-candy":"尼多朗的糖果","clefairy-candy":"皮皮的糖果","vulpix-candy":"六尾的糖果","jigglypuff-candy":"胖丁的糖果","zubat-candy":"超音蝠的糖果","oddish-candy":"走路草的糖果","paras-candy":"派拉斯的糖果","venonat-candy":"毛球的糖果","diglett-candy":"地鼠的糖果","meowth-candy":"喵喵的糖果","psyduck-candy":"可达鸭的糖果","mankey-candy":"猴怪的糖果","growlithe-candy":"卡蒂狗的糖果","poliwag-candy":"蚊香蝌蚪的糖果","abra-candy":"凯西的糖果","machop-candy":"腕力的糖果","bellsprout-candy":"喇叭芽的糖果","tentacool-candy":"玛瑙水母的糖果","geodude-candy":"小拳石的糖果","ponyta-candy":"小火马的糖果","slowpoke-candy":"呆呆兽的糖果","magnemite-candy":"小磁怪的糖果","farfetchd-candy":"大葱鸭的糖果","doduo-candy":"嘟嘟的糖果","seel-candy":"小海狮的糖果","grimer-candy":"臭泥的糖果","shellder-candy":"大舌贝的糖果","gastly-candy":"鬼斯的糖果","onix-candy":"大岩蛇的糖果","drowzee-candy":"催眠貘的糖果","krabby-candy":"大钳蟹的糖果","voltorb-candy":"霹雳电球的糖果","exeggcute-candy":"蛋蛋的糖果","cubone-candy":"卡拉卡拉的糖果","hitmonlee-candy":"飞腿郎的糖果","hitmonchan-candy":"快拳郎的糖果","lickitung-candy":"大舌头的糖果","koffing-candy":"瓦斯弹的糖果","rhyhorn-candy":"独角犀牛的糖果","chansey-candy":"吉利蛋的糖果","tangela-candy":"蔓藤怪的糖果","kangaskhan-candy":"袋兽的糖果","horsea-candy":"墨海马的糖果","goldeen-candy":"角金鱼的糖果","staryu-candy":"海星星的糖果","mr-mime-candy":"魔墙人偶的糖果","scyther-candy":"飞天螳螂的糖果","jynx-candy":"迷唇姐的糖果","electabuzz-candy":"电击兽的糖果","pinsir-candy":"凯罗斯的糖果","tauros-candy":"肯泰罗的糖果","magikarp-candy":"鲤鱼王的糖果","lapras-candy":"拉普拉斯的糖果","ditto-candy":"百变怪的糖果","eevee-candy":"伊布的糖果","porygon-candy":"多边兽的糖果","omanyte-candy":"菊石兽的糖果","kabuto-candy":"化石盔的糖果","aerodactyl-candy":"化石翼龙的糖果","snorlax-candy":"卡比兽的糖果","articuno-candy":"急冻鸟的糖果","zapdos-candy":"闪电鸟的糖果","moltres-candy":"火焰鸟的糖果","dratini-candy":"迷你龙的糖果","mewtwo-candy":"超梦的糖果","mew-candy":"梦幻的糖果","meltan-candy":"美录坦的糖果","magmar-candy":"鸭嘴火兽的糖果","pungent-root":"水边香草","fossilized-bird":"化石鸟","fossilized-fish":"化石鱼","fossilized-drake":"化石龙","fossilized-dino":"化石海兽","strawberry-sweet":"草莓糖饰","love-sweet":"爱心糖饰","berry-sweet":"野莓糖饰","clover-sweet":"幸运草糖饰","flower-sweet":"花朵糖饰","star-sweet":"星星糖饰","ribbon-sweet":"蝴蝶结糖饰","sweet-apple":"甜甜苹果","exp-candy-xs":"经验糖果ＸＳ","exp-candy-s":"经验糖果S","exp-candy-m":"经验糖果M","exp-candy-l":"经验糖果Ｌ","exp-candy-xl":"经验糖果XL","dynamax-candy":"极巨糖果","lonely-mint":"怕寂寞薄荷","adamant-mint":"固执薄荷","naughty-mint":"顽皮薄荷","brave-mint":"勇敢薄荷","bold-mint":"大胆薄荷","impish-mint":"淘气薄荷","lax-mint":"乐天薄荷","relaxed-mint":"悠闲薄荷","modest-mint":"内敛薄荷","mild-mint":"慢吞吞薄荷","rash-mint":"马虎薄荷","quiet-mint":"冷静薄荷","calm-mint":"温和薄荷","gentle-mint":"温顺薄荷","careful-mint":"慎重薄荷","sassy-mint":"自大薄荷","timid-mint":"胆小薄荷","hasty-mint":"急躁薄荷","jolly-mint":"爽朗薄荷","naive-mint":"天真薄荷","serious-mint":"认真薄荷","catching-charm":"防晃护符","dynamax-crystal-gem2990":"★Gem2990","dynamax-crystal-gem2891":"★Gem2891","dynamax-crystal-gem2421":"★Gem2421","dynamax-crystal-gem2473":"★Gem2473","dynamax-crystal-gem2216":"★Gem2216","dynamax-crystal-gem2777":"★Gem2777","dynamax-crystal-gem2650":"★Gem2650","dynamax-crystal-gem2286":"★Gem2286","dynamax-crystal-gem2484":"★Gem2484","dynamax-crystal-gem2930":"★Gem2930","armor-pass":"铠甲车票","rotom-bike--sparkling-white":"洛托姆自行车","exp-charm":"经验护符","armorite-ore":"铠甲矿石","mark-charm":"证章护符","iceroot-carrot":"冰萝卜","shaderoot-carrot":"黑萝卜","blank-plate":"净空石板","strange-ball":"奇异球","legend-plate":"传说石板","koraidons-poke-ball":"故勒顿的球","miraidons-poke-ball":"密勒顿的球","tera-orb":"太晶珠","malicious-armor":"咒术之铠","normal-tera-shard":"一般太晶碎块","fire-tera-shard":"火太晶碎块","water-tera-shard":"水太晶碎块","electric-tera-shard":"电太晶碎块","grass-tera-shard":"草太晶碎块","ice-tera-shard":"冰太晶碎块","fighting-tera-shard":"格斗太晶碎块","poison-tera-shard":"毒太晶碎块","ground-tera-shard":"地面太晶碎块","flying-tera-shard":"飞行太晶碎块","psychic-tera-shard":"超能力太晶碎块","bug-tera-shard":"虫太晶碎块","rock-tera-shard":"岩石太晶碎块","ghost-tera-shard":"幽灵太晶碎块","dragon-tera-shard":"龙太晶碎块","dark-tera-shard":"恶太晶碎块","steel-tera-shard":"钢太晶碎块","fairy-tera-shard":"妖精太晶碎块","clear-amulet":"清净坠饰","mirror-herb":"模仿香草","covert-cloak":"密探斗篷","sweet-herba-mystica":"秘传：甜味料","salty-herba-mystica":"秘传：咸味料","sour-herba-mystica":"秘传：酸味料","bitter-herba-mystica":"秘传：苦味料","spicy-herba-mystica":"秘传：辣味料","green-bell-pepper":"青椒片","red-bell-pepper":"红椒片","yellow-bell-pepper":"黄椒片","herbed-sausage":"香草香肠","egg":"水煮蛋片","strawberry":"草莓片","curry-powder":"咖喱粉","venonat-fang":"毛球的牙","slowpoke-claw":"呆呆兽的爪子","voltorb-sparks":"霹雳电球的电力","scyther-claw":"飞天螳螂的爪子","magikarp-scales":"鲤鱼王的鳞片","dratini-scales":"迷你龙的鳞片","dunsparce-scales":"土龙弟弟的鳞片","heracross-claw":"赫拉克罗斯的爪子","sneasel-claw":"狃拉的爪子","teddiursa-claw":"熊宝宝的爪子","houndour-fang":"戴鲁比的牙","larvitar-claw":"幼基拉斯的爪子","wingull-feather":"长翅鸥的羽毛","ralts-dust":"拉鲁拉丝的掉落物","sableye-gem":"勾魂眼的宝石","zangoose-claw":"猫鼬斩的爪子","seviper-fang":"饭匙蛇的牙","luvdisc-scales":"爱心鱼的鳞片","bagon-scales":"宝贝龙的鳞片","starly-feather":"姆克儿的羽毛","shinx-fang":"小猫怪的牙","happiny-dust":"小福蛋的掉落物","gible-scales":"圆陆鲨的鳞片","finneon-scales":"荧光鱼的鳞片","basculin-fang":"野蛮鲈鱼的牙","sandile-claw":"黑眼鳄的爪子","axew-scales":"牙牙的鳞片","rufflet-feather":"毛头小鹰的羽毛","deino-scales":"单首龙的鳞片","fletchling-feather":"小箭雀的羽毛","scatterbug-powder":"粉蝶虫的粉","clauncher-claw":"铁臂枪虾的钳子","oricorio-feather":"花舞鸟的羽毛","rockruff-rock":"岩狗狗的岩石","bounsweet-sweat":"甜竹竹的汗","komala-claw":"树枕尾熊的爪子","chewtle-claw":"咬咬龟的爪子","arrokuda-scales":"刺梭鱼的鳞片","rookidee-feather":"稚山雀的羽毛","hatenna-dust":"迷布莉姆的掉落物","stonjourner-stone":"巨石丁的岩石","dreepy-powder":"多龙梅西亚的粉","nymble-claw":"豆蟋蟀的爪子","frigibax-scales":"凉脊龙的鳞片","tatsugiri-scales":"米立龙的鳞片","cyclizar-scales":"摩托蜥的鳞片","wattrel-feather":"电海燕的羽毛","bombirdier-feather":"下石鸟的羽毛","squawkabilly-feather":"怒鹦哥的羽毛","klawf-claw":"毛崖蟹的钳子","maschiff-fang":"偶叫獒的牙","gimmighoul-coin":"索财灵的硬币","academy-bottle":"校园水壶","polka-dot-bottle":"圆点水壶","striped-bottle":"条纹水壶","diamond-bottle":"菱纹水壶","academy-tablecloth":"校园桌巾","whimsical-tablecloth":"幻彩桌巾","leafy-tablecloth":"大自然桌巾","spooky-tablecloth":"鬼祟桌巾","academy-ball":"校园球","marill-ball":"玛力露球","yarn-ball":"毛线球","cyber-ball":"电竞球","blue-poke-ball-pick":"蓝珠珠三明治签","auspicious-armor":"庆祝之铠","pink-bottle":"粉红水壶","blue-bottle":"蓝色水壶","yellow-bottle":"黄色水壶","steel-bottle-r":"红纹不锈钢水壶","steel-bottle-y":"黄纹不锈钢水壶","steel-bottle-b":"蓝纹不锈钢水壶","silver-bottle":"银钛水壶","exercise-ball":"瑜珈球","plaid-tablecloth-y":"黄色格子桌巾","plaid-tablecloth-b":"蓝色格子桌巾","plaid-tablecloth-r":"红色格子桌巾","bw-grass-tablecloth":"黑白草丛桌巾","battle-tablecloth":"对决桌巾","monstrous-tablecloth":"怪兽桌巾","striped-tablecloth":"条纹桌巾","diamond-tablecloth":"菱纹桌巾","polka-dot-tablecloth":"圆点桌巾","lilac-tablecloth":"紫色桌巾","mint-tablecloth":"浅绿桌巾","peach-tablecloth":"米色桌巾","yellow-tablecloth":"黄色桌巾","blue-tablecloth":"蓝色桌巾","pink-tablecloth":"粉红桌巾","gold-bottle":"金钛水壶","bronze-bottle":"铜钛水壶","green-poke-ball-pick":"绿珠珠三明治签","red-poke-ball-pick":"红珠珠三明治签","glimmering-charm":"晶耀护符","fairy-feather":"妖精之羽","cornerstone-mask":"础石面具","ekans-fang":"阿柏蛇的牙","sandshrew-claw":"穿山鼠的爪子","bellsprout-vine":"喇叭芽的藤蔓","munchlax-fang":"小卡比兽的牙","hoothoot-feather":"咕咕的羽毛","gligar-fang":"天蝎的牙","poochyena-fang":"土狼犬的牙","feebas-scales":"丑丑鱼的鳞片","duskull-fragment":"夜巡灵的碎片","ducklett-feather":"鸭宝宝的羽毛","mienfoo-claw":"功夫鼬的爪子","vullaby-feather":"秃鹰丫头的羽毛","cutiefly-powder":"萌虻的粉","jangmo-o-scales":"心鳞宝的鳞片","poltchageist-powder":"斯魔茶的粉","lastrange-ball":"奇异球","lapoke-ball":"精灵球","lagreat-ball":"超级球","laultra-ball":"高级球","laheavy-ball":"沉重球","laleaden-ball":"超重球","lagigaton-ball":"巨重球","lafeather-ball":"飞羽球","lawing-ball":"飞翼球","lajet-ball":"飞梭球","laorigin-ball":"起源球","black-augurite":"黑奇石","clefablite":"皮可西进化石","victreebelite":"大食花进化石","starminite":"宝石海星进化石","dragoninite":"快龙进化石","meganiumite":"大竺葵进化石","feraligite":"大力鳄进化石","skarmorite":"盔甲鸟进化石","froslassite":"雪妖女进化石","heatranite":"席多蓝恩进化石","darkranite":"达克莱伊进化石","emboarite":"炎武王进化石","excadrite":"龙头地鼠进化石","scolipite":"蜈蚣王进化石","scraftinite":"头巾混混进化石","eelektrossite":"麻麻鳗鱼王进化石","chandelurite":"水晶灯火灵进化石","chesnaughtite":"布里卡隆进化石","delphoxite":"妖火红狐进化石","greninjite":"甲贺忍蛙进化石","pyroarite":"火炎狮进化石","floettite":"花叶蒂进化石","malamarite":"乌贼王进化石","barbaracite":"龟足巨铠进化石","dragalgite":"毒藻龙进化石","hawluchanite":"摔角鹰人进化石","zygardite":"基格尔德进化石","drampanite":"老翁龙进化石","zeraorite":"捷拉奥拉进化石","falinksite":"列阵兵进化石","raichunite-x":"雷丘进化石Ｘ","raichunite-y":"雷丘进化石Ｙ","chimechite":"风铃铃进化石","staraptite":"姆克鹰进化石","golurkite":"泥偶巨人进化石","meowsticite":"超能妙喵进化石","crabominite":"好胜毛蟹进化石","golisopite":"具甲武者进化石","magearnite":"玛机雅娜进化石","scovillainite":"狠辣椒进化石","baxcalibrite":"戟脊龙进化石","tatsugirinite":"米立龙进化石","glimmoranite":"晶光花进化石","nanab":"蕉香果","lansat":"兰萨果","starf":"星桃果","link-cable":"连接电缆","event-shard":"地下碎片","coin":"硬币","exp-candy-big":"经验糖果特大"};
+  const ZH_ITEMS = {"master-ball":"大师球","ultra-ball":"高级球","great-ball":"超级球","poke-ball":"精灵球","safari-ball":"狩猎球","net-ball":"捕网球","dive-ball":"潜水球","nest-ball":"巢穴球","repeat-ball":"重复球","timer-ball":"计时球","luxury-ball":"豪华球","premier-ball":"纪念球","dusk-ball":"黑暗球","heal-ball":"治愈球","quick-ball":"先机球","cherish-ball":"贵重球","potion":"伤药","max-potion":"全满药","hyper-potion":"厉害伤药","super-potion":"好伤药","revive":"活力碎片","max-revive":"活力块","energy-powder":"元气粉","energy-root":"元气根","heal-powder":"万能粉","revival-herb":"复活草","elixir":"ＰＰ多项小补剂","max-elixir":"ＰＰ多项全补剂","berry-juice":"树果汁","rare-candy":"神奇糖果","red-shard":"红色碎片","blue-shard":"蓝色碎片","yellow-shard":"黄色碎片","green-shard":"绿色碎片","sun-stone":"日之石","moon-stone":"月之石","fire-stone":"火之石","thunder-stone":"雷之石","water-stone":"水之石","leaf-stone":"叶之石","stardust":"星星沙子","heart-scale":"心之鳞片","honey":"甜甜蜜","root-fossil":"根状化石","claw-fossil":"爪子化石","helix-fossil":"贝壳化石","dome-fossil":"甲壳化石","old-amber":"秘密琥珀","armor-fossil":"盾甲化石","skull-fossil":"头盖化石","rare-bone":"贵重骨头","shiny-stone":"光之石","dusk-stone":"暗之石","dawn-stone":"觉醒之石","oval-stone":"浑圆之石","odd-keystone":"楔石","adamant-orb":"金刚宝珠","lustrous-orb":"白玉宝珠","cheri-berry":"樱子果","chesto-berry":"零余果","pecha-berry":"桃桃果","rawst-berry":"莓莓果","aspear-berry":"利木果","leppa-berry":"苹野果","oran-berry":"橙橙果","persim-berry":"柿仔果","lum-berry":"木子果","sitrus-berry":"文柚果","figy-berry":"勿花果","wiki-berry":"异奇果","mago-berry":"芒芒果","aguav-berry":"乐芭果","iapapa-berry":"芭亚果","razz-berry":"蔓莓果","bluk-berry":"墨莓果","nanab-berry":"蕉香果","wepear-berry":"西梨果","pinap-berry":"凰梨果","pomeg-berry":"榴石果","kelpsy-berry":"藻根果","qualot-berry":"比巴果","hondew-berry":"哈密果","grepa-berry":"萄葡果","tamato-berry":"茄番果","cornn-berry":"玉黍果","magost-berry":"岳竹果","rabuta-berry":"茸丹果","nomel-berry":"檬柠果","spelon-berry":"刺角果","pamtre-berry":"椰木果","watmel-berry":"瓜西果","durin-berry":"金枕果","belue-berry":"靛莓果","occa-berry":"巧可果","passho-berry":"千香果","wacan-berry":"烛木果","rindo-berry":"罗子果","yache-berry":"番荔果","chople-berry":"莲蒲果","kebia-berry":"通通果","shuca-berry":"腰木果","coba-berry":"棱瓜果","payapa-berry":"福禄果","tanga-berry":"扁樱果","charti-berry":"草蚕果","kasib-berry":"佛柑果","haban-berry":"莓榴果","colbur-berry":"刺耳果","babiri-berry":"霹霹果","chilan-berry":"灯浆果","liechi-berry":"枝荔果","ganlon-berry":"龙睛果","salac-berry":"沙鳞果","petaya-berry":"龙火果","apicot-berry":"杏仔果","lansat-berry":"兰萨果","starf-berry":"星桃果","enigma-berry":"谜芝果","micle-berry":"奇秘果","custap-berry":"释陀果","jaboca-berry":"嘉珍果","rowap-berry":"雾莲果","bright-powder":"光粉","white-herb":"白色香草","exp-share":"学习装置","quick-claw":"先制之爪","soothe-bell":"安抚之铃","mental-herb":"心灵香草","kings-rock":"王者之证","silver-powder":"银粉","amulet-coin":"护符金币","soul-dew":"心之水滴","deep-sea-tooth":"深海之牙","deep-sea-scale":"深海鳞片","smoke-ball":"烟雾球","everstone":"不变之石","metal-coat":"金属膜","dragon-scale":"龙之鳞片","light-ball":"电气球","hard-stone":"硬石头","black-glasses":"黑色眼镜","dragon-fang":"龙之牙","up-grade":"升级数据","shell-bell":"贝壳之铃","sea-incense":"海潮薰香","lax-incense":"悠闲薰香","metal-powder":"金属粉","wise-glasses":"博识眼镜","expert-belt":"达人带","life-orb":"生命宝珠","power-herb":"强力香草","toxic-orb":"剧毒宝珠","flame-orb":"火焰宝珠","quick-powder":"速度粉","metronome":"节拍器","iron-ball":"黑色铁球","icy-rock":"冰冷岩石","smooth-rock":"沙沙岩石","heat-rock":"炽热岩石","damp-rock":"潮湿岩石","grip-claw":"紧缠钩爪","shed-shell":"美丽空壳","big-root":"大根茎","flame-plate":"火球石板","splash-plate":"水滴石板","zap-plate":"雷电石板","meadow-plate":"碧绿石板","icicle-plate":"冰柱石板","fist-plate":"拳头石板","toxic-plate":"剧毒石板","earth-plate":"大地石板","sky-plate":"蓝天石板","mind-plate":"神奇石板","insect-plate":"玉虫石板","stone-plate":"岩石石板","spooky-plate":"妖怪石板","draco-plate":"龙之石板","dread-plate":"恶颜石板","iron-plate":"钢铁石板","odd-incense":"奇异薰香","rock-incense":"岩石薰香","full-incense":"饱腹薰香","wave-incense":"涟漪薰香","rose-incense":"花朵薰香","luck-incense":"幸运薰香","pure-incense":"洁净薰香","protector":"护具","electirizer":"电力增幅器","magmarizer":"熔岩增幅器","dubious-disc":"可疑补丁","reaper-cloth":"灵界之布","razor-claw":"锐利之爪","razor-fang":"锐利之牙","explorer-kit":"探险套装","point-card":"点数卡","old-charm":"古代护符","coin-case":"代币盒","old-rod":"破旧钓竿","good-rod":"好钓竿","super-rod":"厉害钓竿","lunar-wing":"新月之羽","ss-ticket":"船票","magma-stone":"火山镇石","secret-potion":"秘传之药","griseous-orb":"白金宝珠","gracidea":"葛拉西蒂亚花","berry-pots":"树果种植盆","squirt-bottle":"杰尼龟喷壶","lure-ball":"诱饵球","level-ball":"等级球","moon-ball":"月亮球","heavy-ball":"沉重球","fast-ball":"速度球","friend-ball":"友友球","love-ball":"甜蜜球","park-ball":"公园球","sport-ball":"竞赛球","rage-candy-bar":"愤怒馒头","red-orb":"朱红色宝珠","blue-orb":"靛蓝色宝珠","jade-orb":"草绿色宝珠","enigma-stone":"谜之水晶","clear-bell":"透明铃铛","red-scale":"红色鳞片","pass":"磁浮列车自由票","machine-part":"机械零件","silver-wing":"银色之羽","rainbow-wing":"虹色之羽","mystery-egg":"神奇蛋","tidal-bell":"海声铃铛","lock-capsule":"上锁的容器","wailmer-pail":"吼吼鲸喷壶","eon-ticket":"无限船票","meteorite":"陨石","devon-scope":"得文侦测镜","silph-scope":"西尔佛检视镜","douse-drive":"水流卡带","shock-drive":"闪电卡带","burn-drive":"火焰卡带","chill-drive":"冰冻卡带","sweet-heart":"心形甜点","prism-scale":"美丽鳞片","eviolite":"进化奇石","float-stone":"轻石","rocky-helmet":"凸凸头盔","air-balloon":"气球","absorb-bulb":"球根","cell-battery":"充电电池","fire-gem":"火之宝石","water-gem":"水之宝石","electric-gem":"电之宝石","grass-gem":"草之宝石","ice-gem":"冰之宝石","fighting-gem":"格斗宝石","poison-gem":"毒之宝石","ground-gem":"地面宝石","flying-gem":"飞行宝石","psychic-gem":"超能力宝石","bug-gem":"虫之宝石","rock-gem":"岩石宝石","ghost-gem":"幽灵宝石","dark-gem":"恶之宝石","steel-gem":"钢之宝石","health-wing":"体力之羽","muscle-wing":"肌力之羽","resist-wing":"抵抗之羽","genius-wing":"智力之羽","clever-wing":"精神之羽","swift-wing":"瞬发之羽","pretty-wing":"美丽之羽","cover-fossil":"背盖化石","plume-fossil":"羽毛化石","pass-orb":"释出之玉","dream-ball":"梦境球","dragon-skull":"龙之骨","comet-shard":"彗星碎片","light-stone":"光明石","dark-stone":"黑暗石","dragon-gem":"龙之宝石","normal-gem":"一般宝石","dna-splicers":"基因之楔","oval-charm":"圆形护符","shiny-charm":"闪耀护符","reveal-glass":"现形镜","pixie-plate":"妖精石板","ability-capsule":"特性胶囊","whipped-dream":"泡沫奶油","sachet":"香袋","snowball":"雪球","gengarite":"耿鬼进化石","gardevoirite":"沙奈朵进化石","ampharosite":"电龙进化石","venusaurite":"妙蛙花进化石","charizardite-x":"喷火龙进化石Ｘ","blastoisinite":"水箭龟进化石","mewtwonite-x":"超梦进化石Ｘ","mewtwonite-y":"超梦进化石Ｙ","blazikenite":"火焰鸡进化石","medichamite":"恰雷姆进化石","houndoominite":"黑鲁加进化石","aggronite":"波士可多拉进化石","banettite":"诅咒娃娃进化石","tyranitarite":"班基拉斯进化石","scizorite":"巨钳螳螂进化石","pinsirite":"凯罗斯进化石","aerodactylite":"化石翼龙进化石","lucarionite":"路卡利欧进化石","abomasite":"暴雪王进化石","kangaskhanite":"袋兽进化石","gyaradosite":"暴鲤龙进化石","absolite":"阿勃梭鲁进化石","charizardite-y":"喷火龙进化石Ｙ","alakazite":"胡地进化石","heracronite":"赫拉克罗斯进化石","mawilite":"大嘴娃进化石","manectite":"雷电兽进化石","garchompite":"烈咬陆鲨进化石","roseli-berry":"洛玫果","kee-berry":"亚开果","maranga-berry":"香罗果","jaw-fossil":"颚之化石","sail-fossil":"鳍之化石","fairy-gem":"妖精宝石","intriguing-stone":"似珍石","looker-ticket":"帅哥券","mega-ring":"超级环","latiasite":"拉帝亚斯进化石","latiosite":"拉帝欧斯进化石","common-stone":"常见石","mega-charm":"超级坠饰","mega-glove":"超级手套","pair-of-tickets":"双人票","mega-bracelet":"超级手镯","mega-pendant":"超级吊坠","mega-glasses":"超级眼镜","mega-anchor":"超级船锚","mega-stickpin":"超级领针","mega-tiara":"超级头冠","mega-anklet":"超级脚镯","swampertite":"巨沼怪进化石","sceptilite":"蜥蜴王进化石","sablenite":"勾魂眼进化石","altarianite":"七夕青鸟进化石","galladite":"艾路雷朵进化石","audinite":"差不多娃娃进化石","metagrossite":"巨金怪进化石","sharpedonite":"巨牙鲨进化石","slowbronite":"呆壳兽进化石","steelixite":"大钢蛇进化石","pidgeotite":"大比鸟进化石","glalitite":"冰鬼护进化石","diancite":"蒂安希进化石","prison-bottle":"惩戒之壶","mega-cuff":"超级护腕","cameruptite":"喷火驼进化石","lopunnite":"长耳兔进化石","salamencite":"暴飞龙进化石","beedrillite":"大针蜂进化石","key-stone":"钥石","meteorite-shard":"陨石碎片","egg:490":"玛纳霏的蛋","egg:490:shiny":"✨必闪玛纳霏蛋(v0.6.34)","egg:636":"燃烧虫的蛋","rockium-z--held":"岩石Ｚ","bottle-cap":"银色王冠","gold-bottle-cap":"金色王冠","festival-ticket":"圆庆票","sparkling-stone":"光辉石","adrenaline-orb":"胆怯球","zygarde-cell":"基格尔德细胞","soul":"花岩怪灵魂","axew-fang":"牙牙断牙","ice-stone":"冰之石","beast-ball":"究极球","red-nectar":"朱红色花蜜","yellow-nectar":"金黄色花蜜","pink-nectar":"桃粉色花蜜","purple-nectar":"兰紫色花蜜","rock-memory":"岩石存储碟","dna-splicers--merge":"基因之楔","dna-splicers--split":"基因之楔","ss-ticket--hoenn":"船票","rockium-z--bag":"岩石Ｚ","left-poke-ball":"留下的精灵球","roto-exp-points":"经验碰碰","candy-jar":"糖果罐","clothing-trunk":"换装箱","silver-razz-berry":"银色蔓莓果","golden-razz-berry":"金色蔓莓果","silver-nanab-berry":"银色蕉香果","golden-nanab-berry":"金色蕉香果","silver-pinap-berry":"银色凰梨果","golden-pinap-berry":"金色凰梨果","ss-ticket--letsgo":"船票","chalky-stone":"粉笔石","beach-glass":"海边的玻璃","polished-mud-ball":"光滑泥球","health-candy":"元气糖果","mighty-candy":"力量糖果","tough-candy":"守护糖果","smart-candy":"知识糖果","courage-candy":"心灵糖果","quick-candy":"敏捷糖果","health-candy-l":"元气糖果Ｌ","mighty-candy-l":"力量糖果Ｌ","tough-candy-l":"守护糖果Ｌ","smart-candy-l":"知识糖果Ｌ","courage-candy-l":"心灵糖果Ｌ","quick-candy-l":"敏捷糖果Ｌ","health-candy-xl":"元气糖果ＸＬ","mighty-candy-xl":"力量糖果ＸＬ","tough-candy-xl":"守护糖果ＸＬ","smart-candy-xl":"知识糖果ＸＬ","courage-candy-xl":"心灵糖果ＸＬ","quick-candy-xl":"敏捷糖果ＸＬ","bulbasaur-candy":"妙蛙种子的糖果","charmander-candy":"小火龙的糖果","squirtle-candy":"杰尼龟的糖果","caterpie-candy":"绿毛虫的糖果","weedle-candy":"独角虫的糖果","pidgey-candy":"波波的糖果","rattata-candy":"小拉达的糖果","spearow-candy":"烈雀的糖果","ekans-candy":"阿柏蛇的糖果","pikachu-candy":"皮卡丘的糖果","sandshrew-candy":"穿山鼠的糖果","nidoran-f-candy":"尼多兰的糖果","nidoran-m-candy":"尼多朗的糖果","clefairy-candy":"皮皮的糖果","vulpix-candy":"六尾的糖果","jigglypuff-candy":"胖丁的糖果","zubat-candy":"超音蝠的糖果","oddish-candy":"走路草的糖果","paras-candy":"派拉斯的糖果","venonat-candy":"毛球的糖果","diglett-candy":"地鼠的糖果","meowth-candy":"喵喵的糖果","psyduck-candy":"可达鸭的糖果","mankey-candy":"猴怪的糖果","growlithe-candy":"卡蒂狗的糖果","poliwag-candy":"蚊香蝌蚪的糖果","abra-candy":"凯西的糖果","machop-candy":"腕力的糖果","bellsprout-candy":"喇叭芽的糖果","tentacool-candy":"玛瑙水母的糖果","geodude-candy":"小拳石的糖果","ponyta-candy":"小火马的糖果","slowpoke-candy":"呆呆兽的糖果","magnemite-candy":"小磁怪的糖果","farfetchd-candy":"大葱鸭的糖果","doduo-candy":"嘟嘟的糖果","seel-candy":"小海狮的糖果","grimer-candy":"臭泥的糖果","shellder-candy":"大舌贝的糖果","gastly-candy":"鬼斯的糖果","onix-candy":"大岩蛇的糖果","drowzee-candy":"催眠貘的糖果","krabby-candy":"大钳蟹的糖果","voltorb-candy":"霹雳电球的糖果","exeggcute-candy":"蛋蛋的糖果","cubone-candy":"卡拉卡拉的糖果","hitmonlee-candy":"飞腿郎的糖果","hitmonchan-candy":"快拳郎的糖果","lickitung-candy":"大舌头的糖果","koffing-candy":"瓦斯弹的糖果","rhyhorn-candy":"独角犀牛的糖果","chansey-candy":"吉利蛋的糖果","tangela-candy":"蔓藤怪的糖果","kangaskhan-candy":"袋兽的糖果","horsea-candy":"墨海马的糖果","goldeen-candy":"角金鱼的糖果","staryu-candy":"海星星的糖果","mr-mime-candy":"魔墙人偶的糖果","scyther-candy":"飞天螳螂的糖果","jynx-candy":"迷唇姐的糖果","electabuzz-candy":"电击兽的糖果","pinsir-candy":"凯罗斯的糖果","tauros-candy":"肯泰罗的糖果","magikarp-candy":"鲤鱼王的糖果","lapras-candy":"拉普拉斯的糖果","ditto-candy":"百变怪的糖果","eevee-candy":"伊布的糖果","porygon-candy":"多边兽的糖果","omanyte-candy":"菊石兽的糖果","kabuto-candy":"化石盔的糖果","aerodactyl-candy":"化石翼龙的糖果","snorlax-candy":"卡比兽的糖果","articuno-candy":"急冻鸟的糖果","zapdos-candy":"闪电鸟的糖果","moltres-candy":"火焰鸟的糖果","dratini-candy":"迷你龙的糖果","mewtwo-candy":"超梦的糖果","mew-candy":"梦幻的糖果","meltan-candy":"美录坦的糖果","magmar-candy":"鸭嘴火兽的糖果","pungent-root":"水边香草","fossilized-bird":"化石鸟","fossilized-fish":"化石鱼","fossilized-drake":"化石龙","fossilized-dino":"化石海兽","strawberry-sweet":"草莓糖饰","love-sweet":"爱心糖饰","berry-sweet":"野莓糖饰","clover-sweet":"幸运草糖饰","flower-sweet":"花朵糖饰","star-sweet":"星星糖饰","ribbon-sweet":"蝴蝶结糖饰","sweet-apple":"甜甜苹果","exp-candy-xs":"经验糖果ＸＳ","exp-candy-s":"经验糖果S","exp-candy-m":"经验糖果M","exp-candy-l":"经验糖果Ｌ","exp-candy-xl":"经验糖果XL","dynamax-candy":"极巨糖果","lonely-mint":"怕寂寞薄荷","adamant-mint":"固执薄荷","naughty-mint":"顽皮薄荷","brave-mint":"勇敢薄荷","bold-mint":"大胆薄荷","impish-mint":"淘气薄荷","lax-mint":"乐天薄荷","relaxed-mint":"悠闲薄荷","modest-mint":"内敛薄荷","mild-mint":"慢吞吞薄荷","rash-mint":"马虎薄荷","quiet-mint":"冷静薄荷","calm-mint":"温和薄荷","gentle-mint":"温顺薄荷","careful-mint":"慎重薄荷","sassy-mint":"自大薄荷","timid-mint":"胆小薄荷","hasty-mint":"急躁薄荷","jolly-mint":"爽朗薄荷","naive-mint":"天真薄荷","serious-mint":"认真薄荷","catching-charm":"防晃护符","dynamax-crystal-gem2990":"★Gem2990","dynamax-crystal-gem2891":"★Gem2891","dynamax-crystal-gem2421":"★Gem2421","dynamax-crystal-gem2473":"★Gem2473","dynamax-crystal-gem2216":"★Gem2216","dynamax-crystal-gem2777":"★Gem2777","dynamax-crystal-gem2650":"★Gem2650","dynamax-crystal-gem2286":"★Gem2286","dynamax-crystal-gem2484":"★Gem2484","dynamax-crystal-gem2930":"★Gem2930","armor-pass":"铠甲车票","rotom-bike--sparkling-white":"洛托姆自行车","exp-charm":"经验护符","armorite-ore":"铠甲矿石","mark-charm":"证章护符","iceroot-carrot":"冰萝卜","shaderoot-carrot":"黑萝卜","blank-plate":"净空石板","strange-ball":"奇异球","legend-plate":"传说石板","koraidons-poke-ball":"故勒顿的球","miraidons-poke-ball":"密勒顿的球","tera-orb":"太晶珠","malicious-armor":"咒术之铠","normal-tera-shard":"一般太晶碎块","fire-tera-shard":"火太晶碎块","water-tera-shard":"水太晶碎块","electric-tera-shard":"电太晶碎块","grass-tera-shard":"草太晶碎块","ice-tera-shard":"冰太晶碎块","fighting-tera-shard":"格斗太晶碎块","poison-tera-shard":"毒太晶碎块","ground-tera-shard":"地面太晶碎块","flying-tera-shard":"飞行太晶碎块","psychic-tera-shard":"超能力太晶碎块","bug-tera-shard":"虫太晶碎块","rock-tera-shard":"岩石太晶碎块","ghost-tera-shard":"幽灵太晶碎块","dragon-tera-shard":"龙太晶碎块","dark-tera-shard":"恶太晶碎块","steel-tera-shard":"钢太晶碎块","fairy-tera-shard":"妖精太晶碎块","clear-amulet":"清净坠饰","mirror-herb":"模仿香草","covert-cloak":"密探斗篷","sweet-herba-mystica":"秘传：甜味料","salty-herba-mystica":"秘传：咸味料","sour-herba-mystica":"秘传：酸味料","bitter-herba-mystica":"秘传：苦味料","spicy-herba-mystica":"秘传：辣味料","green-bell-pepper":"青椒片","red-bell-pepper":"红椒片","yellow-bell-pepper":"黄椒片","herbed-sausage":"香草香肠","egg":"水煮蛋片","strawberry":"草莓片","curry-powder":"咖喱粉","venonat-fang":"毛球的牙","slowpoke-claw":"呆呆兽的爪子","voltorb-sparks":"霹雳电球的电力","scyther-claw":"飞天螳螂的爪子","magikarp-scales":"鲤鱼王的鳞片","dratini-scales":"迷你龙的鳞片","dunsparce-scales":"土龙弟弟的鳞片","heracross-claw":"赫拉克罗斯的爪子","sneasel-claw":"狃拉的爪子","teddiursa-claw":"熊宝宝的爪子","houndour-fang":"戴鲁比的牙","larvitar-claw":"幼基拉斯的爪子","wingull-feather":"长翅鸥的羽毛","ralts-dust":"拉鲁拉丝的掉落物","sableye-gem":"勾魂眼的宝石","zangoose-claw":"猫鼬斩的爪子","seviper-fang":"饭匙蛇的牙","luvdisc-scales":"爱心鱼的鳞片","bagon-scales":"宝贝龙的鳞片","starly-feather":"姆克儿的羽毛","shinx-fang":"小猫怪的牙","happiny-dust":"小福蛋的掉落物","gible-scales":"圆陆鲨的鳞片","finneon-scales":"荧光鱼的鳞片","basculin-fang":"野蛮鲈鱼的牙","sandile-claw":"黑眼鳄的爪子","axew-scales":"牙牙的鳞片","rufflet-feather":"毛头小鹰的羽毛","deino-scales":"单首龙的鳞片","fletchling-feather":"小箭雀的羽毛","scatterbug-powder":"粉蝶虫的粉","clauncher-claw":"铁臂枪虾的钳子","oricorio-feather":"花舞鸟的羽毛","rockruff-rock":"岩狗狗的岩石","bounsweet-sweat":"甜竹竹的汗","komala-claw":"树枕尾熊的爪子","chewtle-claw":"咬咬龟的爪子","arrokuda-scales":"刺梭鱼的鳞片","rookidee-feather":"稚山雀的羽毛","hatenna-dust":"迷布莉姆的掉落物","stonjourner-stone":"巨石丁的岩石","dreepy-powder":"多龙梅西亚的粉","nymble-claw":"豆蟋蟀的爪子","frigibax-scales":"凉脊龙的鳞片","tatsugiri-scales":"米立龙的鳞片","cyclizar-scales":"摩托蜥的鳞片","wattrel-feather":"电海燕的羽毛","bombirdier-feather":"下石鸟的羽毛","squawkabilly-feather":"怒鹦哥的羽毛","klawf-claw":"毛崖蟹的钳子","maschiff-fang":"偶叫獒的牙","gimmighoul-coin":"索财灵的硬币","academy-bottle":"校园水壶","polka-dot-bottle":"圆点水壶","striped-bottle":"条纹水壶","diamond-bottle":"菱纹水壶","academy-tablecloth":"校园桌巾","whimsical-tablecloth":"幻彩桌巾","leafy-tablecloth":"大自然桌巾","spooky-tablecloth":"鬼祟桌巾","academy-ball":"校园球","marill-ball":"玛力露球","yarn-ball":"毛线球","cyber-ball":"电竞球","blue-poke-ball-pick":"蓝珠珠三明治签","auspicious-armor":"庆祝之铠","pink-bottle":"粉红水壶","blue-bottle":"蓝色水壶","yellow-bottle":"黄色水壶","steel-bottle-r":"红纹不锈钢水壶","steel-bottle-y":"黄纹不锈钢水壶","steel-bottle-b":"蓝纹不锈钢水壶","silver-bottle":"银钛水壶","exercise-ball":"瑜珈球","plaid-tablecloth-y":"黄色格子桌巾","plaid-tablecloth-b":"蓝色格子桌巾","plaid-tablecloth-r":"红色格子桌巾","bw-grass-tablecloth":"黑白草丛桌巾","battle-tablecloth":"对决桌巾","monstrous-tablecloth":"怪兽桌巾","striped-tablecloth":"条纹桌巾","diamond-tablecloth":"菱纹桌巾","polka-dot-tablecloth":"圆点桌巾","lilac-tablecloth":"紫色桌巾","mint-tablecloth":"浅绿桌巾","peach-tablecloth":"米色桌巾","yellow-tablecloth":"黄色桌巾","blue-tablecloth":"蓝色桌巾","pink-tablecloth":"粉红桌巾","gold-bottle":"金钛水壶","bronze-bottle":"铜钛水壶","green-poke-ball-pick":"绿珠珠三明治签","red-poke-ball-pick":"红珠珠三明治签","glimmering-charm":"晶耀护符","fairy-feather":"妖精之羽","cornerstone-mask":"础石面具","ekans-fang":"阿柏蛇的牙","sandshrew-claw":"穿山鼠的爪子","bellsprout-vine":"喇叭芽的藤蔓","munchlax-fang":"小卡比兽的牙","hoothoot-feather":"咕咕的羽毛","gligar-fang":"天蝎的牙","poochyena-fang":"土狼犬的牙","feebas-scales":"丑丑鱼的鳞片","duskull-fragment":"夜巡灵的碎片","ducklett-feather":"鸭宝宝的羽毛","mienfoo-claw":"功夫鼬的爪子","vullaby-feather":"秃鹰丫头的羽毛","cutiefly-powder":"萌虻的粉","jangmo-o-scales":"心鳞宝的鳞片","poltchageist-powder":"斯魔茶的粉","lastrange-ball":"奇异球","lapoke-ball":"精灵球","lagreat-ball":"超级球","laultra-ball":"高级球","laheavy-ball":"沉重球","laleaden-ball":"超重球","lagigaton-ball":"巨重球","lafeather-ball":"飞羽球","lawing-ball":"飞翼球","lajet-ball":"飞梭球","laorigin-ball":"起源球","black-augurite":"黑奇石","clefablite":"皮可西进化石","victreebelite":"大食花进化石","starminite":"宝石海星进化石","dragoninite":"快龙进化石","meganiumite":"大竺葵进化石","feraligite":"大力鳄进化石","skarmorite":"盔甲鸟进化石","froslassite":"雪妖女进化石","heatranite":"席多蓝恩进化石","darkranite":"达克莱伊进化石","emboarite":"炎武王进化石","excadrite":"龙头地鼠进化石","scolipite":"蜈蚣王进化石","scraftinite":"头巾混混进化石","eelektrossite":"麻麻鳗鱼王进化石","chandelurite":"水晶灯火灵进化石","chesnaughtite":"布里卡隆进化石","delphoxite":"妖火红狐进化石","greninjite":"甲贺忍蛙进化石","pyroarite":"火炎狮进化石","floettite":"花叶蒂进化石","malamarite":"乌贼王进化石","barbaracite":"龟足巨铠进化石","dragalgite":"毒藻龙进化石","hawluchanite":"摔角鹰人进化石","zygardite":"基格尔德进化石","drampanite":"老翁龙进化石","zeraorite":"捷拉奥拉进化石","falinksite":"列阵兵进化石","raichunite-x":"雷丘进化石Ｘ","raichunite-y":"雷丘进化石Ｙ","chimechite":"风铃铃进化石","staraptite":"姆克鹰进化石","golurkite":"泥偶巨人进化石","meowsticite":"超能妙喵进化石","crabominite":"好胜毛蟹进化石","golisopite":"具甲武者进化石","magearnite":"玛机雅娜进化石","scovillainite":"狠辣椒进化石","baxcalibrite":"戟脊龙进化石","tatsugirinite":"米立龙进化石","glimmoranite":"晶光花进化石","nanab":"蕉香果","lansat":"兰萨果","starf":"星桃果","link-cable":"连接电缆","event-shard":"地下碎片","coin":"硬币","exp-candy-big":"经验糖果特大"};
   const ZH_TYPES = {"normal":"一般","fighting":"格斗","flying":"飞行","poison":"毒","ground":"地面","rock":"岩石","bug":"虫","ghost":"幽灵","steel":"钢","fire":"火","water":"水","grass":"草","electric":"电","psychic":"超能力","ice":"冰","dragon":"龙","dark":"恶","fairy":"妖精","stellar":"星晶","unknown":"???","shadow":"暗"};
   const ZH_FORM = {"Origine":"起源形态","Origin":"起源形态","Alternative":"另类形态","Altered":"另类形态","Ciel":"天空形态","Sky":"天空形态","Terre":"大地形态","Land":"大地形态","Attaque":"攻击形态","Attack":"攻击形态","Défense":"防御形态","Defense":"防御形态","Vitesse":"速度形态","Speed":"速度形态","Noir":"暗黑","Black":"暗黑","Blanc":"焰白","White":"焰白","Aquatique":"水流","Douse":"水流","Foudre":"闪电","Shock":"闪电","Burn":"火焰","Chill":"冰冻","Totémique":"化身","Therian":"灵兽形态","Avatar":"化身形态","Incarnate":"化身形态","Chant":"歌声","Pirouette":"舞步","Step":"舞步","Zen":"达摩","Transcend":"达摩","Printemps":"春天","Été":"夏天","Automne":"秋天","Hiver":"冬天","Spring":"春天","Summer":"夏天","Autumn":"秋天","Winter":"冬天","Soleil":"太阳","Lune":"月亮","Héroïque":"英雄","Hero":"英雄","Normal":"一般","Combat":"格斗","Dragon":"龙","Ténèbres":"恶","Fée":"妖精","Acier":"钢","Psy":"超能力","Insecte":"虫","Roche":"岩石","Sol":"地面","Spectre":"幽灵","Glace":"冰","Électrik":"电","Vol":"飞行","Eau":"水","Feu":"火","Plante":"草","Poison":"毒","Forme Solaire":"太阳的样子","Sunny Form":"太阳的样子","Forme Eau de Pluie":"雨水的样子","Rainy Form":"雨水的样子","Forme Blizzard":"雪云的样子","Snowy Form":"雪云的样子","Forme Attaque":"攻击形态","Attack Forme":"攻击形态","Forme Défense":"防御形态","Defense Forme":"防御形态","Forme Vitesse":"速度形态","Speed Forme":"速度形态","Cape Sable":"砂土蓑衣","Sandy Cloak":"砂土蓑衣","Cape Déchet":"垃圾蓑衣","Trash Cloak":"垃圾蓑衣","Mer Orient":"东海","East Sea":"东海","Forme Chaleur":"加热形态","Heat Form":"加热形态","Forme Lavage":"清洗形态","Wash Form":"清洗形态","Forme Froid":"结冰形态","Frost Form":"结冰形态","Forme Hélice":"旋转形态","Fan Form":"旋转形态","Forme Tonte":"切割形态","Mow Form":"切割形态","Forme Originelle":"起源形态","Origin Forme":"起源形态","Forme Céleste":"天空形态","Sky Forme":"天空形态","Fire":"火","Water":"水","Grass":"草","Electric":"电","Ice":"冰","Fighting":"格斗","Ground":"地面","Flying":"飞行","Psychic":"超能力","Bug":"虫","Boulder":"灰色","Ghost":"幽灵","Dark":"恶","Steel":"钢","Forme Été":"夏天的样子","Summer Form":"夏天的样子","Forme Automne":"秋天的样子","Autumn Form":"秋天的样子","Forme Hiver":"冬天的样子","Winter Form":"冬天的样子","Forme Totémique":"灵兽形态","Therian Forme":"灵兽形态","Kyurem Noir":"暗黑酋雷姆","Black Kyurem":"暗黑酋雷姆","Kyurem Blanc":"焰白酋雷姆","White Kyurem":"焰白酋雷姆","Forme Danse":"舞步形态","Pirouette Forme":"舞步形态","Module Aqua":"水流卡带","Douse Drive":"水流卡带","Module Choc":"闪电卡带","Shock Drive":"闪电卡带","Module Pyro":"火焰卡带","Burn Drive":"火焰卡带","Module Cryo":"冰冻卡带","Chill Drive":"冰冻卡带","Méga":"超级","Mega":"超级","Femelle":"雌性的样子","Female":"雌性的样子","Fleur Jaune":"黄花","Yellow Flower":"黄花","Fleur Orange":"橙花","Orange Flower":"橙花","Fleur Bleue":"蓝花","Blue Flower":"蓝花","Fleur Blanche":"白花","White Flower":"白花","Taille Mini":"小尺寸","Small Size":"小尺寸","Taille Maxi":"大尺寸","Large Size":"大尺寸","Taille Ultra":"特大尺寸","Super Size":"特大尺寸","Motif Archipel":"群岛花纹","Archipelago Pattern":"群岛花纹","Motif Continent":"大陆花纹","Continental Pattern":"大陆花纹","Motif Monarchie":"高雅花纹","Elegant Pattern":"高雅花纹","Motif Fantaisie":"幻彩花纹","Fancy Pattern":"幻彩花纹","Motif Verdure":"庭园花纹","Garden Pattern":"庭园花纹","Motif Sécheresse":"荒野花纹","High Plains Pattern":"荒野花纹","Motif Blizzard":"冰雪花纹","Icy Snow Pattern":"冰雪花纹","Motif Jungle":"热带雨林花纹","Jungle Pattern":"热带雨林花纹","Motif Rivage":"大海花纹","Marine Pattern":"大海花纹","Motif Métropole":"摩登花纹","Modern Pattern":"摩登花纹","Motif Cyclone":"骤雨花纹","Monsoon Pattern":"骤雨花纹","Motif Soleil Levant":"大洋花纹","Ocean Pattern":"大洋花纹","Motif Poké Ball":"球球花纹","Poké Ball Pattern":"球球花纹","Motif Banquise":"雪国花纹","Polar Pattern":"雪国花纹","Motif Delta":"大河花纹","River Pattern":"大河花纹","Motif Sable":"沙尘花纹","Sandstorm Pattern":"沙尘花纹","Motif Mangrove":"热带草原花纹","Savanna Pattern":"热带草原花纹","Motif Zénith":"太阳花纹","Sun Pattern":"太阳花纹","Motif Glace":"雪原花纹","Tundra Pattern":"雪原花纹","Coupe Cœur":"心形造型","Heart Trim":"心形造型","Coupe Étoile":"星形造型","Star Trim":"星形造型","Coupe Diamant":"菱形造型","Diamond Trim":"菱形造型","Coupe Demoiselle":"淑女造型","Debutante Trim":"淑女造型","Coupe Madame":"贵妇造型","Matron Trim":"贵妇造型","Coupe Monsieur":"绅士造型","Dandy Trim":"绅士造型","Coupe Reine":"女王造型","La Reine Trim":"女王造型","Coupe Kabuki":"歌舞伎造型","Kabuki Trim":"歌舞伎造型","Coupe Pharaon":"国王造型","Pharaoh Trim":"国王造型","Temps Ensoleillé":"晴天形态","Sunshine Form":"晴天形态","Motif Bleu":"蓝条纹的样子","Blue-Striped Form":"蓝条纹的样子","Mode Transe":"达摩模式","Zen Mode":"达摩模式","Forme Assaut":"刀剑形态","Blade Forme":"刀剑形态","Hoopa Déchaîné":"解放胡帕","Hoopa Unbound":"解放胡帕","Méga X":"超级X","Mega X":"超级X","Méga Y":"超级Y","Mega Y":"超级Y","Primo":"原始回归","Primal":"原始回归","Troizépi":"刺刺耳","Spiky-eared":"刺刺耳","Spiky-Eared":"刺刺耳"};
   const ZH_ZONE = {"Labo du Prof. Chen":"大木博士的研究所","Professor Oak's Lab":"大木博士的研究所","Route 1":"1号道路","Jadielle":"常青市","Viridian City":"常青市","Route 2":"2号道路","Forêt de Jade":"常青森林","Viridian Forest":"常青森林","Argenta":"深灰市","Pewter City":"深灰市","Musée d'Argenta":"深灰博物馆","Pewter Museum":"深灰博物馆","Arène d'Argenta":"深灰道馆","Pewter Gym":"深灰道馆","Route 3":"3号道路","Centre Pokémon (Route 4)":"宝可梦中心（4号道路）","Pokémon Center (Route 4)":"宝可梦中心（4号道路）","Mont Sélénite":"月见山","Mt. Moon":"月见山","Route 4":"4号道路","Azuria":"华蓝市","Cerulean City":"华蓝市","Pont Pépite":"金球大桥","Nugget Bridge":"金球大桥","Arène d'Azuria":"华蓝道馆","Cerulean Gym":"华蓝道馆","Route 5":"5号道路","Route 6":"6号道路","Carmin sur Mer":"枯叶市","Vermilion City":"枯叶市","Océane":"圣特安努号","S.S. Anne":"圣特安努号","Route 11":"11号道路","Grotte Taupiqueur":"地鼠洞穴","Diglett's Cave":"地鼠洞穴","Arène de Carmin":"枯叶道馆","Vermilion Gym":"枯叶道馆","Route 9":"9号道路","Route 10":"10号道路","Grotte":"洞窟","Cave":"洞窟","Lavanville":"紫苑镇","Lavender Town":"紫苑镇","Route 8":"8号道路","Route 7":"7号道路","Céladopole":"玉虹市","Celadon City":"玉虹市","Manoir Céladon":"玉虹公寓","Celadon Mansion":"玉虹公寓","Arène de Céladopole":"玉虹道馆","Celadon Gym":"玉虹道馆","Tour Pokémon":"宝可梦塔","Pokémon Tower":"宝可梦塔","Route 12":"12号道路","Route 12-13":"12-13号道路","Route 14-15":"14-15号道路","Parmanie":"浅红市","Fuchsia City":"浅红市","Parc Safari":"狩猎地带","Safari Zone":"狩猎地带","Arène de Parmanie":"浅红道馆","Fuchsia Gym":"浅红道馆","Piste Cyclable":"自行车道","Cycling Road":"自行车道","Repaire Rocket":"火箭队基地","Rocket Hideout":"火箭队基地","Routes 7-8":"7-8号道路","Safrania":"金黄市","Saffron City":"金黄市","Dojo de Safrania":"格斗道场","Fighting Dojo":"格斗道场","Sylphe SARL":"西尔佛公司","Silph Co.":"西尔佛公司","Sylphe SARL 7e":"西尔佛公司7楼","Silph Co. 7F":"西尔佛公司7楼","Arène de Safrania":"金黄道馆","Saffron Gym":"金黄道馆","Routes 19-20":"19-20号道路","Centrale":"无人发电厂","Power Plant":"无人发电厂","Îles Écume":"双子岛","Seafoam Islands":"双子岛","Cramois'Île":"红莲岛","Cinnabar Island":"红莲岛","Labo de Cramois'Île":"红莲岛研究所","Cinnabar Lab":"红莲岛研究所","Manoir Pokémon":"宝可梦屋","Pokémon Mansion":"宝可梦屋","Arène de Cramois'Île":"红莲道馆","Cinnabar Gym":"红莲道馆","Route 21":"21号道路","Bourg Palette":"真新镇","Pallet Town":"真新镇","Route 22":"22号道路","Arène de Jadielle":"常青道馆","Viridian Gym":"常青道馆","Route 23":"23号道路","Route Victoire":"冠军之路","Victory Road":"冠军之路","Plateau Indigo":"石英高原","Indigo Plateau":"石英高原","Salle":"房间","Hall":"房间","Salle 4":"第4房间","Hall 4":"第4房间","Labo du Prof. Orme":"空木博士的研究所","Professor Elm's Lab":"空木博士的研究所","Bourg Geon":"若叶镇","New Bark Town":"若叶镇","Route 29":"29号道路","Ville Griotte":"吉花市","Cherrygrove City":"吉花市","Routes 30-31":"30-31号道路","Mauville":"桔梗市","Violet City":"桔梗市","Assistant du Prof. Orme":"空木博士的助手","Professor Elm's Aide":"空木博士的助手","Tour Chétiflor":"喇叭芽之塔","Sprout Tower":"喇叭芽之塔","Arène de Mauville":"桔梗道馆","Violet Gym":"桔梗道馆","Route 32":"32号道路","Ruines d'Alpha":"阿露福遗迹","Ruins of Alph":"阿露福遗迹","Caves Jumelles":"连接洞窟","Union Cave":"连接洞窟","Route 33":"33号道路","Écorcia":"桧皮镇","Azalea Town":"桧皮镇","Puits Ramoloss":"呆呆兽之井","Slowpoke Well":"呆呆兽之井","Arène d'Écorcia":"桧皮道馆","Azalea Gym":"桧皮道馆","Bois aux Chênes":"桐树林","Ilex Forest":"桐树林","Route 34":"34号道路","Pension de la Route 34":"34号道路培育屋","Route 34 Day Care":"34号道路培育屋","Doublonville":"满金市","Goldenrod City":"满金市","Maison de Léo":"正辉的家","Bill's House":"正辉的家","Route 35":"35号道路","Arène de Doublonville":"满金道馆","Goldenrod Gym":"满金道馆","Parc Naturel":"自然公园","National Park":"自然公园","Route 36":"36号道路","Route 37":"37号道路","Rosalia":"圆朱市","Ecruteak City":"圆朱市","Tour Cendrée":"烧焦塔","Burned Tower":"烧焦塔","Théâtre de Rosalia":"圆朱歌舞练场","Ecruteak Dance Theater":"圆朱歌舞练场","Arène de Rosalia":"圆朱道馆","Ecruteak Gym":"圆朱道馆","Route 38":"38号道路","Route 39":"39号道路","Oliville":"浅葱市","Olivine City":"浅葱市","Routes 40-41":"40-41号道路","Irisia":"湛蓝市","Cianwood City":"湛蓝市","Maison d'Irisia":"湛蓝市的民宅","Cianwood House":"湛蓝市的民宅","Arène d'Irisia":"湛蓝道馆","Cianwood Gym":"湛蓝道馆","Îles Tourbillon":"漩涡列岛","Whirl Islands":"漩涡列岛","Phare d'Oliville":"浅葱灯塔","Glitter Lighthouse":"浅葱灯塔","Arène d'Oliville":"浅葱道馆","Olivine Gym":"浅葱道馆","Route 42":"42号道路","Mont Creuset":"擂钵山","Mt. Mortar":"擂钵山","Acajou":"卡吉镇","Mahogany Town":"卡吉镇","Route 43":"43号道路","Lac Colère":"愤怒之湖","Lake of Rage":"愤怒之湖","Repaire Rocket B2":"火箭队基地B2","Rocket Hideout B2F":"火箭队基地B2","Arène d'Acajou":"卡吉道馆","Mahogany Gym":"卡吉道馆","Sous-sol":"地下室","Basement":"地下室","Tour Radio":"广播塔","Radio Tower":"广播塔","Tour Radio 5F":"广播塔5楼","Radio Tower 5F":"广播塔5楼","Route 44":"44号道路","Route de Glace":"冰之小径","Ice Path":"冰之小径","Ébènelle":"烟墨市","Blackthorn City":"烟墨市","Routes 45-46":"45-46号道路","Antre du Dragon":"龙之洞","Dragon's Den":"龙之洞","Arène d'Ébènelle":"烟墨道馆","Blackthorn Gym":"烟墨道馆","Route 26":"26号道路","Route 27":"27号道路","Route 28":"28号道路","Mont Argenté":"白银山","Mt. Silver":"白银山","Sommet":"山顶","Summit":"山顶","Sommet du Mont Argenté":"白银山山顶","Mt. Silver Summit":"白银山山顶","Labo du Prof. Seko":"小田卷博士的研究所","Professor Birch's Lab":"小田卷博士的研究所","Bourg-en-Vol":"未白镇","Littleroot Town":"未白镇","Route 101":"101号道路","Rosyères":"古辰镇","Oldale Town":"古辰镇","Routes 102-103":"102-103号道路","Clémenti-Ville":"橙华市","Petalburg City":"橙华市","Route 104":"104号道路","Bois Clémenti":"橙华森林","Petalburg Woods":"橙华森林","Mérouville":"卡那兹市","Rustboro City":"卡那兹市","Arène de Mérouville":"卡那兹道馆","Rustboro Gym":"卡那兹道馆","Route 116":"116号道路","Tunnel Mérazon":"卡绿隧道","Rusturf Tunnel":"卡绿隧道","Routes 105-106":"105-106号道路","Myokara":"武斗镇","Dewford Town":"武斗镇","Grotte Granite":"石之洞窟","Granite Cave":"石之洞窟","Arène de Myokara":"武斗道馆","Dewford Gym":"武斗道馆","Routes 107-108":"107-108号道路","Épave":"弃船","Abandoned Ship":"弃船","Route 109":"109号道路","Poivressel":"凯那市","Slateport City":"凯那市","Musée Océanographique":"海洋博物馆","Oceanic Museum":"海洋博物馆","Route 110":"110号道路","Lavandia":"紫堇市","Mauville City":"紫堇市","Arène de Lavandia":"紫堇道馆","Mauville Gym":"紫堇道馆","Route 117":"117号道路","Vergazon":"绿荫镇","Verdanturf Town":"绿荫镇","Route 112":"112号道路","Chemin Ardent":"火焰小径","Fiery Path":"火焰小径","Route 113":"113号道路","Autéquia":"秋叶镇","Fallarbor Town":"秋叶镇","Sentier Sinuroc":"凹凸山道","Jagged Pass":"凹凸山道","Vermilava":"釜炎镇","Lavaridge Town":"釜炎镇","Arène de Vermilava":"釜炎道馆","Lavaridge Gym":"釜炎道馆","Route 114":"114号道路","Chutes Météore":"流星瀑布","Meteor Falls":"流星瀑布","Mont Chimnée":"烟囱山","Mt. Chimney":"烟囱山","Désert de la Route 111":"111号道路沙漠","Route 111 Desert":"111号道路沙漠","Tour Mirage":"幻影之塔","Mirage Tower":"幻影之塔","New Lavandia":"新紫堇","New Mauville":"新紫堇","Devon SARL":"得文公司","Devon Corporation":"得文公司","Arène de Clémenti-Ville":"橙华道馆","Petalburg Gym":"橙华道馆","Route 118":"118号道路","Route 123":"123号道路","Route 119":"119号道路","Institut Météo":"天气研究所","Weather Institute":"天气研究所","Route 120":"120号道路","Cimetronelle":"茵郁市","Fortree City":"茵郁市","Arène de Cimetronelle":"茵郁道馆","Fortree Gym":"茵郁道馆","Route 121":"121号道路","Nénucrique":"水静市","Lilycove City":"水静市","Route 122":"122号道路","Mont Mémoria":"送神山","Mt. Pyre":"送神山","Sommet du Mont Mémoria":"送神山山顶","Mt. Pyre Summit":"送神山山顶","Planque Aqua":"海洋队基地","Aqua Hideout":"海洋队基地","Route 124":"124号道路","Algatia":"绿岭市","Mossdeep City":"绿岭市","Maison de Pierre Rochard":"大吾的家","Steven's House":"大吾的家","Route 125":"125号道路","Grotte Tréfonds":"浅滩洞穴","Shoal Cave":"浅滩洞穴","Salle de glace":"冰之间","Ice Room":"冰之间","Centre Spatial":"宇宙中心","Space Center":"宇宙中心","Arène d'Algatia":"绿岭道馆","Mossdeep Gym":"绿岭道馆","Planque Magma":"熔岩队基地","Magma Hideout":"熔岩队基地","Route 128":"128号道路","Fonds marins":"海底","Seafloor":"海底","Caverne Fondmer":"海底洞窟","Seafloor Cavern":"海底洞窟","Route 126":"126号道路","Grotte Origine":"觉醒祠堂","Cave of Origin":"觉醒祠堂","Route 127":"127号道路","Routes 129-131":"129-131号道路","Pacifiville":"暮水镇","Pacifidlog Town":"暮水镇","Routes 132-134":"132-134号道路","Atalanopolis":"琉璃市","Sootopolis City":"琉璃市","Arène d'Atalanopolis":"琉璃道馆","Sootopolis Gym":"琉璃道馆","Éternara":"彩幽市","Ever Grande City":"彩幽市","Ligue Pokémon":"宝可梦联盟","Pokémon League":"宝可梦联盟","Lac Vérité":"心齐湖","Lake Verity":"心齐湖","Bonaugure":"双叶镇","Twinleaf Town":"双叶镇","Route 201":"201号道路","Littorella":"真砂镇","Sandgem Town":"真砂镇","Route 202":"202号道路","Féli-Cité":"祝庆市","Jubilife City":"祝庆市","Route 203":"203号道路","Entrée de Charbourg":"黑金闸口","Oreburgh Gate":"黑金闸口","Charbourg":"黑金市","Oreburgh City":"黑金市","Mine de Charbourg":"黑金炭坑","Oreburgh Mine":"黑金炭坑","Musée Minier de Charbourg":"黑金炭坑博物馆","Oreburgh Mining Museum":"黑金炭坑博物馆","Arène de Charbourg":"黑金道馆","Oreburgh Gym":"黑金道馆","Route 204":"204号道路","Floraville":"花苑镇","Floaroma Town":"花苑镇","Pré de Floraville":"花苑花田","Floaroma Meadow":"花苑花田","Route 205 (sud)":"205号道路（南）","Route 205 (south)":"205号道路（南）","Les Éoliennes":"山谷发电厂","Valley Windworks":"山谷发电厂","Forêt Vestigion":"百代森林","Eterna Forest":"百代森林","Vieux Château":"森之洋馆","Old Chateau":"森之洋馆","Télé du Vieux Château":"森之洋馆的电视","Old Chateau TV":"森之洋馆的电视","Route 205 (est)":"205号道路（东）","Route 205 (east)":"205号道路（东）","Vestigion":"百代市","Eterna City":"百代市","Bâtiment Galaxie de Vestigion":"银河百代大楼","Galactic Eterna Building":"银河百代大楼","Arène de Vestigion":"百代道馆","Eterna Gym":"百代道馆","Route 206":"206号道路","Grotte Revêche":"迷幻洞窟","Wayward Cave":"迷幻洞窟","Route 207":"207号道路","Mont Couronné":"天冠山","Mt. Coronet":"天冠山","Route 208":"208号道路","Unionpolis":"家缘市","Hearthome City":"家缘市","Square Paisible":"互动广场","Amity Square":"互动广场","Arène d'Unionpolis":"家缘道馆","Hearthome Gym":"家缘道馆","Route 209":"209号道路","Tour Perdue":"迷失塔","Lost Tower":"迷失塔","Tour Sacrée":"灵魂之塔","Hallowed Tower":"灵魂之塔","Bonville":"随意镇","Solaceon Town":"随意镇","Ruines de Bonville":"随意遗迹","Solaceon Ruins":"随意遗迹","Route 210 (sud)":"210号道路（南）","Route 210 (south)":"210号道路（南）","Route 215":"215号道路","Voilaroc":"帷幕市","Veilstone City":"帷幕市","Arène de Voilaroc":"帷幕道馆","Veilstone Gym":"帷幕道馆","Hangar Galaxie":"银河仓库","Galactic Warehouse":"银河仓库","Route 214":"214号道路","Tunnel du Ruinemaniac":"遗迹迷隧道","Maniac Tunnel":"遗迹迷隧道","Hôtel Grand Lac":"湖畔大饭店","Hotel Grand Lake":"湖畔大饭店","Rive du Lac Courage":"立志湖畔","Valor Lakefront":"立志湖畔","Route 213":"213号道路","Verchamps":"野原市","Pastoria City":"野原市","Grand Marais":"大湿地","Great Marsh":"大湿地","Route 212 (sud)":"212号道路（南）","Route 212 (south)":"212号道路（南）","Jardin Trophée":"自豪的后院","Trophy Garden":"自豪的后院","Route 212 (nord)":"212号道路（北）","Route 212 (north)":"212号道路（北）","Arène de Verchamps":"野原道馆","Pastoria Gym":"野原道馆","Route 210 (nord)":"210号道路（北）","Route 210 (north)":"210号道路（北）","Célestia":"神和镇","Celestic Town":"神和镇","Route 211":"211号道路","Mont Couronné (Route 211)":"天冠山（211号道路）","Mt. Coronet (Route 211)":"天冠山（211号道路）","Route 218":"218号道路","Joliberges":"水脉市","Canalave City":"水脉市","Arène de Joliberges":"水脉道馆","Canalave Gym":"水脉道馆","Rivage de l'Île de Fer":"钢铁岛海岸","Iron Island Shore":"钢铁岛海岸","Île de Fer":"钢铁岛","Iron Island":"钢铁岛","Lac Courage asséché":"干涸的立志湖","Drained Lake Valor":"干涸的立志湖","Mont Couronné (Route 216)":"天冠山（216号道路）","Mt. Coronet (Route 216)":"天冠山（216号道路）","Route 216":"216号道路","Route 217":"217号道路","Frimapic":"雪峰市","Snowpoint City":"雪峰市","Rive du Lac Savoir":"睿智湖畔","Acuity Lakefront":"睿智湖畔","Lac Savoir":"睿智湖","Lake Acuity":"睿智湖","Arène de Frimapic":"雪峰道馆","Snowpoint Gym":"雪峰道馆","QG Galaxie":"银河队基地","Galactic HQ":"银河队基地","Mont Couronné enneigé":"积雪的天冠山","Snowy Mt. Coronet":"积雪的天冠山","Colonnes Lances":"枪之柱","Spear Pillar":"枪之柱","Source Adieu":"送行之泉","Sendoff Spring":"送行之泉","Monde Distorsion":"毁坏的世界","Distortion World":"毁坏的世界","Route 219":"219号道路","Chenal 220":"220号水路","Sea Route 220":"220号水路","Route 221":"221号道路","Route 222":"222号道路","Rivamar":"滨海市","Sunyshore City":"滨海市","Arène de Rivamar":"滨海道馆","Sunyshore Gym":"滨海道馆","Chenal 223":"223号水路","Sea Route 223":"223号水路","Aire de Combat":"战斗区","Fight Area":"战斗区","Route 225":"225号道路","Chenal 226":"226号水路","Sea Route 226":"226号水路","Route 227":"227号道路","Aire de Survie":"生存区","Survival Area":"生存区","Route 228":"228号道路","Mont Abrupt":"严酷山","Stark Mountain":"严酷山","Renouet":"鹿子镇","Nuvema Town":"鹿子镇","Arabelle":"唐草镇","Accumula Town":"唐草镇","Ogoesse":"三曜市","Striaton City":"三曜市","Vestiges du Rêve":"梦的遗址","Dreamyard":"梦的遗址","Arène d'Ogoesse":"三曜道馆","Striaton Gym":"三曜道馆","Veine Souterraine":"泉源洞穴","Wellspring Cave":"泉源洞穴","Route 3 (est)":"3号道路（东）","Route 3 (east)":"3号道路（东）","Maillard":"七宝市","Nacrene City":"七宝市","Musée de Maillard":"七宝博物馆","Nacrene Museum":"七宝博物馆","Arène de Maillard":"七宝道馆","Nacrene Gym":"七宝道馆","Forêt d'Empoigne":"矢车森林","Pinwheel Forest":"矢车森林","Forêt d'Empoigne (est)":"矢车森林（东）","Pinwheel Forest (east)":"矢车森林（东）","Pont Sagiciel":"天箭桥","Skyarrow Bridge":"天箭桥","Volucité":"飞云市","Castelia City":"飞云市","Arène de Volucité":"飞云道馆","Castelia Gym":"飞云道馆","Désert Délassant":"荒野名胜区","Desert Resort":"荒野名胜区","Château Enfoui":"古代城","Relic Castle":"古代城","Route 4 (nord)":"4号道路（北）","Route 4 (north)":"4号道路（北）","Méanville":"雷文市","Nimbasa City":"雷文市","Route 16":"16号道路","Arène de Méanville":"雷文道馆","Nimbasa Gym":"雷文道馆","Pont Yoneuve":"帆巴吊桥","Driftveil Drawbridge":"帆巴吊桥","Port Yoneuve":"帆巴市","Driftveil City":"帆巴市","Hangar Frigorifique":"冷冻仓库","Cold Storage":"冷冻仓库","Arène de Port Yoneuve":"帆巴道馆","Driftveil Gym":"帆巴道馆","Route 6 (nord)":"6号道路（北）","Route 6 (north)":"6号道路（北）","Grotte Électrolithe":"电气石洞穴","Chargestone Cave":"电气石洞穴","Grotte Parsemille":"吹寄洞穴","Mistralton Cave":"吹寄洞穴","Parsemille":"吹寄市","Mistralton City":"吹寄市","Arène de Parsemille":"吹寄道馆","Mistralton Gym":"吹寄道馆","Tour des Cieux":"天堂之塔","Celestial Tower":"天堂之塔","Route 7 (nord)":"7号道路（北）","Route 7 (north)":"7号道路（北）","Mont Foré":"罗斯山","Twist Mountain":"罗斯山","Flocombe":"雪花市","Icirrus City":"雪花市","Arène de Flocombe":"雪花道馆","Icirrus Gym":"雪花道馆","Tourbière Flocombe":"雪花湿地","Moor of Icirrus":"雪花湿地","Tour Dragospire":"龙螺旋之塔","Dragonspiral Tower":"龙螺旋之塔","Route 9 (est)":"9号道路（东）","Route 9 (east)":"9号道路（东）","Janusia":"双龙市","Opelucid City":"双龙市","Arène de Janusia":"双龙道馆","Opelucid Gym":"双龙道馆","Palais de N":"N的城堡","N's Castle":"N的城堡","Pont du Hameau":"村庄桥","Village Bridge":"村庄桥","Route 13":"13号道路","Vaguelone":"涟漪镇","Undella Town":"涟漪镇","Baie Vaguelone":"涟漪湾","Undella Bay":"涟漪湾","Route 14":"14号道路","Entrelasque":"笼目镇","Lacunosa Town":"笼目镇","Route 15":"15号道路","Forêt Blanche":"白森林","White Forest":"白森林","Ville Noire":"黑色市","Black City":"黑色市","Bois des Illusions":"迷幻森林","Lostlorn Forest":"迷幻森林","Grotte Cyclopéenne":"巨人洞窟","Giant Chasm":"巨人洞窟","Badge Roche":"灰色徽章","Boulder Badge":"灰色徽章","Badge Cascade":"蓝色徽章","Cascade Badge":"蓝色徽章","Badge Foudre":"橙色徽章","Thunder Badge":"橙色徽章","Badge Prisme":"彩虹徽章","Rainbow Badge":"彩虹徽章","Badge Âme":"粉红徽章","Soul Badge":"粉红徽章","Badge Marais":"金色徽章","Marsh Badge":"金色徽章","Badge Volcan":"深红徽章","Volcano Badge":"深红徽章","Badge Terre":"绿色徽章","Earth Badge":"绿色徽章","Conseil 4 : Olga":"四天王：科拿","Elite Four: Lorelei":"四天王：科拿","Conseil 4 : Aldo":"四天王：希巴","Elite Four: Bruno":"四天王：希巴","Conseil 4 : Agatha":"四天王：菊子","Elite Four: Agatha":"四天王：菊子","Conseil 4 : Peter":"四天王：阿渡","Elite Four: Lance":"四天王：阿渡","Maître de la Ligue":"联盟冠军","League Champion":"联盟冠军","Badge Zéphyr":"飞翼徽章","Zephyr Badge":"飞翼徽章","Badge Essaim":"昆虫徽章","Hive Badge":"昆虫徽章","Badge Plaine":"平原徽章","Plain Badge":"平原徽章","Badge Brume":"雾徽章","Fog Badge":"雾徽章","Badge Choc":"冲击徽章","Storm Badge":"冲击徽章","Badge Minéral":"钢铁徽章","Mineral Badge":"钢铁徽章","Badge Glacier":"冰河徽章","Glacier Badge":"冰河徽章","Badge Lever":"升龙徽章","Rising Badge":"升龙徽章","Conseil 4 : Clément":"四天王：一树","Elite Four: Will":"四天王：一树","Conseil 4 : Koga":"四天王：阿桔","Elite Four: Koga":"四天王：阿桔","Conseil 4 : Marion":"四天王：梨花","Elite Four: Karen":"四天王：梨花","Badge Roche (Hoenn)":"原石徽章","Stone Badge":"原石徽章","Badge Poing":"拳头徽章","Knuckle Badge":"拳头徽章","Badge Dynamo":"发电徽章","Dynamo Badge":"发电徽章","Badge Chaleur":"热量徽章","Heat Badge":"热量徽章","Badge Balance":"平衡徽章","Balance Badge":"平衡徽章","Badge Plume":"羽毛徽章","Feather Badge":"羽毛徽章","Badge Esprit":"心灵徽章","Mind Badge":"心灵徽章","La crise":"危机","The Crisis":"危机","Badge Pluie":"雨滴徽章","Rain Badge":"雨滴徽章","Conseil 4 : Damien":"四天王：花月","Elite Four: Sidney":"四天王：花月","Conseil 4 : Spectra":"四天王：芙蓉","Elite Four: Phoebe":"四天王：芙蓉","Conseil 4 : Glacia":"四天王：波妮","Elite Four: Glacia":"四天王：波妮","Conseil 4 : Aragon":"四天王：源治","Elite Four: Drake":"四天王：源治","Badge Charbon":"煤炭徽章","Coal Badge":"煤炭徽章","Badge Forêt":"森林徽章","Forest Badge":"森林徽章","Badge Fantôme":"遗迹徽章","Relic Badge":"遗迹徽章","Badge Pavé":"铺石徽章","Cobble Badge":"铺石徽章","Badge Palustre":"湿地徽章","Fen Badge":"湿地徽章","Badge Mine":"矿山徽章","Mine Badge":"矿山徽章","Les Lacs":"三座湖","The Lakes":"三座湖","Badge Glaçon":"冰河徽章","Icicle Badge":"冰河徽章","Badge Phare":"灯塔徽章","Beacon Badge":"灯塔徽章","Conseil 4 : Aaron":"四天王：阿柳","Elite Four: Aaron":"四天王：阿柳","Conseil 4 : Terry":"四天王：菊野","Elite Four: Bertha":"四天王：菊野","Conseil 4 : Adrien":"四天王：大叶","Elite Four: Flint":"四天王：大叶","Conseil 4 : Lucio":"四天王：悟松","Elite Four: Lucian":"四天王：悟松","Badge Triple":"三元徽章","Trio Badge":"三元徽章","Badge Basique":"基础徽章","Basic Badge":"基础徽章","Badge Élytre":"甲虫徽章","Insect Badge":"甲虫徽章","Badge Volt":"伏特徽章","Bolt Badge":"伏特徽章","Badge Sismique":"震动徽章","Quake Badge":"震动徽章","Badge Jet":"喷射徽章","Jet Badge":"喷射徽章","Badge Stalactite":"冰柱徽章","Freeze Badge":"冰柱徽章","Badge Mythe":"传说徽章","Legend Badge":"传说徽章","Conseil 4 : Anis":"四天王：婉龙","Elite Four: Shauntal":"四天王：婉龙","Conseil 4 : Pieris":"四天王：越橘","Elite Four: Grimsley":"四天王：越橘","Conseil 4 : Percila":"四天王：嘉德丽雅","Elite Four: Caitlin":"四天王：嘉德丽雅","Conseil 4 : Kunz":"四天王：连武","Elite Four: Marshal":"四天王：连武","Ghetis":"魁奇思","Ghetsis":"魁奇思","Bourg Croquis":"朝香镇","Vaniville Town":"朝香镇","Quarellis":"名水镇","Aquacorde Town":"名水镇","Forêt de Neuvartault":"白檀森林","Santalune Forest":"白檀森林","Neuvartault":"白檀市","Santalune City":"白檀市","Arène de Neuvartault":"白檀道馆","Santalune Gym":"白檀道馆","Badge Coléoptère":"虫虫徽章","Bug Badge":"虫虫徽章","Illumis":"密阿雷市","Lumiose City":"密阿雷市","Labo Platane":"布拉塔诺博士的研究所","Professor Sycamore's Lab":"布拉塔诺博士的研究所","Illumis (Avenue)":"密阿雷市（大道）","Lumiose City (Boulevard)":"密阿雷市（大道）","Illumis (Tour Prismatique)":"密阿雷市（棱镜塔）","Lumiose City (Prism Tower)":"密阿雷市（棱镜塔）","Fort-Vanitas":"古木镇","Camphrier Town":"古木镇","Palais Chaydeuvre":"巴尔法姆香殿","Parfum Palace":"巴尔法姆香殿","Cave Connecterre":"串连地洞","Connecting Cave":"串连地洞","Roche-sur-Gliffe":"古香镇","Ambrette Town":"古香镇","Grotte Étincelante":"闪耀洞窟","Glittering Cave":"闪耀洞窟","Relifac-le-Haut":"遥香市","Cyllage City":"遥香市","Arène de Relifac-le-Haut":"遥香道馆","Cyllage Gym":"遥香道馆","Badge Mur":"岩壁徽章","Cliff Badge":"岩壁徽章","Cromlac’h":"石香镇","Geosenge Town":"石香镇","Grotte Miroitante":"镜穴","Reflection Cave":"镜穴","Yantreizh":"娑罗市","Shalour City":"娑罗市","Arène de Yantreizh":"娑罗道馆","Shalour Gym":"娑罗道馆","Badge Lutte":"战斗徽章","Rumble Badge":"战斗徽章","Tour Maîtrise":"精练之塔","Tower of Mastery":"精练之塔","Baie Azur":"蔚蓝湾","Azure Bay":"蔚蓝湾","Port Tempères":"比翼市","Coumarine City":"比翼市","Arène de Port Tempères":"比翼道馆","Coumarine Gym":"比翼道馆","Badge Végétal":"植物徽章","Plant Badge":"植物徽章","Route 13 (nord)":"13号道路（北）","Route 13 (north)":"13号道路（北）","Centrale de Kalos":"卡洛斯发电厂","Kalos Power Plant":"卡洛斯发电厂","Arène d'Illumis":"密阿雷道馆","Lumiose Gym":"密阿雷道馆","Badge Tension":"电压徽章","Voltage Badge":"电压徽章","Romant-sous-Bois":"香薰市","Laverre City":"香薰市","Usine de Poké Balls":"精灵球工厂","Poké Ball Factory":"精灵球工厂","Arène de Romant-sous-Bois":"香薰道馆","Laverre Gym":"香薰道馆","Badge Nymphe":"妖精徽章","Fairy Badge":"妖精徽章","Hôtel Désolation":"荒废酒店","Lost Hotel":"荒废酒店","La Frescale":"连理镇","Dendemille Town":"连理镇","Caverne Gelée":"冰结洞窟","Frost Cavern":"冰结洞窟","Route 17":"17号道路","Flusselles":"百刻市","Anistar City":"百刻市","Arène de Flusselles":"百刻道馆","Anistar Gym":"百刻道馆","Badge Psychisme":"超能徽章","Psychic Badge":"超能徽章","Labos Lysandre":"弗拉达利研究所","Lysandre Labs":"弗拉达利研究所","Repaire Team Flare":"闪焰队秘密基地","Team Flare Secret HQ":"闪焰队秘密基地","Repaire Team Flare (fond)":"闪焰队秘密基地（深处）","Team Flare Secret HQ (depths)":"闪焰队秘密基地（深处）","Team Flare":"闪焰队","Route 18":"18号道路","Mozheim":"风絮镇","Couriway Town":"风絮镇","Route 19":"19号道路","Route 19 (ouest)":"19号道路（西）","Route 19 (west)":"19号道路（西）","Auffrac-les-Congères":"映雪市","Snowbelle City":"映雪市","Arène d'Auffrac-les-Congères":"映雪道馆","Snowbelle Gym":"映雪道馆","Badge Iceberg":"冰山徽章","Iceberg Badge":"冰山徽章","Route 20":"20号道路","Village Pokémon":"宝可梦村","Pokémon Village":"宝可梦村","Route Victoire (sommet)":"冠军之路（山顶）","Victory Road (summit)":"冠军之路（山顶）","Conseil 4 : Malva":"四天王：帕琦拉","Elite Four: Malva":"四天王：帕琦拉","Conseil 4 : Narcisse":"四天王：志米","Elite Four: Siebold":"四天王：志米","Conseil 4 : Thyméo":"四天王：雁铠","Elite Four: Wikstrom":"四天王：雁铠","Conseil 4 : Dracéna":"四天王：朵拉塞娜","Elite Four: Drasna":"四天王：朵拉塞娜","Salle du Maître":"冠军之间","Champion's Room":"冠军之间","Batisques":"奇楠市","Kiloude City":"奇楠市","Maison de Combat":"对战屋","Battle Maison":"对战屋","Safari des Amis":"朋友狩猎","Friend Safari":"朋友狩猎","Grotte Coda":"终结洞窟","Terminus Cave":"终结洞窟","Grotte Coda (fond)":"终结洞窟（深处）","Terminus Cave (depths)":"终结洞窟（深处）","Après la Ligue":"打败联盟后","After the League":"打败联盟后","Caverne Azurée":"华蓝洞窟","Cerulean Cave":"华蓝洞窟","Tour Ferraille":"锡之塔","Tin Tower":"锡之塔","Grotte Ardente":"炽热洞窟","Blazing Cave":"炽热洞窟","Île Lointaine":"遥远的孤岛","Faraway Island":"遥远的孤岛","Tour Carillon":"铃铛塔","Bell Tower":"铃铛塔","Ruines du Désert":"沙漠遗迹","Desert Ruins":"沙漠遗迹","Grotte de l'Île":"小岛横穴","Island Cave":"小岛横穴","Tombeau Antique":"古代墓穴","Ancient Tomb":"古代墓穴","Grotte Terra":"大地洞穴","Terra Cave":"大地洞穴","Grotte Marine":"海洋洞穴","Marine Cave":"海洋洞穴","Sommet des Vœux":"许愿山顶","Wishing Summit":"许愿山顶","Île Aurore":"诞生之岛","Birth Island":"诞生之岛","Caverne Savoir":"睿智洞窟","Acuity Cavern":"睿智洞窟","Caverne Courage":"立志洞窟","Valor Cavern":"立志洞窟","Grotte Retour":"归途洞窟","Turnback Cave":"归途洞窟","Cœur du Mont Abrupt":"严酷山深处","Heart of Stark Mountain":"严酷山深处","Temple de Frimapic":"雪峰神殿","Snowpoint Temple":"雪峰神殿","Salle Épreuve":"试练之室","Trial Chamber":"试练之室","Labo P2":"P2实验室","P2 Laboratory":"P2实验室","Île Liberté":"自由庭园岛","Liberty Garden":"自由庭园岛","Théâtre de Méanville":"雷文市音乐剧剧场","Nimbasa City Musical Theater":"雷文市音乐剧剧场","Autel Abondance":"丰饶之祠","Abundant Shrine":"丰饶之祠","Île Pleine Lune":"满月岛","Fullmoon Island":"满月岛","Île Nouvellune":"新月岛","Newmoon Island":"新月岛","Paradis Fleuri":"花之乐园","Flower Paradise":"花之乐园","Pilier Céleste":"天空柱","Sky Pillar":"天空柱","Salle Originelle":"起始之间","Hall of Origin":"起始之间","Île du Sud":"南方孤岛","Southern Island":"南方孤岛","Caverne Vérité":"心齐洞窟","Verity Cavern":"心齐洞窟"};
@@ -8897,7 +9013,7 @@
       const pick = rk?.best || rk?.alt;
       const ch = pick?.ch ?? gemPlaces(ctx, r.wild.at)[0]?.ch;
       if (ch == null) return '未启动：野生落点没对上任何已解锁章节';
-      target = gemLoopTarget(state.data, r, ch, pick?.zones || gemPlaces(ctx, r.wild.at).map(h => h.step.name));
+      target = gemLoopTarget(state.data, r, ch, pick?.zones || gemPlaces(ctx, r.wild.at).map(h => h.step.name), save);
     }
     if (state.loop.running) {
       if (farmKey(state.loop.target) === farmKey(target)) return null;   // 已经在挂这一块，再点不重复启动
@@ -9670,6 +9786,21 @@
     }
     return hit / WILD_RANK_SLOTS;
   }
+  function gemWildSpawnedFam(data, famIds) {
+    if (!data?.habitats || !Array.isArray(famIds)) return famIds || [];
+    if (!data._habIds) {
+      const s = new Set();
+      for (const h of Object.values(data.habitats)) {
+        for (const [k, obj] of Object.entries(h || {})) {
+          if (k === 'lv' || k.startsWith('quest:') || !obj || typeof obj !== 'object' || Array.isArray(obj)) continue;
+          for (const [idStr, w] of Object.entries(obj)) if (+w > 0) s.add(+idStr);
+        }
+      }
+      data._habIds = s;
+    }
+    const spawned = famIds.filter(id => data._habIds.has(+id));
+    return spawned.length ? spawned : famIds;
+  }
   function gemWildRank(data, save, ctx, r) {
     const w = r.wild;
     if (!w) return null;
@@ -9681,57 +9812,103 @@
     }).length);
     const SLOT = data.cfg?.WEATHER?.SLOT_MS ?? 36e5;
     const slot = ctx.slot ?? Math.floor(ctx.now / SLOT);
+    const curPhase = phaseKey(data, ctx.now);
+    const pomegOn = +(save?.buffs?.horde?.until || 0) > ctx.now;
+    const nanabKey = +(save?.buffs?.rare?.until || 0) > ctx.now ? (save?.buffs?.rare?.key || '') : '';
     const cacheKey = r.key + '|' + (gemHas(r) ? 'N' : '-') + (gemHas(r, true) ? 'S' : '-') + '|' + missing
-      + '|' + (w.count || 0);
+      + '|' + (w.count || 0) + '|' + curPhase + '|' + (pomegOn ? 'H2' : 'H1') + '|' + nanabKey + '|' + Math.floor(ctx.now / 60000);
     let box = state.gemRank && state.gemRank.data === data && state.gemRank.slot === slot ? state.gemRank.by : null;
     if (!box) state.gemRank = { data, slot, by: box = new Map() };
     const done = box.get(cacheKey);
     if (done) return done;
     const open = Math.min(ctx.unlocked, (data.chapters || []).length - 1);
-    const list = [], warm = [];
-    for (let ch = 0; ch <= open; ch++) {
-      const steps = data.chapters[ch]?.steps || [];
-      const reg = data.chapters[ch]?.reg || 'kanto';
-      const hits = [];
-      for (let i = 0; i < steps.length; i++) {
-        const st = steps[i];
-        if (!st || !st.name || !gemAtMatch(w.at, reg, st.name)) continue;
-        if (!(st.kind === 'route' || st.areas || st.pool)) continue;
-        if (st.wild != null && !(+st.wild > 0)) continue;
-        hits.push({ i, st });
+    const canHorde = hordeOpen(data, save) && [...fam].some(id => canEvolveMore(data, id));
+    const hordeChance = (data.cfg?.HORDE?.CHANCE ?? 0.025) * (pomegOn ? 2 : 1);
+    const hordeSize = data.cfg?.HORDE?.SIZE ?? 5;
+    const hordeMult = canHorde ? (1 + hordeChance * (hordeSize - 1)) : 1;
+    const per = ((w.rateNow || w.rate) ?? 0) / missing;
+
+    const evalAt = (probeMs, useCond) => {
+      const rows = [];
+      for (let ch = 0; ch <= open; ch++) {
+        const steps = data.chapters[ch]?.steps || [];
+        const reg = data.chapters[ch]?.reg || 'kanto';
+        const hits = [];
+        for (let i = 0; i < steps.length; i++) {
+          const st = steps[i];
+          if (!st || !st.name || !gemAtMatch(w.at, reg, st.name)) continue;
+          if (!(st.kind === 'route' || st.areas || st.pool)) continue;
+          if (st.wild != null && !(+st.wild > 0)) continue;
+          hits.push({ i, st });
+        }
+        if (!hits.length) continue;
+        let expEnc = 0, last = -1; const picked = [];
+        for (const h of hits) {
+          const s = gemFamShare(data, save, ch, h.st, fam, probeMs);
+          if (!(s > 0)) continue;
+          const wildCnt = Math.max(1, +(h.st.wild ?? 1));
+          expEnc += s * wildCnt;
+          picked.push(h);
+          if (h.i > last) last = h.i;
+        }
+        if (last < 0 || expEnc <= 0) continue;
+        // 计算截断循环到第 last 步为止的真实战斗总场次（跳过后续步骤与关底道馆！）
+        let fights = 0;
+        for (let i = 0; i <= last; i++) {
+          const st = steps[i];
+          if (!st) continue;
+          if (st.kind === 'route') fights += (+st.wild || 0) + (+st.trainers || 0);
+          else if (st.kind === 'trainer') fights += 1;
+          else if (st.kind === 'gym') fights += 1;
+        }
+        fights = Math.max(1, fights);
+        let cond = 1;
+        if (useCond && w.when && data.cfg?.WEATHER?.TYPES?.[w.when]) {
+          const sample = picked.slice(0, WILD_RANK_NODES);
+          cond = sample.reduce((a, h) => a + gemCondShare(data, save, ctx, ch, h.st, w.when, slot, SLOT), 0) / sample.length;
+        } else if (useCond && w.when) cond = gemCondShare(data, save, ctx, ch, picked[0].st, w.when, slot, SLOT);
+        const expRolls = expEnc * hordeMult;
+        const loopProb = 1 - Math.exp(-expRolls * per);
+        const estFights = Math.max(1, Math.round(fights / Math.max(1e-6, expRolls * per)));
+        rows.push({
+          ch, share: expEnc, expRolls, fights, loopProb, estFights, cond, nodes: last + 1, per,
+          score: (expRolls * cond * per) / fights,
+          warmScore: (expRolls * per) / fights,
+          zones: [...new Set(picked.map(h => h.st.name))]
+        });
       }
-      if (!hits.length) continue;
-      let share = 0, last = -1; const picked = [];
-      for (const h of hits) {
-        const s = gemFamShare(data, save, ch, h.st, fam, ctx.now);
-        if (!(s > 0)) continue;
-        share += s; picked.push(h); if (h.i > last) last = h.i;
+      return rows;
+    };
+
+    const nowRows = evalAt(ctx.now, true);
+    const list = nowRows.filter(x => x.cond > 0).sort((a, b) => b.score - a.score || a.ch - b.ch);
+    const warm = nowRows.slice().sort((a, b) => b.warmScore - a.warmScore || a.ch - b.ch);
+    // 若该超级石无显式 w.when（如班基拉斯石），额外探测反昼夜时段，提前提示夜晚/白天的更高效率截断图！
+    let oppBest = null, oppPhase = '';
+    if (!w.when) {
+      const oppMs = ctx.now + 12 * 36e5;
+      const pOpp = phaseKey(data, oppMs);
+      if (pOpp !== curPhase) {
+        const oppRows = evalAt(oppMs, false).sort((a, b) => b.warmScore - a.warmScore || a.ch - b.ch);
+        if (oppRows[0] && (!list[0] || oppRows[0].warmScore > list[0].score * 1.35)) {
+          oppBest = oppRows[0];
+          oppPhase = pOpp;
+        }
       }
-      if (last < 0 || share <= 0) continue;
-      let cond = 1;
-      if (w.when && data.cfg?.WEATHER?.TYPES?.[w.when]) {
-        const sample = picked.slice(0, WILD_RANK_NODES);
-        cond = sample.reduce((a, h) => a + gemCondShare(data, save, ctx, ch, h.st, w.when, slot, SLOT), 0) / sample.length;
-      } else if (w.when) cond = gemCondShare(data, save, ctx, ch, picked[0].st, w.when, slot, SLOT);
-      const per = ((w.rateNow || w.rate) ?? 0) / missing;
-      const row = { ch, share, cond, nodes: last + 1, per, score: share * cond * per / (last + 1),
-        warmScore: share * per / (last + 1), zones: [...new Set(picked.map(h => h.st.name))] };
-      if (cond > 0) list.push(row);
-      warm.push(row);
     }
-    list.sort((a, b) => b.score - a.score || a.ch - b.ch);
-    warm.sort((a, b) => b.warmScore - a.warmScore || a.ch - b.ch);
     const best = list[0] || null;
     const alt = best ? null : (warm[0] || null);
     const shown = best ? list : warm;
     const label = c => chapterShortLabel(data, c.ch);
-    const each = c => `${label(c)}·${c.zones.map(zhZoneName).join('/')}`;
-    const word = best ? '一轮' : '条件成立时一轮';
+    const each = c => `${label(c)}·${c.zones.map(zhZoneName).join('/')}（截断${c.fights}战/轮 · 一轮${gemPct(c.loopProb)} · 约${c.estFights}战出）`;
+    const oppHint = oppBest
+      ? `${oppPhase === 'night' ? '🌙 20:00入夜后' : '☀️ 08:00天亮后'}切「${label(oppBest)}·${oppBest.zones.map(zhZoneName).join('/')}」更快（截断${oppBest.fights}战/轮 · 约${oppBest.estFights}战出）`
+      : '';
     const out = {
-      list, best, alt, missing,
+      list, best, alt, oppBest, oppPhase, oppHint, missing,
       place: (best || alt) ? label(best || alt) + (shown.length > 1 ? ' 等' : '') : '',
-      text: shown.map(c => `${label(c)} ${word}约 ${gemPct(best ? c.score : c.warmScore)}`).join('、'),
-      full: shown.map(c => `${each(c)}（${word} ${gemPct(best ? c.score : c.warmScore)}）`).join('、'),
+      text: shown.slice(0, 3).map(c => `${label(c)} 约${c.estFights}战出(${c.fights}战/轮)`).join('、') + (oppHint ? `｜${oppHint}` : ''),
+      full: shown.slice(0, 4).map(each).join('、') + (oppHint ? `｜💡 ${oppHint}` : ''),
     };
     box.set(cacheKey, out);
     return out;
@@ -9759,14 +9936,15 @@
     }
     if (r.wild) {
       const fam = r.wild.fam || [];
+      const spawnedFam = gemWildSpawnedFam(data, fam);
       const reach = !fam.length || fam.some(id => {
         const reg = regionOfSpeciesId(data, +id);
         return !reg || ctx.regions.has(reg) || ctx.unlocked >= firstChapterOf(data, reg);
       });
-      const active = reach && gemCondNow(ctx, data, save, r.wild.when, r.wild.at);
       const rk = gemWildRank(data, save, ctx, r);
+      const active = reach && gemCondNow(ctx, data, save, r.wild.when, r.wild.at) && (!rk || !!rk.best);
       const spots = rk?.place || gemSpots(data, ctx, r.wild.at).full.join('、') || (r.wild.at?.length ? '对应地点' : '全地区野外');
-      const famLine = fam.map(displayName).join('、') || '未知';
+      const famLine = spawnedFam.map(displayName).join('、') || '未知';
       const wRate = r.wild.rateNow || r.wild.rate;
       add('wild', !reach ? 'lock' : active ? 'now' : 'wait',
         !reach ? '未推进到' : active ? `野外 ${gemPct(wRate)}` : `需${zhCond(r.wild.when)}`,
@@ -9916,7 +10094,7 @@
       const places = gemPlaces(ctx, r.wild && r.wild.at);
       const ch = best ? best.ch : places[0]?.ch;
       if (ch == null) return { kind: 'map', label: '进度页' };
-      const t = gemLoopTarget(data, r, ch, best ? best.zones : places.map(h => h.step.name));
+      const t = gemLoopTarget(data, r, ch, best ? best.zones : places.map(h => h.step.name), readSave());
       const key = farmKey(t);
       if (state.loop?.running && farmKey(state.loop.target) === key) {
         return { kind: 'gemstop', ch, label: '停下这一轮的超级石野生循环' };
@@ -9941,20 +10119,26 @@
     if (ctx.menu && ctx.menu[screen]) return { kind: 'none', why: ctx.menu[screen] };
     return { kind: 'menu', screen, label: label || screen };
   }
-  function gemLoopTarget(data, r, ch, zones) {
+  function gemLoopTarget(data, r, ch, zones, save = null) {
     const all = data?.chapters?.[ch]?.steps || [];
     let list = [...new Set(zones || [])];
     if (!list.length) list = all.filter(s => s && (s.kind === 'route' || s.areas || s.pool)
       && (s.wild == null || +s.wild > 0)).map(s => s.name);
     const steps = all.filter(s => s && list.includes(s.name));
     const when = r.wild?.when || null;
+    const hasPlain = (r.ready + r.used) > 0 || (save ? ((save.mega?.g?.[r.key]?.[0] || 0) + (save.mega?.g?.[r.key]?.[1] || 0) > 0) : false);
+    const wantShiny = state.tbMegaStopMode === 'both' || hasPlain || (state.tbMegaChaseShiny || []).includes(r.key);
     return { ch, item: r.key, kind: 'gem', zones: list, steps, when,
-      whenText: when ? zhCond(when) : '', phase: !!when, done: false };
+      whenText: when ? zhCond(when) : '', phase: !!when, wantShiny, done: false };
   }
-  function gemLoopDone(save, item) {
+  function gemLoopDone(save, item, target = null) {
     const inv = save?.mega || {};
     const owned = (bag) => { const v = inv?.[bag]?.[item]; return Array.isArray(v) ? +v[0] + +v[1] > 0 : false; };
-    return owned('g') && owned('s');
+    const mode = state.tbMegaStopMode || 'smart';
+    if (mode === 'both') return owned('g') && owned('s');
+    if (mode === 'plainOnly') return owned('g');
+    const chaseSh = target?.wantShiny != null ? !!target.wantShiny : (state.tbMegaChaseShiny || []).includes(item);
+    return chaseSh ? (owned('g') && owned('s')) : owned('g');
   }
   function gemWhenHolds(data, save, target, now = Date.now()) {
     const when = target?.when;
@@ -13305,6 +13489,51 @@
     }
     const bestSpot = new Map();
     const curPhase = typeof daytimePhase === 'function' ? daytimePhase(data, at) : null;
+    // v29：检查缺失图鉴是否可由「盒内已拥有的前置形态」直接升级/道具进化点亮（例如已有伊布→白天安抚之铃秒升太阳伊布满721！）
+    const ownedById = new Map();
+    for (const m of (save.mons || [])) {
+      if (!m?.id) continue;
+      const arr = ownedById.get(+m.id) || [];
+      arr.push(m);
+      ownedById.set(+m.id, arr);
+    }
+    const timeEvos = data.cfg?.TIME_EVOLUTIONS || { 196: 'day', 197: 'night', 461: 'night', 472: 'night', 113: 'day', 448: 'day', 315: 'day', 358: 'night', 413: 'day', 414: 'night', 697: 'day', 699: 'night', 675: 'night' };
+    const fallbackShop = [
+      ['fire-stone', 1e5], ['water-stone', 1e5], ['thunder-stone', 1e5], ['leaf-stone', 1e5], ['moon-stone', 1e5],
+      ['sun-stone', 1e5], ['link-cable', 5e5], ['soothe-bell', 5e5, 'soothe-bell'], ['kings-rock', 5e5, 'kings-rock'], ['metal-coat', 5e5, 'metal-coat']
+    ].map(([id, price, once]) => ({ id, price, once }));
+    const shopMap = new Map([...fallbackShop, ...(data.cfg?.SHOP || []), ...(data.cfg?.EVENT_SHOP || [])].map(x => [x.id, x]));
+    const evoHintOf = targetId => {
+      for (const [fromStr, list] of Object.entries(data.evo || {})) {
+        const fromId = +fromStr;
+        const owned = ownedById.get(fromId);
+        if (!owned?.length || !Array.isArray(list)) continue;
+        const rule = list.find(e => +e?.to === +targetId);
+        if (!rule) continue;
+        const reqPhase = timeEvos[targetId] || null;
+        const phaseTxt = reqPhase === 'day' ? '白天(08:00-20:00)' : reqPhase === 'night' ? '夜晚(20:00-08:00)' : '';
+        const phaseOk = !reqPhase || phaseKey(data, at) === reqPhase;
+        if (rule.item) {
+          const cnt = +(save.items?.[rule.item] || 0);
+          const shopIt = shopMap.get(rule.item);
+          const canBuy = !cnt && shopIt && (!shopIt.once || save.adv?.gifts?.[shopIt.once]);
+          const itemZh = displayItem(rule.item);
+          const stockNote = cnt > 0 ? `包内×${cnt}` : canBuy ? `商店 ${(shopIt.price / 10000).toFixed(0)}万₽ 可买` : '缺道具';
+          return {
+            fromId, fromName: displayName(fromId), count: owned.length, readyNow: (cnt > 0 || canBuy) && phaseOk,
+            text: `盒内已有 ${displayName(fromId)}×${owned.length} → ${phaseTxt ? phaseTxt + '用' : '用'}「${itemZh}」(${stockNote})直接进化`
+          };
+        }
+        const maxLv = Math.max(...owned.map(m => +m.level || 1));
+        const lvTxt = rule.level ? `升至 Lv.${rule.level}(最高Lv.${maxLv})` : '直接进化';
+        const partyNote = rule.party ? `（队内带${displayName(+rule.party)}）` : '';
+        return {
+          fromId, fromName: displayName(fromId), count: owned.length, readyNow: phaseOk,
+          text: `盒内已有 ${displayName(fromId)}×${owned.length} → ${phaseTxt ? phaseTxt : ''}${lvTxt}${partyNote}`
+        };
+      }
+      return null;
+    };
     for (let ch = 0; ch < data.chapters.length; ch++) {
       if (ch > unlocked) continue;
       const c = data.chapters[ch], reg = regionOf(data, ch);
@@ -13334,11 +13563,106 @@
     const items = [];
     for (const id of [...missSet].sort((a, b) => a - b)) {
       const sp = data.species[id], spot = bestSpot.get(id) || null;
-      if (onlyNow && !spot) continue;
-      items.push({ id, name: displayName(id), legend: legendSp(sp), spot });
+      const evo = evoHintOf(id);
+      if (onlyNow && !spot && !evo) continue;
+      items.push({ id, name: displayName(id), legend: legendSp(sp), spot, evo });
     }
-    items.sort((a, b) => (b.spot?.share || 0) - (a.spot?.share || 0) || a.id - b.id);
+    items.sort((a, b) => (b.evo ? 1 : 0) - (a.evo ? 1 : 0) || (b.spot?.share || 0) - (a.spot?.share || 0) || a.id - b.id);
     return { regions, items, totalMissing: missSet.size };
+  }
+
+  // 🎯 v29「想在你前面」账号高价值冲刺领航雷达（纯内存扫描、零异常隔离）
+  function computeProactiveSprintTips(save = readSave(), data = state.data, now = Date.now()) {
+    const tips = [];
+    if (!save || !data?.species || !data?.regions) return tips;
+    try {
+      // 1. v0.6.34 玛纳霏 100 蛋必得异色蛋二阶段任务已达标未领提醒！
+      if (save.dex?.[490] && !save.adv?.gifts?.['egg:490:shiny'] && (save.adv?.badges || []).includes('Maître Sinnoh')) {
+        const qEggs = questEggsOf(save, 'egg:490:shiny', 'Maître Sinnoh', 490);
+        if (qEggs >= 100) {
+          const byUid = new Map((save.mons || []).map(m => [String(m.uid), +m.id]));
+          const has490InTeam = adventureTeam(save).some(u => byUid.get(String(u)) === 490);
+          tips.push({
+            id: 'manaphy-shiny-egg', tone: 'gold', screen: 'map', tab: 'farm',
+            text: `🥚 v0.6.34 必闪玛纳霏蛋可领（已孵 ${qEggs}/100 蛋）！${has490InTeam ? '点此去「道具与特殊宠」一键进神奥水路秒领' : '先把玛纳霏放入冒险队，再去神奥223/220号水路秒领'}`
+          });
+        } else if (qEggs >= 80) {
+          tips.push({
+            id: 'manaphy-shiny-near', tone: 'mut', screen: 'pension',
+            text: `🥚 必闪玛纳霏蛋进度 ${qEggs}/100（再孵 ${100 - qEggs} 颗蛋带玛纳霏去神奥水路领必闪蛋）`
+          });
+        }
+      }
+      // 2. 全国 721 图鉴临门一脚（≤5 只缺失 或 存在盒内可直接进化补齐的缺宠）
+      const dp = computeMissingDexPlan(save, data, false, now);
+      const evoReady = dp.items.filter(x => x.evo);
+      if (dp.totalMissing > 0 && (dp.totalMissing <= 5 || evoReady.length > 0)) {
+        const top = evoReady[0] || dp.items[0];
+        if (top?.evo) {
+          tips.push({
+            id: 'dex-evo-' + top.id, tone: dp.totalMissing === 1 ? 'gold' : 'warn', screen: 'pc',
+            text: `📖 ${dp.totalMissing === 1 ? '全国721最后1只！' : `补图鉴捷径(剩${dp.totalMissing}只)：`}#${top.id} ${top.name}（${top.evo.text}）`
+          });
+        } else if (top && dp.totalMissing <= 3) {
+          tips.push({
+            id: 'dex-last-' + top.id, tone: 'warn', screen: 'map', tab: 'dex',
+            text: `📖 距满721全国图鉴仅剩 ${dp.totalMissing} 只：${dp.items.map(x => '#' + x.id + x.name).join('、')}`
+          });
+        }
+      }
+      // 3. 地区闪光图鉴「差 1~2 只即升 +2% 全属性档位」精准点名（附带盒内现成可进化闪光胚子）
+      const questSet = new Set(data.cfg?.ONLINE_TRADE?.QUEST || [442, 479, 47901, 47902, 47903, 47904, 47905, 636, 637, 610, 611, 612, 17201]);
+      const dex = save.dex || {};
+      const formsList = Object.values(data.forms || {});
+      const hasShDex = id => !!dex[id]?.shiny || formsList.some(f => +f.base === +id && dex[f.id]?.shiny);
+      const shinyMons = (save.mons || []).filter(m => m?.shiny);
+      for (const reg of data.regions) {
+        if (!reg.dex) continue;
+        const ids = [];
+        for (let id = reg.dex[0]; id <= reg.dex[1]; id++) {
+          const sp = data.species[id];
+          if (!sp || legendSp(sp) || questSet.has(id)) continue;
+          ids.push(id);
+        }
+        if (!ids.length) continue;
+        const n = ids.filter(hasShDex).length, all = ids.length;
+        const steps = data.cfg?.SHINY_DEX?.STEPS || 10;
+        const maxB = data.cfg?.SHINY_DEX?.MAX || 0.2;
+        const step = Math.min(steps, Math.floor(n * steps / all));
+        if (step >= steps) continue;
+        const need = Math.ceil((step + 1) * all / steps) - n;
+        if (need >= 1 && need <= 2) {
+          const nextPct = Math.round((step + 1) * (maxB / steps) * 100);
+          // 找盒内现成拥有、能直接进化出该地区未点亮闪光图鉴的闪光宠！
+          const idSet = new Set(ids);
+          const readyEvos = [];
+          for (const m of shinyMons) {
+            for (const e of (data.evo?.[m.id] || [])) {
+              if (e?.to && idSet.has(+e.to) && !hasShDex(+e.to)) {
+                const via = e.item ? displayItem(e.item) : (e.level ? `Lv.${e.level}` : '进化');
+                const tag = `${displayName(m.id)}→${displayName(e.to)}(${via})`;
+                if (!readyEvos.includes(tag)) readyEvos.push(tag);
+              }
+            }
+          }
+          tips.push({
+            id: 'shdex-' + reg.key, tone: need === 1 && readyEvos.length ? 'gold' : 'warn', screen: readyEvos.length ? 'pc' : 'pokedex',
+            text: `✨ ${capText(reg.key)}闪光图鉴 ${n}/${all}：仅差 ${need} 只即升 +${nextPct}% 全属性！`
+              + (readyEvos.length ? `盒内现成可升：${readyEvos.slice(0, 2).join('、')}` : '优先孵蛋/交换补该地区未闪')
+          });
+        }
+      }
+      // 4. 培育屋生蛋槽空置提醒（已开满但空着 ≥1 个槽，且盒内有百变怪）
+      const pOpenSlots = save.pension?.open?.slots || 1;
+      const pUsedSlots = save.pension?.mons?.length || 0;
+      if (pOpenSlots >= 2 && pUsedSlots > 0 && pUsedSlots < pOpenSlots) {
+        tips.push({
+          id: 'pension-empty-slots', tone: 'mut', screen: 'pension',
+          text: `🏠 培育屋生蛋槽仅放 ${pUsedSlots}/${pOpenSlots}（空 ${pOpenSlots - pUsedSlots} 槽，塞满高阶闪光可白嫖专属糖果与闪蛋）`
+        });
+      }
+    } catch {}
+    return tips;
   }
 
   async function tbCopyText(text, okMsg) {
@@ -13571,18 +13895,41 @@
     if (b) b.click();
   };
 
-  // 1. 地下商店 3 小时刷新雷达（命中 :3 传说宝石或心愿单立刻告警）
+  // 1. 地下商店 3 小时刷新雷达（精准核对 GEM_PRICE、已购槽位与碎片余额，杜绝买不起还乱喊“快去买”）
   function tbCheckUnderShop(save) {
     const offer = save?.under?.offer;
     if (!offer || !Array.isArray(offer.ids) || !offer.ids.length) return [];
+    const prices = state.data?.cfg?.UNDERGROUND?.GEM_PRICE || [100, 170, 340, 1000, 5000];
+    const shards = +(save?.items?.['event-shard'] || 0);
+    const shInfo = tbIdleGemShards(save, state.data);
     const wish = new Set(state.tbGemWish || []);
-    const hits = offer.ids.filter(id => wish.has(id) || /:3$|:4$/.test(id));
+    const bought = offer.bought || {};
+    const hits = [];
+    offer.ids.forEach((id, idx) => {
+      if (!id || bought[idx] || bought[id]) return;
+      if (wish.has(id) || /:3$|:4$/.test(id)) {
+        const tier = +(String(id).split(':')[1] || 3);
+        const price = prices[tier] ?? 1000;
+        hits.push({ id, idx, price, canBuy: shards >= price, canBuyWithBreak: shards + shInfo.commonShards >= price });
+      }
+    });
     if (hits.length && offer.at && state.tbShopNotifiedAt !== offer.at) {
       state.tbShopNotifiedAt = offer.at;
-      tbAddLog('💎 地下商店命中：' + hits.map(tbGemLabel).join(' / ') + '（快去地下商店买！）');
-      tbPlayBeep();
+      const minNeed = Math.min(...hits.map(h => h.price));
+      const anyBuy = hits.some(h => h.canBuy);
+      const anyBreakBuy = !anyBuy && hits.some(h => h.canBuyWithBreak);
+      const names = hits.map(h => `${tbGemLabel(h.id)}(${h.price})`).join(' / ');
+      if (anyBuy) {
+        tbAddLog(`💎 地下商店命中：${names}（当前 ${shards} 碎片够买，快去地下商店拿！）`);
+        tbPlayBeep();
+      } else if (anyBreakBuy) {
+        tbAddLog(`💎 地下商店命中：${names}（当前 ${shards} 碎片 + 拆常见宝石可得 ${shInfo.commonShards} 碎片，刚好够买！）`);
+        tbPlayBeep();
+      } else {
+        tbAddLog(`💎 地下商店刷出：${names}（当前 ${shards}/${minNeed} 碎片，还差 ${minNeed - shards}，暂不够买）`);
+      }
     }
-    return hits;
+    return hits.map(h => h.id);
   }
 
   // 1b. v0.6.33 常见宝石拆地下碎片统计（常见5 / 少见10 / 稀有20 / 传说50）
@@ -13693,7 +14040,12 @@
       parts.push(chip('underground', '💎 常见宝石' + shInfo.commonCount + '颗(可拆+' + shInfo.commonShards + '碎片)', 'mut', 'v0.6.33 宝石打碎功能：闲置常见宝石每颗可拆 5 碎片'));
     }
     if (shopHits.length) {
-      parts.push(chip('underground', '💎 商店命中: ' + esc(shopHits.map(tbGemLabel).join('/')), 'gold', '地下商店 3 小时刷新出现心愿/传说宝石，快去购买！'));
+      const prices = state.data?.cfg?.UNDERGROUND?.GEM_PRICE || [100, 170, 340, 1000, 5000];
+      const minP = Math.min(...shopHits.map(id => prices[+(String(id).split(':')[1] || 3)] ?? 1000));
+      const afford = shards >= minP;
+      const affordBreak = !afford && (shards + shInfo.commonShards >= minP);
+      const shopTail = afford ? '·够买!' : affordBreak ? '·拆石够买!' : `(${shards}/${minP})`;
+      parts.push(chip('underground', '💎 商店: ' + esc(shopHits.map(tbGemLabel).join('/')) + shopTail, afford || affordBreak ? 'gold' : 'mut', afford ? '当前碎片充足，点此直达地下商店购买！' : `需 ${minP} 碎片，当前 ${shards} 碎片`));
     }
     if (liveMraids.length) {
       parts.push(chip('map', '🔥 超级团战: ' + esc(liveMraids.map(r => displayItem(r.key).replace(/进化石$/, '石')).slice(0, 2).join('/')), 'gold', '当前天气窗口正在开放未齐超级石的超级团战'));
@@ -13704,16 +14056,42 @@
       : raidSt.drawn ? ('⚔ 团战(' + capText(raidSt.reg) + ' ' + raidSt.pity + '/150)')
       : '🎲 团战待手动抽签';
     parts.push(chip('raid', raidLbl, raidSt.done ? 'ok' : (raidSt.drawn ? 'warn' : 'mut'), raidSt.drawn ? '已确认今日团战地区，可由日常队列自动刷到出闪' : '请先手动去活动页抽签/重抽确认今日地区'));
-    parts.push(chip('pension', eggsReady ? ('🥚 ' + eggsReady + ' 蛋可孵！') : ('🥚 孵蛋 ' + eggs.length + '/' + eggsMax), eggsReady ? 'hot' : (eggs.length < eggsMax ? 'warn' : 'ok'), '点击直达培育屋'));
+    const pOpenS = save.pension?.open?.slots || 1, pUsedS = save.pension?.mons?.length || 0;
+    const pSlotNote = pOpenS >= 2 && pUsedS < pOpenS ? ` · 槽${pUsedS}/${pOpenS}` : '';
+    parts.push(chip('pension', (eggsReady ? ('🥚 ' + eggsReady + ' 蛋可孵！') : ('🥚 孵蛋 ' + eggs.length + '/' + eggsMax)) + pSlotNote, eggsReady ? 'hot' : ((eggs.length < eggsMax || pUsedS < pOpenS) ? 'warn' : 'ok'), '点击直达培育屋' + (pSlotNote ? `（生蛋槽仅放了 ${pUsedS}/${pOpenS}）` : '')));
     if (buddyMissing) {
       parts.push(chip('team', '❤️ 队内练级未设伙伴(+30%XP)', 'hot', '当前冒险队有未满级成员，但未设伙伴或伙伴已满100级'));
     }
     if (isTue) parts.push(chip('raid', '⚡ 周二传说Mega团战日', 'gold', '每周二开放传说超级石团战'));
     if (wbLive || isSat) parts.push(chip('raid', wbLive ? '👑 阿尔宙斯世界首领开启中！' : '👑 周六世界首领日', wbLive ? 'gold' : 'warn', '世界首领活动'));
-    const html = '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px;background:rgba(15,23,42,.35)"><span style="font-size:11.5px;font-weight:600;opacity:.8">📋 日常雷达</span>' + parts.join('') + '</div>';
-    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, eggsMax, buddyMissing, isTue, isSat, wbLive]);
+    parts.push('<button type="button" data-daily-ret-tog="1" title="单击一键开启/暂停「空闲自动切回冒险页」（看图鉴/配队/交易不想被切屏时点一下即可暂停）" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:11px;background:transparent;cursor:pointer;opacity:' + (state.tbAutoReturnAdv ? '.9' : '.6') + '">' + (state.tbAutoReturnAdv ? ('🔄 空闲' + state.tbIdleReturnSec + 's回冒险') : '⏸ 不自动回冒险') + '</button>');
+    const sprintTips = computeProactiveSprintTips(save, state.data, now);
+    const sprintHtml = sprintTips.length
+      ? '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:5px 8px;margin-bottom:6px;border:1px solid rgba(234,179,8,.4);border-radius:8px;background:rgba(234,179,8,.07)"><span style="font-size:11.5px;font-weight:700;color:#fde047">🎯 冲刺领航</span>'
+        + sprintTips.map(t => chip(t.screen + (t.tab ? '|' + t.tab : ''), esc(t.text), t.tone || 'warn', '点击前往对应页面处理')).join('')
+        + '</div>'
+      : '';
+    const html = '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px;background:rgba(15,23,42,.35)"><span style="font-size:11.5px;font-weight:600;opacity:.8">📋 日常雷达</span>' + parts.join('') + '</div>' + sprintHtml;
+    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, eggsMax, pUsedS, pOpenS, buddyMissing, isTue, isSat, wbLive, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
     mountBlock(host, 'dailybar', sig, html, el => {
-      el.querySelectorAll('[data-daily-go]').forEach(b => b.onclick = () => tbJumpScreen(b.dataset.dailyGo));
+      el.querySelectorAll('[data-daily-go]').forEach(b => b.onclick = () => {
+        const [scr, tab] = String(b.dataset.dailyGo || '').split('|');
+        if (tab) {
+          state.tbTab = tab;
+          try { localStorage.setItem('pcopt-tb-tab', tab); } catch {}
+          const det = document.querySelector('details[data-det="toolbox"]');
+          if (det) det.open = true;
+          refreshUi();
+        }
+        if (scr) tbJumpScreen(scr);
+      });
+      const bRet = el.querySelector('[data-daily-ret-tog]');
+      if (bRet) bRet.onclick = () => {
+        state.tbAutoReturnAdv = !state.tbAutoReturnAdv;
+        try { localStorage.setItem('pcopt-auto-ret-adv', state.tbAutoReturnAdv ? '1' : '0'); } catch {}
+        tbAddLog(state.tbAutoReturnAdv ? ('🔄 已恢复空闲 ' + state.tbIdleReturnSec + 's 自动回冒险页') : '⏸ 已暂停自动回冒险页（可安心查看面板/图鉴/交易）');
+        refreshUi();
+      };
     }, { prepend: true });
   }
 
@@ -14811,11 +15189,35 @@
 
   // 6. 超级石全自动巡逻：判断掉落达标 + 安全切回章节 + 天气超级团战自动进场 + 野生/定点多目标接力
   const tbSaveMegaStoneQueue = () => { try { localStorage.setItem('pcopt-mstone-queue', JSON.stringify(state.tbMegaStoneQueue)); } catch {} };
-  function tbMegaStoneDone(save, key, mode = state.tbMegaStopMode || 'plain') {
+  const tbSaveMegaChaseShiny = () => { try { localStorage.setItem('pcopt-mega-chase-sh', JSON.stringify(state.tbMegaChaseShiny || [])); } catch {} };
+  function tbMarkMegaChaseIfPlainOwned(save, key) {
+    if (!key) return;
+    const g = save?.mega?.g?.[key];
+    const hasPlain = Array.isArray(g) && (+g[0] || 0) + (+g[1] || 0) > 0;
+    const s = save?.mega?.s?.[key];
+    const hasShiny = Array.isArray(s) && (+s[0] || 0) + (+s[1] || 0) > 0;
+    if (hasPlain && !hasShiny) {
+      if (!state.tbMegaChaseShiny.includes(key)) {
+        state.tbMegaChaseShiny.push(key);
+        tbSaveMegaChaseShiny();
+      }
+    }
+  }
+  function tbMegaStoneDone(save, key, mode = state.tbMegaStopMode || 'smart') {
     const inv = save?.mega || {};
     const hasBag = bag => { const v = inv?.[bag]?.[key]; return Array.isArray(v) ? (+v[0] || 0) + (+v[1] || 0) > 0 : false; };
     const pending = inv?.wait && typeof inv.wait === 'object' && Object.prototype.hasOwnProperty.call(inv.wait, key);
     if (mode === 'both') return (hasBag('g') || pending) && hasBag('s');
+    if (mode === 'plainOnly') return hasBag('g') || pending;
+    // 'smart'（智能模式）：若该石已标记为追闪（用户放入队列/心愿或开刷时已拥有普通版，或正在该超级团战内且已拥有普通版），则直到底出闪光版才算完成！
+    const inUserTarget = (state.tbMegaChaseShiny || []).includes(key)
+      || (state.tbMegaStoneQueue || []).includes(key) && hasBag('g') && !hasBag('s')
+      || (state.tbMegaRaidFilter || []).includes(key) && hasBag('g') && !hasBag('s')
+      || save?.adv?.zone?.mch === key && hasBag('g') && !hasBag('s');
+    if (inUserTarget) {
+      if (!state.tbMegaChaseShiny.includes(key)) { state.tbMegaChaseShiny.push(key); tbSaveMegaChaseShiny(); }
+      return (hasBag('g') || pending) && hasBag('s');
+    }
     return hasBag('g') || pending;
   }
 
@@ -15795,8 +16197,25 @@
       tbAddLog('提醒：当前在传说区域未开「金色蔓莓果」');
     }
 
-    // 2. 空闲自动回冒险页（方块Boss 2.5分钟演出期间严禁切回冒险页！）
-    if (state.tbAutoReturnAdv && !tbOnAdv() && !inBlocFight && tbIdleMs() >= Math.max(20, state.tbIdleReturnSec) * 1000
+    // 2. 空闲自动回冒险页（方块Boss演出、弹窗/选人框打开、输入框聚焦、或糖果塔后台运行且无主动挂机任务时严禁打断用户！）
+    const uiBusyOpen = (() => {
+      try {
+        const ae = document.activeElement;
+        if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return true;
+        if (document.querySelector('#evt-pick.open, #modal-root > *, dialog[open], .modal.open')) return true;
+        const sel = window.getSelection?.();
+        if (sel && String(sel).trim().length > 0) return true;
+      } catch {}
+      return false;
+    })();
+    const hasActiveAutomation = !!(state.tbSchedRunning || state.tbLegRunning || state.tbEliteRunning
+      || state.tbMegaRaidAuto || state.tbMegaStoneRunning || state.tbDailyAuto || state.tbRoamAuto || state.tbRedGyaraAuto
+      || state.tbAutoUnder || state.tbAutoHatch || state.tbAutoBuddy || state.tbAutoTrainSwap
+      || (save.adv?.loops && save.adv.loops.length) || save.adv?.zone);
+    if (state.tbAutoReturnAdv && !tbOnAdv() && !inBlocFight && !uiBusyOpen
+      && !(save.adv?.tower && !state.tbDailyActive && !state.tbSchedRunning)
+      && hasActiveAutomation
+      && tbIdleMs() >= Math.max(30, state.tbIdleReturnSec) * 1000
       && !state.hunt?.running && !state.loop?.running && !state.poke?.running) {
       state.tbLastUserAt = now;
       tbWithLock('空闲自动回冒险页', async () => {
@@ -16104,16 +16523,22 @@
       } else if (sec === 'wild' && r.wild) {
         kindBadge = '<span class="pcopt-tag wild">🌿 野外掉落</span> <span class="pcopt-tag ok" title="v0.6.33 修复：榴石果群战 5 只全部独立判定超级石">🍒 榴石果×5</span>';
         const wRate = r.wild.rateNow || r.wild.rate;
-        const spots = primary?.rank?.place || gemSpots(data, ctx, r.wild.at).zones.join('、') || '全地区野外';
-        const famLine = (r.wild.fam || []).slice(0, 3).map(displayName).join('/');
-        locLine = `${spots}（刷 ${famLine} · 掉率 ${gemPct(wRate)}）`;
+        const rk = primary?.rank;
+        const bestRow = rk?.best || rk?.alt;
+        const spots = rk?.place || gemSpots(data, ctx, r.wild.at).zones.join('、') || '全地区野外';
+        const famLine = gemWildSpawnedFam(data, r.wild.fam || []).slice(0, 3).map(displayName).join('/');
+        const pityNote = r.wild.count > 0 ? ` · 已连黑${r.wild.count}/${r.wild.from}保底` : '';
+        const effNote = bestRow ? ` · 截断${bestRow.fights}战/轮(约${bestRow.estFights}战出)` : '';
+        locLine = `${spots}（刷 ${famLine} · 掉率 ${gemPct(wRate)}${pityNote}${effNote}）`;
         if (primary?.level === 'now') {
-          timeLine = `<span style="color:#4ade80;font-weight:700">🟢 现在可刷${r.wild.when ? '（当前满足' + zhCond(r.wild.when) + '）' : '（全天候）'}</span>`;
+          const oppNote = rk?.oppHint ? ` <span class="pcopt-mut" style="font-weight:400">｜💡${esc(rk.oppHint)}</span>` : '';
+          timeLine = `<span style="color:#4ade80;font-weight:700">🟢 现在可刷${r.wild.when ? '（当前满足' + zhCond(r.wild.when) + '）' : '（跨昼夜自动切最优章）'}</span>${oppNote}`;
         } else if (primary?.level === 'wait') {
-          const nextT = gemNextOpenMs(r.wild.when, r.wild.at);
+          const waitWhy = r.wild.when || rk?.oppPhase || '';
+          const nextT = waitWhy ? gemNextOpenMs(waitWhy, r.wild.at) : null;
           timeLine = nextT != null
-            ? `<span style="color:#fde047">⏰ ${esc(dhm(Math.max(0, nextT - now)))}后开放（${hhmm(new Date(nextT))} · 需${esc(zhCond(r.wild.when))}）</span>`
-            : `<span style="color:#fde047">⏳ 未来48h无窗口（需${esc(zhCond(r.wild.when))}，可先排入队列）</span>`;
+            ? `<span style="color:#fde047">⏰ ${esc(dhm(Math.max(0, nextT - now)))}后开放（${hhmm(new Date(nextT))} · 需${esc(zhCond(waitWhy))}）</span>`
+            : `<span style="color:#fde047">⏳ 未来48h无窗口（需${esc(zhCond(waitWhy || '特定时段'))}，可先排入队列）</span>`;
         } else {
           timeLine = `<span class="pcopt-mut">🔒 ${esc(primary?.need || '未解锁')}</span>`;
         }
@@ -16194,10 +16619,11 @@
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:12px" title="开启后，只要天气超级团战开放（勾选心愿则仅打心愿，未勾则见开就打）立刻自动进场补满6人开刷">
               <input type="checkbox" data-tb="mraid-auto" ${state.tbMegaRaidAuto ? 'checked' : ''}> 🔥 自动巡逻天气团战${raidFilterCount ? `（心愿 ${raidFilterCount} 颗）` : '（全选）'}
             </label>
-            <label style="font-weight:400;font-size:12px;display:inline-flex;align-items:center;gap:4px">停手条件
+            <label style="font-weight:400;font-size:12px;display:inline-flex;align-items:center;gap:4px" title="智能追闪（推荐）：还没普通石时刷到普通即停；已有普通石而你排入队列/开刷时，自动追闪光版到底！">停手条件
               <select data-tb="mega-stop" style="padding:1px 4px;border-radius:4px;font-size:11.5px">
-                <option value="plain" ${state.tbMegaStopMode !== 'both' ? 'selected' : ''}>拿到普通石即停</option>
+                <option value="smart" ${state.tbMegaStopMode !== 'both' && state.tbMegaStopMode !== 'plainOnly' ? 'selected' : ''}>智能（已有普通自动追闪✦）</option>
                 <option value="both" ${state.tbMegaStopMode === 'both' ? 'selected' : ''}>普通+闪光两版全齐</option>
+                <option value="plainOnly" ${state.tbMegaStopMode === 'plainOnly' ? 'selected' : ''}>仅补普通石</option>
               </select>
             </label>
           </div>
@@ -16444,7 +16870,10 @@
           : (state.tbDexCache = { at: nowMs, onlyNow: state.tbOnlyNow, plan: computeMissingDexPlan(save, state.data, state.tbOnlyNow) }).plan);
     const regLine = dexPlan.regions.map(r => esc(r.zh) + ' ' + r.have + '/' + r.total).join(' · ');
     const missPreview = dexPlan.items.slice(0, 18).map(x =>
-      '<div style="font-size:12px;line-height:1.45">' + (x.legend ? '★ ' : '') + '<b>#' + x.id + ' ' + esc(x.name) + '</b> ' + (x.spot ? '<span class="pcopt-mut">→ ' + esc(x.spot.regZh) + '·' + esc(x.spot.zone) + '（' + (x.spot.share * 100).toFixed(1) + '%）</span>' : '<span class="pcopt-mut">（特殊/未开/当前时段无）</span>') + '</div>'
+      '<div style="font-size:12px;line-height:1.45">' + (x.legend ? '★ ' : '') + '<b>#' + x.id + ' ' + esc(x.name) + '</b> '
+      + (x.evo ? '<span style="color:#fde047">→ ⚡ ' + esc(x.evo.text) + '</span>'
+        : x.spot ? '<span class="pcopt-mut">→ ' + esc(x.spot.regZh) + '·' + esc(x.spot.zone) + '（' + (x.spot.share * 100).toFixed(1) + '%）</span>'
+        : '<span class="pcopt-mut">（特殊/未开/当前时段无）</span>') + '</div>'
     ).join('');
     // 精英首通候选下拉
     const elChoices = [];
@@ -16614,7 +17043,7 @@
               <label>
                 <input type="checkbox" data-tb="auto-ret" ${state.tbAutoReturnAdv ? 'checked' : ''}> 空闲回冒险
                 <select data-tb="idle-sec" style="padding:1px 4px;border-radius:4px;font-size:11px">
-                  ${[30,60,120,180].map(s => '<option value="' + s + '" ' + (state.tbIdleReturnSec===s?'selected':'') + '>' + s + 's</option>').join('')}
+                  ${[30,60,90,120,180,300].map(s => '<option value="' + s + '" ' + (state.tbIdleReturnSec===s?'selected':'') + '>' + s + 's</option>').join('')}
                 </select>
               </label>
               <label title="领奖后自动避开主队与今日已下井，跑满9/9（不动晶洞）"><input type="checkbox" data-tb="auto-under" ${state.tbAutoUnder ? 'checked' : ''}> 地下自动收派</label>
@@ -16894,16 +17323,18 @@
         </div>
       </details>`;
     const farmSig = curTab === 'farm' && hasData
-      ? [keyHeld(save, 'zygarde-cell'), itemCount(save, 'soul'), !!save.adv?.gifts?.spiritomb,
+      ? [keyHeld(save, 'zygarde-cell'), itemCount(save, 'soul'), !!save.adv?.gifts?.spiritomb, !!save.adv?.gifts?.['egg:490:shiny'], save.stats?.hatched,
           !!state.tbFarmFoldItems, !!state.tbFarmFoldPoke,
           state.loop?.running, state.loop?.target && farmKey(state.loop.target), state.loop?.attempts, state.loop?.status, state.loop?.last,
           state.poke?.running, state.poke?.target && pokeKey(state.poke.target), state.poke?.attempts, state.poke?.status, state.poke?.last,
           Math.floor(nowMs / 60000)]
       : null;
     const megaSig = curTab === 'mega' && hasData
-      ? [state.tbMegaFilter, state.tbMegaShowDone, state.tbMegaExpand, state.gemNote,
+      ? [state.tbMegaFilter, state.tbMegaShowDone, state.tbMegaExpand, state.gemNote, state.tbMegaStopMode,
+          state.tbMegaStoneQueue.join(','), (state.tbMegaChaseShiny || []).join(','),
           state.loop?.running && state.loop.target?.item, save.adv?.zone?.mch,
-          Math.floor(nowMs / 60000), Object.keys(save.mega?.g || {}).length, Object.keys(save.mega?.s || {}).length, Object.keys(save.mega?.wait || {}).length]
+          Math.floor(nowMs / 60000), JSON.stringify(save.mega?.g || {}), JSON.stringify(save.mega?.s || {}),
+          JSON.stringify(save.mega?.nd || {}), JSON.stringify(save.mega?.wait || {})]
       : null;
     const sig = JSON.stringify([curTab, hasData, adv?.chapter, adv?.node, adv?.paused, state.eligible, state.errors.length,
       state.tbSchedRunning, state.tbSchedPreempt, state.tbSchedHomeCh, state.tbSchedCur, state.tbRedGyaraAuto, !!save.adv?.gifts?.['red-gyarados'],
@@ -17042,7 +17473,7 @@
         }
         if (act === 'raidpin') {
           if (state.tbMegaRaidFilter.includes(key)) state.tbMegaRaidFilter = state.tbMegaRaidFilter.filter(x => x !== key);
-          else state.tbMegaRaidFilter.push(key);
+          else { state.tbMegaRaidFilter.push(key); tbMarkMegaChaseIfPlainOwned(readSave(), key); }
           try { localStorage.setItem('pcopt-mraid-filter', JSON.stringify(state.tbMegaRaidFilter)); } catch {}
           const onNow = state.tbMegaRaidFilter.includes(key);
           tbAddLog((onNow ? '⭐ 已加入团战巡逻心愿：' : '移出团战巡逻心愿：') + displayItem(key));
@@ -17052,6 +17483,7 @@
           refreshUi(); return;
         }
         if (act === 'loopgo') {
+          tbMarkMegaChaseIfPlainOwned(readSave(), key);
           const why = startGemLoop(key, b.dataset.sec || 'wild');
           if (why) state.gemNote = why;
           refreshUi(); return;
@@ -17063,10 +17495,13 @@
         if (act === 'qpin') {
           if (state.tbMegaStoneQueue.includes(key)) {
             state.tbMegaStoneQueue = state.tbMegaStoneQueue.filter(x => x !== key);
+            state.tbMegaChaseShiny = (state.tbMegaChaseShiny || []).filter(x => x !== key);
+            tbSaveMegaChaseShiny();
             if (state.tbMegaStoneCur === key && state.loop?.running) { state.loop.stop('已移出超级石队列'); state.tbMegaStoneCur = ''; }
             tbAddLog('移出超级石接力队：' + displayItem(key));
           } else {
             state.tbMegaStoneQueue.push(key);
+            tbMarkMegaChaseIfPlainOwned(readSave(), key);
             tbAddLog('💎 加入超级石接力队：' + displayItem(key));
           }
           tbSaveMegaStoneQueue(); refreshUi(); return;
@@ -17239,7 +17674,7 @@
       // 超级石全自动中心事件绑定
       const selMStop = el.querySelector('[data-tb="mega-stop"]');
       if (selMStop) selMStop.onchange = () => {
-        state.tbMegaStopMode = selMStop.value === 'both' ? 'both' : 'plain';
+        state.tbMegaStopMode = ['smart', 'both', 'plainOnly'].includes(selMStop.value) ? selMStop.value : 'smart';
         try { localStorage.setItem('pcopt-mega-stop', state.tbMegaStopMode); } catch {}
         refreshUi();
       };
@@ -17534,7 +17969,8 @@
     legendEvalCRN, scoreLegendCRN, optimizeUndergroundTeam, simBlocBossExact, tbIdleGemShards,
     megaRaidBoard, mraidRoamCoversSlot, runEliteLeagueOptimizer, refineLegendTeam, pickLegendTeam, legendCandidates, legendOdds,
     singleOfId, teamIdentityKey, isTeamLegal, canUseForCandyOrBloc,
-    teamBossAura, candyRunRewardOf, tbPlanUndergroundBays, scanEliteMines
+    teamBossAura, candyRunRewardOf, tbPlanUndergroundBays, scanEliteMines,
+    questEggsOf, computeProactiveSprintTips, gemWildSpawnedFam
   };
   try { if (typeof unsafeWindow !== 'undefined') unsafeWindow.__pcopt = window.__pcopt; } catch {}
 })();
