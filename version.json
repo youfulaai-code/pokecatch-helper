@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.29",
-  "updatedAt": "2026-12-27T04:39:55.395Z",
-  "note": "v1.20.9-lite.29：🎯冲刺领航主动提醒(721满图鉴进化直达/v0.6.34必闪玛纳霏蛋一键领/闪光图鉴差1升档点名)+修复追闪光超级石秒停手与跨昼夜0%自动换图+防打扰回冒险+精准商店碎片提示",
+  "version": "1.20.9-lite.30",
+  "updatedAt": "2026-12-28T04:17:41.890Z",
+  "note": "v1.20.9-lite.30：超级石全渠道卡片 0 次未刷直显保底进度(已连黑 X/N 起涨) + 紧急兼容游戏 v0.6.35 双命名空间与地下通道 6 新主题",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
