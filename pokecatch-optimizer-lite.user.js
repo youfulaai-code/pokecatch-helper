@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.29
-// @description  精简稳定全能版 v29：内置「🎯 冲刺领航」主动提醒（721满图鉴盒内进化直达、v0.6.34玛纳霏100蛋必闪蛋一键领、地区闪光图鉴差1~2只升档点名、培育屋空槽提醒）；修复追闪光超级石秒停手Bug、升级真实截断场次效率评估与跨昼夜0%掉率自动换图；智能防打扰空闲回冒险与精准地下商店碎片可买性判定。
+// @version      1.20.9-lite.30
+// @description  精简稳定全能版 v30：超级石全渠道（野外/定点/天气团战/地下晶洞）即使 0 次未刷也直显「已连黑 X/N 起涨(+步进%)」保底进度并实时刷新；含「🎯 冲刺领航」主动提醒、智能追闪、跨昼夜自动换图、防打扰回冒险与精准商店碎片提示。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.29';
+  const SCRIPT_VER = '1.20.9-lite.30';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -139,6 +139,11 @@
     return out;
   }
   const detectBundleNs = src => ((/([A-Za-z_$][\w$]*)\.POKEDEX=\[/.exec(src) || [])[1]) || 'a';
+  const detectInnerNs = (src, outer = 'a') => ((
+    /Object\.assign\(([A-Za-z_$][\w$]*)\.ENCOUNTERS,/.exec(src)
+    || /([A-Za-z_$][\w$]*)\.UNOWN\.ids/.exec(src)
+    || /([A-Za-z_$][\w$]*)\.EVOLUTIONS\[\d+\]=/.exec(src)
+  ) || [])[1] || outer;
   // 零 eval / 零 new Function 纯 JS 表达式求值器：彻底兼容手机 Edge / 严格 CSP（禁止 unsafe-eval）环境！
   function cspEval(src, env = {}, fallback = null) {
     const len = src.length;
@@ -658,7 +663,12 @@
     }
     return parseExpr(env, false);
   }
-  const evalLit = (lit, stub = {}, ns = 'a') => cspEval(lit, ns && ns !== 'a' ? { a: stub, [ns]: stub } : { a: stub });
+  const evalLit = (lit, stub = {}, ns = 'a', innerNs = 't') => {
+    const env = { a: stub, t: stub };
+    if (ns) env[ns] = stub;
+    if (innerNs) env[innerNs] = stub;
+    return cspEval(lit, env);
+  };
   const JS_GLOBALS = new Set(['Infinity', 'NaN', 'undefined', 'Math', 'JSON', 'Object', 'Array',
     'String', 'Number', 'Boolean', 'Date', 'Symbol', 'parseInt', 'parseFloat', 'isNaN',
     'isFinite', 'RegExp', 'Map', 'Set', 'BigInt', 'Promise', 'Error', 'console']);
@@ -769,9 +779,12 @@
     log('info', 'bundle: fetching', url);
     const src = await httpGet(url, 90000);   // 4 MB+, and it shares the host with the page's own boot traffic
     const NS = detectBundleNs(src);
+    const INNER = detectInnerNs(src, NS);
     const nsDot = NS + '.';
     const nsRx = rxId(NS);
-    log('debug', 'bundle: fetched', { bytes: src.length, ns: NS, ms: Date.now() - t0 });
+    const nsAltRx = INNER !== NS ? `(?:${rxId(NS)}|${rxId(INNER)})` : nsRx;
+    const nsList = INNER !== NS ? [NS, INNER] : [NS];
+    log('debug', 'bundle: fetched', { bytes: src.length, ns: NS, innerNs: INNER, ms: Date.now() - t0 });
     const table = (label, required, fn) => {
       try {
         const v = fn();
@@ -786,14 +799,16 @@
     };
     const read = (marker, defaults) => () => {
       const lit = literalAfter(src, marker);
-      try { return evalLit(lit, defaults, NS); } catch { return evalSandbox(lit, { ...(defaults || {}), [NS]: defaults || {}, a: defaults || {} }); }
+      try { return evalLit(lit, defaults, NS, INNER); }
+      catch { return evalSandbox(lit, { ...(defaults || {}), [NS]: defaults || {}, [INNER]: defaults || {}, a: defaults || {}, t: defaults || {} }); }
     };
     const dex = table('POKEDEX', true, read(nsDot + 'POKEDEX='));
     const moves = table('MOVES', true, read(nsDot + 'MOVES='));
     const chart = table('TYPE_CHART', true, read(nsDot + 'TYPE_CHART='));
     const evo = table('EVOLUTIONS', true, read(nsDot + 'EVOLUTIONS='));
     const enc = table('ENCOUNTERS', true, read(nsDot + 'ENCOUNTERS='));
-    for (const lit of literalsAfter(src, 'Object.assign(' + nsDot + 'ENCOUNTERS,')) Object.assign(enc, evalLit(lit, {}, NS));
+    for (const n of nsList)
+      for (const lit of literalsAfter(src, 'Object.assign(' + n + '.ENCOUNTERS,')) Object.assign(enc, evalLit(lit, {}, NS, INNER));
     const regions = table('REGIONS', true, () => {
       const at = src.indexOf('REGIONS:[{key:');
       if (at < 0) throw new Error('未找到标记');
@@ -807,8 +822,8 @@
       'TEAM_APART', 'STATUS_RESIST', 'SIGNATURE_POWER', 'TASTES', 'NIGHT_DAMAGE', 'SAFARI_DAYS', 'MEGA_RAID'])
       if (cfg[knob] == null) log('warn', 'bundle: knob missing — feature off', { knob });
     const chapters = table('CHAPTERS', true, () => {
-      const lit = literalAfter(src, 'CHAPTERS:[').replace(new RegExp('\\b' + nsRx + '\\.UNOWN\\.ids', 'g'), JSON.stringify(UNOWN_IDS));
-      try { return evalLit(lit, {}, NS); } catch { return evalSandbox(lit); }
+      const lit = literalAfter(src, 'CHAPTERS:[').replace(new RegExp('\\b' + nsAltRx + '\\.UNOWN\\.ids', 'g'), JSON.stringify(UNOWN_IDS));
+      try { return evalLit(lit, {}, NS, INNER); } catch { return evalSandbox(lit); }
     });
     const leagueTeams = table('LEAGUE_TEAMS', false, read(nsDot + 'LEAGUE_TEAMS=')) || {};
     const megaGems = table('MEGA_GEMS', false, read(nsDot + 'MEGA_GEMS=')) || [];
@@ -835,7 +850,7 @@
       const at = /=\[\{id:\d+,base:/.exec(src.slice(formsAnchor));
       if (!at) throw new Error('未找到形态数组');
       const lit = literalAt(src, formsAnchor + at.index + 1);
-      try { return evalLit(lit, { KALOS: kalos, POKEDEX: dex, EVOLUTIONS: evo }, NS); }
+      try { return evalLit(lit, { KALOS: kalos, POKEDEX: dex, EVOLUTIONS: evo }, NS, INNER); }
       catch (e) {
         log('warn', 'bundle: FORMS spreads unreadable — Kalos forms and Mega missing', e.message);
         return evalSandbox(lit);
@@ -869,11 +884,11 @@
       }
       return out;
     }) || { bases: {}, of: {} };
-    for (const m of src.matchAll(new RegExp(nsRx + '\\.EVOLUTIONS\\[(\\d+)\\]\\s*=\\s*\\[', 'g'))) {
+    for (const m of src.matchAll(new RegExp('\\b' + nsAltRx + '\\.EVOLUTIONS\\[(\\d+)\\]\\s*=\\s*\\[', 'g'))) {
       try {
         const lit = literalAt(src, m.index + m[0].length - 1)
-          .replace(new RegExp('^\\[\\s*\\.\\.\\.' + nsRx + '\\.EVOLUTIONS\\[\\d+\\]\\s*(?:\\|\\|\\s*\\[\\])?\\s*,?\\s*'), '[');
-        const rows = evalLit(lit, {}, NS);
+          .replace(new RegExp('^\\[\\s*\\.\\.\\.' + nsAltRx + '\\.EVOLUTIONS\\[\\d+\\]\\s*(?:\\|\\|\\s*\\[\\])?\\s*,?\\s*'), '[');
+        const rows = evalLit(lit, {}, NS, INNER);
         if (Array.isArray(rows) && rows.length) evo[m[1]] = [...(evo[m[1]] || []), ...rows];
       } catch (e) { log('debug', 'bundle: EVOLUTIONS append skipped', e.message); }
     }
@@ -885,8 +900,9 @@
     const baseExp = table('BASE_EXP', false, read(nsDot + 'BASE_EXP=')) || {};
     const itemNames = table('ITEM_NAMES', false, () => {
       const out = read(nsDot + 'ITEM_NAMES=')();
-      for (const lit of literalsAfter(src, 'Object.assign(' + nsDot + 'ITEM_NAMES||{},'))
-        try { Object.assign(out, evalLit(lit, { CONFIG: { PENSION: { BERRIES: {} }, BUFF_BERRIES: {} } }, NS)); } catch { /* plain pair table only */ }
+      for (const n of nsList)
+        for (const lit of literalsAfter(src, 'Object.assign(' + n + '.ITEM_NAMES||{},'))
+          try { Object.assign(out, evalLit(lit, { CONFIG: { PENSION: { BERRIES: {} }, BUFF_BERRIES: {} } }, NS, INNER)); } catch { /* plain pair table only */ }
       return out;
     }) || {};
     const statusMoves = table('STATUS.MOVES', false, () => {
@@ -960,7 +976,7 @@
     }) || {};
     if (!scenes) log('warn', 'bundle: SCENES missing — farm and overnight scene thumbnails off');
     let legends = null;
-    try { legends = parseLegends(src, { CONFIG: cfg, POKEDEX: dex }, NS); } catch (e) { logError('bundle: legends', e); }
+    try { legends = parseLegends(src, { CONFIG: cfg, POKEDEX: dex }, NS, INNER); } catch (e) { logError('bundle: legends', e); }
     const checks = [
       ['POKEDEX', dex.length > 500],
       ['MOVES', Object.keys(moves).length > 100],
@@ -1250,7 +1266,7 @@
     }
     return { learnAll, movePower, moveAcc, PREVO };
   }
-  function parseLegends(src, stub = {}, ns = detectBundleNs(src)) {
+  function parseLegends(src, stub = {}, ns = detectBundleNs(src), innerNs = detectInnerNs(src, ns)) {
     const looksLikeZones = v => Array.isArray(v) && v.length > 5 && v.every(z => z && typeof z.id === 'number' && z.region);
     const STUB = new Proxy(function () {}, {
       get: (t, k) => (k === Symbol.unscopables ? undefined : STUB),
@@ -1272,8 +1288,9 @@
     };
     const readRows = (lit, at = src.length) => {
       bindConds(lit, at);
-      try { return cspEval(lit, { a: stub, [ns]: stub }, k => condDefs.get(k) || STUB); }
-      catch { return evalSandbox(lit, { a: stub, [ns]: stub }); }
+      const env = { a: stub, t: stub, [ns]: stub, [innerNs]: stub };
+      try { return cspEval(lit, env, k => condDefs.get(k) || STUB); }
+      catch { return evalSandbox(lit, env); }
     };
     const names = moduleNames(src, 'LegendZones', ns);
     let zones = null, via = '';
@@ -2551,8 +2568,11 @@
           : any ? 0 : Math.max(0, Math.floor(+inv.q?.[key] || 0));
         const P = ms.spotPity || { FROM: 35, STEP: 0.005 };
         r.spot.count = n;
+        r.spot.from = P.FROM;
+        r.spot.step = P.STEP;
+        r.spot.baseRate = ms.spotRate ?? 0.01;
         r.spot.visits = Math.max(0, Math.floor(+inv.q?.[key] || 0));
-        r.spot.rate = pityRate(ms.spotRate ?? 0.01, n, P.FROM, P.STEP);
+        r.spot.rate = pityRate(r.spot.baseRate, n, P.FROM, P.STEP);
       }
       if (r.mine) {
         const und = save?.under || {}, sd = und.stoneDry;
@@ -7643,7 +7663,12 @@
     }
     return [...out.values()].sort((a, b) => (b.mon.level ?? 0) - (a.mon.level ?? 0));
   }
-  const ZH_UG_THEME = { flooded: '水漫坑道', volcanic: '火山坑道', crystal: '水晶坑道', dark: '幽暗坑道', ancient: '远古坑道', galleries: '岩层回廊' };
+  const ZH_UG_THEME = {
+    flooded: '水漫坑道', volcanic: '火山坑道', crystal: '水晶坑道',
+    dark: '幽暗坑道', ancient: '远古坑道', galleries: '岩层回廊',
+    lush: '繁茂坑道', industrial: '工业坑道', frozen: '冰封坑道',
+    ossuary: '骸骨坑道', hideout: '巢穴坑道', meteor: '陨石坑道',
+  };
   const zhUgTheme = th => th ? (ZH_UG_THEME[th.key] || th.name || th.key) : '';
   function underDay(save, at = Date.now()) {
     const under = save?.under;
@@ -7693,10 +7718,12 @@
     const U = state.data?.cfg?.UNDERGROUND;
     return U ? Math.ceil((100 - (U.LV0 ?? 30)) / (U.STEP ?? .7)) + 1 : null;
   }
-  function underWallMs(from, alive) {
+  function underWallMs(from, alive, floor) {
     const U = state.data?.cfg?.UNDERGROUND;
     if (!U) return null;
-    const base = U.WALL_FROM && +U.WALL_FROM[from] > 0 ? +U.WALL_FROM[from] : (U.WALL_MS ?? 45e3);
+    const base = U.WALL_DEEP && floor != null && +floor >= +U.WALL_DEEP.FROM
+      ? (+U.WALL_DEEP.MS || 5e3)
+      : (U.WALL_FROM && +U.WALL_FROM[from] > 0 ? +U.WALL_FROM[from] : (U.WALL_MS ?? 45e3));
     const slow = (U.WALL_SLOW || [1, 1, 1, 1])[Math.max(0, Math.min(3, Math.floor(+alive || 0)))] ?? 1;
     return base * slow;
   }
@@ -9950,9 +9977,10 @@
         !reach ? '未推进到' : active ? `野外 ${gemPct(wRate)}` : `需${zhCond(r.wild.when)}`,
         !reach ? `家族 ${famLine} 还没进图鉴进度。`
           : active ? `在 ${spots}捕获，${r.wild.rateNow ? '含保底 ' : ''}${gemPct(wRate)} 掉石，家族任一形态都算`
-            + (r.wild.count ? `（已连续 ${r.wild.count} 次没掉，第 ${r.wild.from} 次起每次 +${gemPct(r.wild.step)}）` : '') + '。'
+            + (r.wild.from ? `（已连黑 ${r.wild.count || 0}/${r.wild.from} 起涨，之后每次 +${gemPct(r.wild.step)}）` : '') + '。'
             + (sh ? '普通版已在手，这条渠道下一颗必发闪光版。' : '')
-            : `要在 ${spots}遇到 ${zhCond(r.wild.when)}。`,
+            : `要在 ${spots}遇到 ${zhCond(r.wild.when)}。`
+              + (r.wild.from ? `保底规则：已连黑 ${r.wild.count || 0}/${r.wild.from} 起涨（之后每次 +${gemPct(r.wild.step)}）。` : ''),
         !reach ? null : ctx.slotEnd, null,
         !reach ? `需家族任一成员（${famLine}）进入图鉴进度`
           : active || !r.wild.when ? '' : '需' + zhCond(r.wild.when), rk,
@@ -9977,8 +10005,8 @@
       const spots = gemSpots(data, ctx, r.spot.at).full.join('、') || gemPlace(r.spot.at);
       add('spot', level, chip,
         `${spots}的「？」，队伍需${teamWord} ${(r.spot.team || []).map(displayName).join('、') || '指定宝可梦'}`
-        + `，每 ${r.spot.every} 场战斗判定一次`
-        + (r.spot.visits ? `，已判定 ${r.spot.visits} 次，含保底 ${gemPct(r.spot.rate)}` : '')
+        + `，每 ${r.spot.every} 场战斗判定一次，当前掉率 ${gemPct(r.spot.rate)}`
+        + `（已连黑 ${r.spot.count || 0}/${r.spot.from || 35} 起涨，之后每次 +${gemPct(r.spot.step || 0.005)}；累计已判定 ${r.spot.visits || 0} 次）`
         + (sh ? '，普通版已在手 → 下一次判定给闪光版' : '')
         + `；判定在进章那一刻做，换队伍（含切模板）后要重启本章才计入`
         + (r.cool ? `，还差 ${r.cool} 场` : '') + '。',
@@ -16498,6 +16526,14 @@
       const isNow = !done && (r.pending != null || primary?.level === 'now' || (sec === 'spot' && primary?.coolOnly));
       const isRunning = curLoopGem === r.key || save.adv?.zone?.mch === r.key;
 
+      // 统一保底进度文案：哪怕 0 次未刷也直显「已连黑 X/N 起涨(+步进%)」，进入保底加速区高亮标出
+      const pityInfo = (cnt, from, step, curRate, baseRate, extra = '') => {
+        if (!from) return '';
+        const c = Math.max(0, Math.floor(+cnt || 0));
+        const st = step ? `(+${gemPct(step)}${extra ? '·' + extra : ''})` : (extra ? `(${extra})` : '');
+        const hot = curRate != null && baseRate != null && curRate > baseRate + 1e-9;
+        return hot ? ` · 🔥保底加速 ${c}/${from}${st}` : ` · 已连黑 ${c}/${from} 起涨${st}`;
+      };
       // 生成一看就懂的「渠道 + 开放时间 + 地点」描述
       let kindBadge = '', timeLine = '', locLine = '';
       if (r.pending != null) {
@@ -16510,7 +16546,18 @@
         kindBadge = '<span class="pcopt-tag raid">🔥 天气超级团战</span>';
         const chStr = raidRow.ch >= 0 ? `第 ${raidRow.ch + 1} 章${chapterRegionTag(data, raidRow.ch)} ${chapLabelAt(raidRow.ch)}` : zhChapterName(r.raid?.chapter || '');
         const condStr = raidRow.when ? `需${zhCond(raidRow.when)}` : '';
-        locLine = chStr + (condStr ? ` · ${condStr}` : '');
+        const MC = data.cfg?.MEGA_CHAPTER || {};
+        let raidPity = '';
+        if (!raidRow.flat && MC.PITY) {
+          const isSh = !!raidRow.side;
+          const dryN = isSh ? (raidRow.dry?.s || 0) : (raidRow.dry?.n || 0);
+          const fromN = isSh ? (MC.PITY.SHINY_FROM ?? 10) : (MC.PITY.FROM ?? 30);
+          const stepN = isSh ? (MC.PITY.SHINY_STEP ?? 0.01) : (MC.PITY.STEP ?? 0.005);
+          raidPity = ` · 掉率 ${gemPct(raidRow.gem)}` + pityInfo(dryN, fromN, stepN, raidRow.gem, raidRow.gemBase);
+        } else if (raidRow.gem != null) {
+          raidPity = ` · 掉率 ${gemPct(raidRow.gem)}`;
+        }
+        locLine = chStr + (condStr ? ` · ${condStr}` : '') + raidPity;
         if (!ctx.gate || !raidRow.unlocked) {
           timeLine = `<span class="pcopt-mut">🔒 ${esc(primary?.need || '未解锁')}</span>`;
         } else if (raidRow.live) {
@@ -16527,7 +16574,7 @@
         const bestRow = rk?.best || rk?.alt;
         const spots = rk?.place || gemSpots(data, ctx, r.wild.at).zones.join('、') || '全地区野外';
         const famLine = gemWildSpawnedFam(data, r.wild.fam || []).slice(0, 3).map(displayName).join('/');
-        const pityNote = r.wild.count > 0 ? ` · 已连黑${r.wild.count}/${r.wild.from}保底` : '';
+        const pityNote = pityInfo(r.wild.count, r.wild.from, r.wild.step, wRate, r.wild.rate);
         const effNote = bestRow ? ` · 截断${bestRow.fights}战/轮(约${bestRow.estFights}战出)` : '';
         locLine = `${spots}（刷 ${famLine} · 掉率 ${gemPct(wRate)}${pityNote}${effNote}）`;
         if (primary?.level === 'now') {
@@ -16546,7 +16593,8 @@
         kindBadge = '<span class="pcopt-tag wild">📍 定点到访</span>';
         const spots = gemSpots(data, ctx, r.spot.at).full.join('、') || gemPlace(r.spot.at);
         const needTeam = (r.spot.team || []).map(displayName).join('+');
-        locLine = `${spots}（每 ${r.spot.every} 场判定 · ${gemPct(r.spot.rate)}${needTeam ? ' · 需带 ' + needTeam : ''}）`;
+        const spotPity = pityInfo(r.spot.count, r.spot.from || 35, r.spot.step || 0.005, r.spot.rate, r.spot.baseRate ?? 0.01);
+        locLine = `${spots}（每 ${r.spot.every} 场判定 · 掉率 ${gemPct(r.spot.rate)}${spotPity}${needTeam ? ' · 需带 ' + needTeam : ''}）`;
         if (primary?.level === 'now') {
           timeLine = '<span style="color:#4ade80;font-weight:700">🟢 条件已满足，现在可刷</span>';
         } else if (primary?.coolOnly) {
@@ -16563,7 +16611,9 @@
         const label = GEM_CH_LABEL[subKey] || subKey;
         const place = GEM_PLACE_OF[subKey] || '对应界面';
         kindBadge = `<span class="pcopt-tag">📦 ${esc(label)}</span>`;
-        locLine = `${place}${ms?.detail ? ' · ' + ms.detail : ''}`;
+        const minePity = subKey === 'mine' && r.mine?.from
+          ? pityInfo(r.mine.count, r.mine.from, r.mine.step, r.mine.rateNow, r.mine.rate, '3石共用') : '';
+        locLine = `${place}${ms?.detail ? ' · ' + ms.detail : ''}${minePity}`;
         timeLine = primary.level === 'lock'
           ? `<span class="pcopt-mut">🔒 ${esc(primary.need || primary.chip)}</span>`
           : `<span style="color:#7dd3fc">${esc(ms?.text || primary.chip)}</span>`;
@@ -17334,7 +17384,8 @@
           state.tbMegaStoneQueue.join(','), (state.tbMegaChaseShiny || []).join(','),
           state.loop?.running && state.loop.target?.item, save.adv?.zone?.mch,
           Math.floor(nowMs / 60000), JSON.stringify(save.mega?.g || {}), JSON.stringify(save.mega?.s || {}),
-          JSON.stringify(save.mega?.nd || {}), JSON.stringify(save.mega?.wait || {})]
+          JSON.stringify(save.mega?.nd || {}), JSON.stringify(save.mega?.qd || {}), JSON.stringify(save.mega?.dry || {}),
+          save.under?.stoneDry, JSON.stringify(save.mega?.wait || {})]
       : null;
     const sig = JSON.stringify([curTab, hasData, adv?.chapter, adv?.node, adv?.paused, state.eligible, state.errors.length,
       state.tbSchedRunning, state.tbSchedPreempt, state.tbSchedHomeCh, state.tbSchedCur, state.tbRedGyaraAuto, !!save.adv?.gifts?.['red-gyarados'],
