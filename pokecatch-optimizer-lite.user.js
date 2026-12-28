@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.30
-// @description  精简稳定全能版 v30：超级石全渠道（野外/定点/天气团战/地下晶洞）即使 0 次未刷也直显「已连黑 X/N 起涨(+步进%)」保底进度并实时刷新；含「🎯 冲刺领航」主动提醒、智能追闪、跨昼夜自动换图、防打扰回冒险与精准商店碎片提示。
+// @version      1.20.9-lite.31
+// @description  精简稳定全能版 v31：紧急修复 8 大周二传说超级团战（原始固拉多水×0.5 / 超级烈空坐冰×0.5 / 超级蒂安希钢×0.5 等）专属场地 weatherDamage 漏算与异色战(Chroma)异常抗性回归，对齐真实游戏选招与胜率；含超级石全渠道0次直显保底与 v0.6.35 兼容。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.30';
+  const SCRIPT_VER = '1.20.9-lite.31';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -1598,10 +1598,11 @@
       const fx = mon?.status ? cfg.STATUS_FX?.STAT?.[mon.status] : null;
       return fx && fx[0] === stat ? fx[1] : 1;
     };
-    const bestMove = (mon, defTypes, foe) => {
+    const bestMove = (mon, defTypes, foe, wxOf = null, wxKey = '') => {
       const banSig = mon.ban?.length ? '|' + mon.ban.join(',') : '';
       const cacheKey = mon.id + '|' + mon.level + '|' + (mon.shiny ? 1 : 0) + '|' + (mon.status || '') + '|' + defTypes.join(',') + '|' + statSig(mon) + banSig
-        + (foe ? '|' + foe.id + '|' + foe.level + '|' + (foe.status || '') + '|' + statSig(foe) : '');
+        + (foe ? '|' + foe.id + '|' + foe.level + '|' + (foe.status || '') + '|' + statSig(foe) : '')
+        + (wxKey ? '|wx:' + wxKey : '');
       const cached = moveCache.get(cacheKey);
       if (cached !== undefined) return cached;
       if (moveCache.size > 40000) moveCache.clear();
@@ -1619,9 +1620,10 @@
         const m = list[i];
         const atkStat = m.phys ? atkP : atkS;
         const eff = typeEff(m.type, defTypes);
+        const wx = wxOf ? wxOf(m.type) : 1;
         const val = ds
-          ? (lvFactor * m.power * atkStat / (m.phys ? defP : defS) / 50 + 2) * m.accFrac * m.stab * eff
-          : m.power * m.accFrac * m.stab * eff * atkStat;
+          ? (lvFactor * m.power * atkStat / (m.phys ? defP : defS) / 50 + 2) * m.accFrac * m.stab * wx * eff
+          : m.power * m.accFrac * m.stab * wx * eff * atkStat;
         if (val > bestVal) { bestVal = val; best = m; }
       }
       const out = best ? { key: best.key, name: best.name, type: best.type, cat: best.cat, power: best.power, acc: best.acc } : null;
@@ -4155,23 +4157,26 @@
         , 0) / team.length, cfg.LEGEND_ZONE?.AURA || 1)
       : 1;
     const E = cfg.ELITE || {};
-    const eliteHp = tier ? (E.HP?.[tier] ?? 1) : 1;
-    const elitePower = tier ? (E.POWER?.[tier] ?? 1) : 1;
     const chroma = tier === 6;                       // the ✦ row: same shape, tier 6 in the game's log
+    const effTier = chroma ? 5 : tier;
+    const eliteHp = effTier ? (E.HP?.[effTier] ?? 1) : 1;
+    const elitePower = effTier ? (E.POWER?.[effTier] ?? 1) : 1;
     const adjOf = (tbl, ids) => { for (const i of ids) { const r = tbl && tbl[i]; if (r) return r; } return null; };
     const ids = [zone.formId, zone.id, state.legBoss].filter(x => x != null);
-    const adj = tier ? (adjOf(data.legends?.eliteAdj, ids) || [1, 1]) : [1, 1];
+    const adj = effTier ? (adjOf(data.legends?.eliteAdj, ids) || [1, 1]) : [1, 1];
     const chr = chroma ? (adjOf(data.legends?.eliteChroma, ids) || [1, 1]) : [1, 1];
-    const adjRow = Array.isArray(adj[Math.max(0, (chroma ? 5 : tier) - 1)]) ? adj[Math.max(0, (chroma ? 5 : tier) - 1)] : [1, 1];
+    const adjRow = Array.isArray(adj[Math.max(0, effTier - 1)]) ? adj[Math.max(0, effTier - 1)] : [1, 1];
     const baseHp = E.BASE?.hp ?? cfg.LEGEND_ZONE?.HP ?? 3;
     const basePower = E.BASE?.power ?? cfg.LEGEND_ZONE?.POWER ?? .5;
-    const hpKnob = tier ? baseHp * adjRow[0] * chr[0] * eliteHp : (zone.hp ?? cfg.LEGEND_ZONE?.HP ?? 3) * aura;
-    const powerKnob = tier ? basePower * adjRow[1] * chr[1] * elitePower
+    const hpKnob = effTier ? baseHp * adjRow[0] * chr[0] * eliteHp : (zone.hp ?? cfg.LEGEND_ZONE?.HP ?? 3) * aura;
+    const powerKnob = effTier ? basePower * adjRow[1] * chr[1] * elitePower
       : (zone.power ?? cfg.LEGEND_ZONE?.POWER ?? .5) * aura * aura;
     const hp = Math.floor(maxHp * (1 + (cfg.ENEMY_HP_PER_ALLY ?? .7) * (cfg.TEAM_SIZE - 1)) * hpKnob);
-    const resist = tier ? (E.RESIST?.[chroma ? 5 : tier] ?? E.RESIST?.[tier] ?? 1) : 1;
+    const resist = effTier ? (E.RESIST?.[effTier] ?? 1) : 1;
     const burst = zone.burst ? data.moves[zone.burst] : null;
-    const wxDmg = zone.weather ? (cfg.WEATHER?.TYPES?.[zone.weather]?.damage || null) : null;
+    // v1.20.9-lite.31：严格对齐游戏 WEATHER.damageOf(zone) = zone.weatherDamage || WEATHER.TYPES[zone.weather].damage
+    // （修复原始固拉多 water×0.5、超级烈空坐 ice×0.5、超级蒂安希 steel×0.5 等 8 大传说超级团战场地减伤漏算！）
+    const wxDmg = zone.weatherDamage || (zone.weather ? (cfg.WEATHER?.TYPES?.[zone.weather]?.damage || null) : null);
     const isNightZone = !!(zone.night || zone.when === 'night' || zone.moon);
     const nightDmg = isNightZone ? (cfg.NIGHT_DAMAGE || null) : null;
     const wxOf = type => {
@@ -4179,8 +4184,9 @@
       const nt = (nightDmg && type && nightDmg[type] != null) ? nightDmg[type] : 1;
       return w * nt;
     };
+    const wxKey = (wxDmg ? JSON.stringify(wxDmg) : '') + (isNightZone ? '|n' : '');
     const memo = (eng.hitMemo ||= new Map());
-    const zoneKey = zone.id + '|' + (zone.dmgMult ?? 1) + '|' + (rank || 0) + '|' + (zone.shiny ? 's' : '') + '|' + (zone.weather || '') + '|' + (isNightZone ? 'n' : '');
+    const zoneKey = zone.id + '|' + (zone.dmgMult ?? 1) + '|' + (rank || 0) + '|' + (zone.shiny ? 's' : '') + '|' + (zone.weather || '') + '|' + wxKey;
     const perZone = memo.get(zoneKey) || memo.set(zoneKey, new WeakMap()).get(zoneKey);
     const statMul = (cat, st) => {
       if (!st) return 1;
@@ -4207,7 +4213,7 @@
     };
     const rawHitOf = target => {
       const targetTypes = data.species[target.id]?.types || target.types || [];
-      const mainMv = eng.bestMove(mon, targetTypes, target);
+      const mainMv = eng.bestMove(mon, targetTypes, target, wxOf, wxKey);
       const main = mainMv ? eng.moveDamage(mon, target, mainMv) * wxOf(mainMv.type) : eng.bestDamage(mon, target);
       const mainCat = mainMv?.cat || 'spec';
       const mainAcc = mainMv?.acc ?? 100;
@@ -4244,11 +4250,11 @@
     const aoePool = [...aoePoolMap.values()];
     return {
       zone, mon, types: sp.types, level, maxHp, hp, resist, powerKnob, damageTo, rawHit,
-      wxOf, statMul, spe: bossSt?.spe ?? 100, mainBiasCat, aoePool, aura
+      wxOf, wxKey, statMul, spe: bossSt?.spe ?? 100, mainBiasCat, aoePool, aura
     };
   }
-  const bossHurt = (cfg, tier) => tier ? (cfg.ELITE?.HURT?.[tier] ?? cfg.BOSS_STATUS?.HURT ?? 60) : (cfg.BOSS_STATUS?.HURT ?? 60);
-  const bossResist = tier => tier ? (state.data.cfg.ELITE?.RESIST?.[tier] ?? 1) : 1;
+  const bossHurt = (cfg, tier) => { const t = tier === 6 ? 5 : tier; return t ? (cfg.ELITE?.HURT?.[t] ?? cfg.BOSS_STATUS?.HURT ?? 60) : (cfg.BOSS_STATUS?.HURT ?? 60); };
+  const bossResist = tier => { const t = tier === 6 ? 5 : tier; return t ? (state.data.cfg.ELITE?.RESIST?.[t] ?? 1) : 1; };
   const statusPlanMemo = new WeakMap();
   function legendStatusPlan(c, boss, tier, eng, data) {
     let per = statusPlanMemo.get(c);
@@ -4268,7 +4274,7 @@
     if (!cfg.BOSS_STATUS) return { land: {}, dotP: 0, paraP: 0, lockP: 0, poisonUp: 0, burnUp: 0, sm: null, sec: null };
     const canLand = { poison: 0, burn: 0, paralysis: 0, sleep: 0, freeze: 0 };
     const sm = simStatusMove(c.proj, boss.mon);            // the game's cr(): its status move
-    const atk = eng.bestMove(c.proj, boss.types, boss.mon);          // the game's Rt(): its attack
+    const atk = eng.bestMove(c.proj, boss.types, boss.mon, boss.wxOf, boss.wxKey);          // the game's Rt(): its attack
     const res = bossResist(tier);
     const smRate = sm ? (cfg.STATUS_MOVE_CHANCE ?? .3) : 0;
     if (sm && sm.status in canLand) canLand[sm.status] += smRate * sm.chance / 100;
@@ -4294,7 +4300,7 @@
     };
   }
   function legendParts(c, boss, tier, eng, data) {
-    const mv = eng.bestMove(c.proj, boss.types, boss.mon);
+    const mv = eng.bestMove(c.proj, boss.types, boss.mon, boss.wxOf, boss.wxKey);
     let dps = 0;
     if (mv) dps = eng.damage(c.proj, boss.mon, mv, eng.typeEff(mv.type, boss.types)) * boss.wxOf(mv.type) * (mv.acc / 100);
     const alive = Math.min(400, c.hp / Math.max(1, boss.damageTo(c.proj)));
@@ -4362,7 +4368,7 @@
     const burstK = (lz.BURST ?? 1) * pk * staticDmg;
     const aoeK = dm * pk;
     return team.map(c => {
-      const mv = eng.bestMove(c.proj, boss.types, boss.mon);
+      const mv = eng.bestMove(c.proj, boss.types, boss.mon, boss.wxOf, boss.wxKey);
       const wx = mv ? boss.wxOf(mv.type) : 1;
       const eff = mv ? eng.typeEff(mv.type, boss.types) : 0;
       const base = mv ? eng.damage(c.proj, boss.mon, mv, eff) * wx : 0;
@@ -5442,7 +5448,7 @@
     const conds = {
       night: !!(ctx.zone.night || ctx.zone.when === 'night' || ctx.zone.moon),
       weather: ctx.zone.weather || null,
-      weatherDamage: null,
+      weatherDamage: ctx.zone.weatherDamage || null,
     };
     const cache = new Map();
     const partOf = c => {
@@ -18017,7 +18023,7 @@
     SCRIPT_VER, tbCompareVer, tbCheckScriptUpdate,
     tbSafeIsBreaking, tbSafeHumanDelayMs, tbSafeUpdateClock, tbSafeStartManualBreak, tbSafeEndBreak, tbSafeResetClock, tbPaceText,
     worldBossContext, pickWorldBossTeam, runWorldBossOptimizer, parseBundle,
-    legendEvalCRN, scoreLegendCRN, optimizeUndergroundTeam, simBlocBossExact, tbIdleGemShards,
+    legendBoss, bossHurt, bossResist, legendEvalCRN, scoreLegendCRN, optimizeUndergroundTeam, simBlocBossExact, tbIdleGemShards,
     megaRaidBoard, mraidRoamCoversSlot, runEliteLeagueOptimizer, refineLegendTeam, pickLegendTeam, legendCandidates, legendOdds,
     singleOfId, teamIdentityKey, isTeamLegal, canUseForCandyOrBloc,
     teamBossAura, candyRunRewardOf, tbPlanUndergroundBays, scanEliteMines,
