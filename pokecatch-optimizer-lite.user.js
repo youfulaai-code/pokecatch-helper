@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.31
-// @description  精简稳定全能版 v31：紧急修复 8 大周二传说超级团战（原始固拉多水×0.5 / 超级烈空坐冰×0.5 / 超级蒂安希钢×0.5 等）专属场地 weatherDamage 漏算与异色战(Chroma)异常抗性回归，对齐真实游戏选招与胜率；含超级石全渠道0次直显保底与 v0.6.35 兼容。
+// @version      1.20.9-lite.32
+// @description  精简稳定全能版 v32：修复「选中阵容测算」与「升阶/方块收益」在带入好友借宠（f:...）时将其误判为“已不在电脑里”并按5人少算的缺陷，完整读取好友借宠的真实等阶、闪光图鉴加成（sb）与能量方块口味；含周二传说超级团战 weatherDamage 修复与 v0.6.35 兼容。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.31';
+  const SCRIPT_VER = '1.20.9-lite.32';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -1414,7 +1414,57 @@
     lastDay = file && typeof file === 'object' && !Array.isArray(file) ? file : null;
     return lastDay;
   }
-  const monByUid = (save, uid) => save.mons.find(m => m.uid === uid) || null;
+  const FRIENDS_CACHE_KEY = 'pokecatch-cloud-friends';
+  let lastFriendsRaw = null, lastFriendsList = null;
+  function readCloudFriends() {
+    let raw;
+    try { raw = localStorage.getItem(FRIENDS_CACHE_KEY); } catch { return null; }
+    if (raw === lastFriendsRaw) return lastFriendsList;
+    let parsed = null;
+    try { parsed = raw ? JSON.parse(raw) : null; } catch { parsed = null; }
+    lastFriendsRaw = raw;
+    lastFriendsList = Array.isArray(parsed?.friends) ? parsed.friends : null;
+    return lastFriendsList;
+  }
+  function readFriendLentMap(data, save) {
+    const out = new Map();
+    const maxLv = data?.cfg?.MAX_LEVEL ?? 100;
+    const maxSb = Math.round((data?.cfg?.SHINY_DEX?.MAX ?? 0.2) * 100);
+    const copies = save?.lend?.copies;
+    if (copies && typeof copies === 'object') {
+      for (const [uid, m] of Object.entries(copies)) {
+        if (m && String(uid).startsWith('f:')) out.set(uid, m);
+      }
+    }
+    const friends = readCloudFriends();
+    if (friends) {
+      for (const f of friends) {
+        if (!f?.uid || !Array.isArray(f.lend)) continue;
+        for (const j of f.lend) {
+          if (!j || !j.u || j.id == null) continue;
+          const uid = `f:${f.uid}:${j.u}`;
+          out.set(uid, {
+            uid, id: j.id,
+            level: Math.max(1, Math.min(maxLv, j.level | 0)),
+            xp: 0, shiny: !!j.shiny,
+            ...(j.shiny && Number.isFinite(j.sb) && j.sb >= 0 ? { sb: Math.min(j.sb | 0, maxSb) } : {}),
+            ...(j.rank >= 1 && j.rank <= 5 ? { rank: j.rank | 0 } : {}),
+            ...(j.taste && typeof j.taste === 'object' ? { taste: j.taste } : {}),
+            lent: { from: f.uid, name: f.name || '', u: j.u },
+          });
+        }
+      }
+    }
+    return out;
+  }
+  const monByUid = (save, uid) => {
+    if (!uid) return null;
+    const sUid = String(uid);
+    const own = (save?.mons || []).find(m => m.uid === sUid);
+    if (own) return own;
+    if (sUid.startsWith('f:')) return readFriendLentMap(state.data, save).get(sUid) || null;
+    return null;
+  };
   function awayUids(save, opts = {}) {
     const out = new Set();
     for (const p of save.pension?.mons || []) if (p.mon) out.add(p.mon.uid);
@@ -1510,10 +1560,11 @@
       const sp = species[mon.id];
       if (!sp) return null;
       const hit = statCache.get(mon);
-      if (hit && hit.id === mon.id && hit.lv === mon.level && hit.sh === mon.shiny && hit.sm === mon.statMult
+      if (hit && hit.id === mon.id && hit.lv === mon.level && hit.sh === mon.shiny && hit.sb === mon.sb && hit.own === !!mon.owned && hit.sm === mon.statMult
         && hit.rk === mon.rank && hit.ts === mon.taste) return hit.v;
       const lv = mon.level, b = sp.stats;
-      const shiny = mon.shiny ? 1 + (mon.owned ? shinyBonusOf(data, saveForSim(), mon) : (cfg.SHINY_STAT_BONUS || 0)) : 1;
+      const shiny = mon.shiny ? 1 + (mon.owned ? shinyBonusOf(data, saveForSim(), mon)
+        : (Number.isFinite(mon.sb) && mon.sb >= 0 ? Math.min(mon.sb / 100, cfg.SHINY_DEX?.MAX ?? 0.2) : (cfg.SHINY_STAT_BONUS || 0))) : 1;
       const rank = mon.rank > 0 ? Math.pow(cfg.RANK_STAT ?? 1, Math.min(cfg.UNDERGROUND?.RANK_MAX ?? 5, +mon.rank)) : 1;
       const mult = k => shiny * rank * (mon.statMult && typeof mon.statMult === 'object' ? (mon.statMult[k] ?? 1) : (mon.statMult || 1))
         * (k === 'hp' || !mon.taste ? 1 : gameTasteMult(cfg, mon.taste, k));
@@ -1522,7 +1573,7 @@
         hp: Math.floor((Math.floor(2 * b.hp * lv / 100) + lv + 10) * mult('hp')),
         atk: f('atk'), def: f('def'), spa: f('spa'), spd: f('spd'), spe: f('spe')
       };
-      statCache.set(mon, { id: mon.id, lv: mon.level, sh: mon.shiny, sm: mon.statMult, rk: mon.rank, ts: mon.taste, v });
+      statCache.set(mon, { id: mon.id, lv: mon.level, sh: mon.shiny, sb: mon.sb, own: !!mon.owned, sm: mon.statMult, rk: mon.rank, ts: mon.taste, v });
       return v;
     };
     const tasteSigCache = new WeakMap();
@@ -1540,7 +1591,7 @@
       const smStr = sm ? (typeof sm === 'object'
         ? (Math.round((sm.hp ?? 1) * 1000) + ',' + Math.round((sm.atk ?? 1) * 1000) + ',' + Math.round((sm.def ?? 1) * 1000) + ',' + Math.round((sm.spa ?? 1) * 1000) + ',' + Math.round((sm.spd ?? 1) * 1000) + ',' + Math.round((sm.spe ?? 1) * 1000))
         : Math.round(sm * 1000)) : '';
-      return smStr + '|' + (mon.rank || 0) + '|' + tasteSigOf(mon.taste);
+      return smStr + '|' + (mon.rank || 0) + '|' + (mon.owned ? 'o' : (mon.sb ?? '')) + '|' + tasteSigOf(mon.taste);
     };
     const maxHp = mon => {
       const s = statsOf(mon);
@@ -2838,11 +2889,22 @@
       ? canUseForRegion(save, m, opts.region) : canJoinTeam(save, m));
     const cands = save.mons.filter(m => !away.has(m.uid) && data.species[m.id]
       && (!only || only.has(m.uid)) && usable(m));
+    if (only) {
+      let lentMap = null;
+      for (const u of only) {
+        if (!String(u).startsWith('f:')) continue;
+        if (!lentMap) lentMap = readFriendLentMap(data, save);
+        const lm = lentMap.get(String(u));
+        if (lm && data.species[lm.id]) cands.push(lm);
+      }
+    }
     const branchesOf = opts.branches === false ? (c => [c.id]) : (c => evolvedBranches(data, save, c, level));
     return cands.flatMap(c => branchesOf(c).map(sid => {
       const sp = data.species[sid];
       const effRank = opts.eliteTier > 0 ? fightRankOf(c.rank, opts.eliteTier, data.cfg) : (c.rank || 0);
-      const base = { id: sp.id, shiny: c.shiny, status: c.status, types: sp.types, owned: true,
+      const isLent = !!c.lent;
+      const base = { id: sp.id, shiny: c.shiny, status: c.status, types: sp.types, owned: !isLent,
+        ...(isLent && Number.isFinite(c.sb) && c.sb >= 0 ? { sb: c.sb } : {}),
         ...(effRank > 0 ? { rank: effRank } : {}), ...(c.taste ? { taste: c.taste } : {}),
         ...(c.ban?.length ? { ban: c.ban } : {}),
         ...(opts.noHpBoost ? { noHpBoost: true } : {}),
@@ -10827,8 +10889,21 @@
     const o = cands.length ? legendOdds(ctx.zone, ctx.tier, cands, state.engine, state.data, save, PICK_RUNS) : null;
     const so = cands.length && ctx.mraid
       ? legendOdds({ ...ctx.zone, shiny: true }, ctx.tier, cands, state.engine, state.data, save, PICK_RUNS) : null;
+    const lentTags = cands.filter(c => c.mon.lent).map(c => {
+      const m = c.mon;
+      const parts = [];
+      if (m.rank) parts.push('R' + m.rank);
+      if (m.shiny) parts.push('✦' + (Number.isFinite(m.sb) ? `+${m.sb}%` : ''));
+      const ups = m.taste?.up ? Object.entries(m.taste.up).filter(([, v]) => v > 0) : [];
+      if (ups.length) {
+        const cap = state.data.cfg?.TASTES?.CAP ?? 0.2, max = state.data.cfg?.TASTES?.MAX ?? 25;
+        const zhS = { atk: '物攻', def: '物防', spa: '特攻', spd: '特防', spe: '速度' };
+        parts.push(ups.map(([k, v]) => `${zhS[k] || k}+${Math.round(cap * Math.min(1, v / max) * 100)}%`).join('/'));
+      }
+      return `${displayName(m.id)}(${parts.join('·') || '普通'})`;
+    });
     state.pickOdds = {
-      key: 'legend:' + ctx.zone.id + ':' + ctx.tier, at: Date.now(), runs: PICK_RUNS, uids, left,
+      key: 'legend:' + ctx.zone.id + ':' + ctx.tier, at: Date.now(), runs: PICK_RUNS, uids, left, lentTags,
       win: o ? o.winChance : null, rounds: o ? Math.round(o.rounds) : null,
       sWin: so ? so.winChance : null, sRounds: so ? Math.round(so.rounds) : null,
       lv: cands.map(c => c.mon.level),
@@ -10898,13 +10973,14 @@
     const lo = o.lv.length ? Math.min(...o.lv) : null, hi = o.lv.length ? Math.max(...o.lv) : null;
     const head = `${hhmm(new Date(o.at))} 按选中的 ${o.uids.length} 只（Lv ${lo == null ? '-' : lo === hi ? lo : lo + '–' + hi}）`
       + `跑 ${o.runs} 场` + extra;
+    const lent = o.lentTags && o.lentTags.length ? ` · 含借宠：${esc(o.lentTags.join('、'))}` : '';
     const left = o.left && o.left.length
       ? ` · ${esc(o.left.join('、'))} 当时上不了场（在别人队伍里或已外出）` : '';
-    if (o.win == null) return `<div class="pcopt-mut">${head}：这支阵容模拟不出来${left}。</div>`;
+    if (o.win == null) return `<div class="pcopt-mut">${head}：这支阵容模拟不出来${lent}${left}。</div>`;
     const shiny = o.sWin == null ? ''
       : ` · 闪光个体（六项能力 +10%）胜率 <b>${winPct(o.sWin)}</b>、平均 ${o.sRounds} 回合拿下`;
     return `<div class="pcopt-mut">${head}：胜率 <b>${winPct(o.win)}</b>`
-      + (o.rounds ? `、平均 ${o.rounds} 回合拿下` : '') + shiny
+      + (o.rounds ? `、平均 ${o.rounds} 回合拿下` : '') + shiny + lent
       + (moved ? ' · 之后换过人选，这是旧阵容的数，点按钮重测' : '') + left + '</div>';
   }
   function mountLegendBox(ctx) {
@@ -14782,7 +14858,7 @@
       const rows = [];
       for (const uid of uids) {
         const m = monByUid(save, uid);
-        if (!m || !state.data.species[m.id]) continue;
+        if (!m || m.lent || !state.data.species[m.id]) continue;
         const sp = state.data.species[m.id];
         const curRank = m.rank || 0;
         // 1. 测试 +1 阶
