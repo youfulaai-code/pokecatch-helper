@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.34",
-  "updatedAt": "2026-12-29T09:33:15.801Z",
-  "note": "v1.20.9-lite.34: auto-optimize & legally apply 6-mon teams for every Elite Legend & Elite League mine on queue entry (fixes stale 4-legend 3/6 bug, clears stale conflicting slots, anti-fold & PC-tab reset)",
+  "version": "1.20.9-lite.35",
+  "updatedAt": "2026-12-29T11:59:17.656Z",
+  "note": "v1.20.9-lite.35: add clear-queue buttons for all 4 queues, overwrite import & dual-type gem filter on Elite Mine Radar, and toggle remove on mine rows",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
