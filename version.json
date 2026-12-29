@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.31",
-  "updatedAt": "2026-12-28T15:01:35.925Z",
-  "note": "v1.20.9-lite.31：紧急修复 8 大周二传说超级团战专属场地 weatherDamage（固拉多水×0.5/烈空坐冰×0.5/蒂安希钢×0.5等）漏算与异色战抗性回归",
+  "version": "1.20.9-lite.32",
+  "updatedAt": "2026-12-29T04:51:02.984Z",
+  "note": "v1.20.9-lite.32: fix friend lent pokemon (f:...) lookup, sb shiny-dex bonus and taste blocks in pickRosterCands/whatIf",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
