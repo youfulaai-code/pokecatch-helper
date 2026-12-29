@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.33
-// @description  精简稳定全能版 v33：深度校准神兽/精英/周二传说超级团战战斗引擎至 100% 对齐真实游戏源码（动态 6/存活人数 涨怒气、Boss 自身回合单体满额打击 Bo()、异色 Boss 真实 +15% 闪图六维 sb=15、混乱独立结算与中文异色选队弹窗识别）；含好友借宠测算与 v0.6.35 兼容。
+// @version      1.20.9-lite.34
+// @description  精简稳定全能版 v34：修复「精英可打矿脉雷达 / 精英接力队列」进场不自动优化配队、直接沿用旧 4 神兽普通队导致只上 3/6 人的缺陷；现全自动针对每个精英神兽与精英联盟按 v33 校准引擎算出 6 人合法最优队、先清冲突槽位再精准拖入上阵（防反复折叠、防借宠标签页干扰）。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.33';
+  const SCRIPT_VER = '1.20.9-lite.34';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -7899,6 +7899,11 @@
         await sleep(120);
       }
     }
+    const lendBox = document.querySelector('#evt-lend');
+    if (lendBox && !lendBox.hidden) {
+      const pcTab = document.querySelector('#evt-seg button:first-child');
+      if (pcTab) { pcTab.click(); await sleep(140); }
+    }
     const input = document.querySelector('#evt-search');
     if (input && input.value) { input.value = ''; syncInput(input); await sleep(120); }
   }
@@ -7906,6 +7911,19 @@
     const slots = $$('#evt-team .slot');
     if (!slots.length) return 0;
     await clearEventPickerFilters();
+    // v1.20.9-lite.34：先清掉队伍中不在目标阵容里的旧槽位（防止旧神兽/旧Mega/旧借宠占着 1/1 坑位导致新成员 evt-lock 拖不进去）
+    const targetUidSet = new Set(team.slice(0, slots.length).map(t => String(t.mon.uid)));
+    const pcDrop = document.querySelector('#evt-pc');
+    if (pcDrop) {
+      for (let guard = 0; guard < slots.length + 2; guard++) {
+        const stale = $$('#evt-team .slot.filled').find(s => s.dataset.uid && !targetUidSet.has(String(s.dataset.uid)));
+        if (!stale) break;
+        const staleUid = String(stale.dataset.uid);
+        dragToSlot(stale, pcDrop);
+        const gone = await tbWaitFor(() => !$$('#evt-team .slot.filled').some(s => String(s.dataset.uid || '') === staleUid), 550, 50);
+        if (!gone) break;
+      }
+    }
     const input = document.querySelector('#evt-search');
     let done = 0;
     for (let i = 0; i < Math.min(team.length, slots.length); i++) {
@@ -13867,13 +13885,70 @@
     refreshUi();
   }
 
-  // 检查指定传说洞窟的预设队伍是否满 6 人且全部可用（避免 3 人队/含地下通道外出宠进洞翻车）
-  function tbLegendTeamNeedsFill(save, zoneId) {
-    const arr = save?.eventTeams?.['zone:' + zoneId] || [];
+  // 检查指定事件队伍（传说洞窟 / 精英神兽 / 精英联盟）是否满 6 人、全部可用且符合当前精英合法规则（1神兽/1Mega/无同种）
+  function tbEventTeamNeedsFill(save, eventKey, tier = 0) {
+    const arr = (save?.eventTeams?.[eventKey] || []).map(String).filter(Boolean);
     if (arr.length < 6) return true;
-    const avail = new Set((save?.mons || []).map(m => String(m.uid)));
+    const byUid = new Map((save?.mons || []).map(m => [String(m.uid), m]));
     const away = awayUids(save);
-    return arr.some(u => !avail.has(String(u)) || away.has(String(u)));
+    const mons = [];
+    for (const u of arr) {
+      if (u.startsWith('f:')) return true; // 自动队列不沿用旧借宠残影
+      const m = byUid.get(u);
+      if (!m || away.has(u) || !state.data?.species?.[m.id]) return true;
+      mons.push({ mon: m, species: state.data.species[m.id] });
+    }
+    if (tier > 0 && state.data) {
+      if (!isTeamLegal(mons, state.data, { species: true, maxLegends: 1, maxMegas: 1 })) return true;
+    }
+    return false;
+  }
+  function tbLegendTeamNeedsFill(save, zoneId, tier = 0) {
+    return tbEventTeamNeedsFill(save, 'zone:' + zoneId, tier);
+  }
+  function tbPickEliteLeagueTeam(regionKey, save, tier) {
+    const data = state.data, eng = state.engine;
+    if (!data || !eng || !save) return null;
+    const cap = data.cfg?.MAX_LEVEL ?? 100;
+    const plan = eliteLeaguePlan(data, regionKey, tier);
+    const foes = eliteLeagueFoes(data, regionKey, tier);
+    const legOpts = { species: true, maxLegends: 1, maxMegas: 1 };
+    let cands = projectCandidates(eng, data, save, cap, { region: regionKey, branches: false, linkStash: false, eliteTier: tier });
+    const hi = cands.filter(c => (c.mon.level || 0) >= 90);
+    if (hi.length >= 6) cands = hi;
+    if (!cands.length) return null;
+    const scored = scoreCandidates(eng, data, foes, cands, cap, true);
+    rankCandidates(scored, state.preset);
+    const pool = scored.slice(0, 32);
+    const buildSeed = anchor => {
+      const out = anchor.slice();
+      for (const c of pool) {
+        if (out.length >= 6) break;
+        if (out.some(x => x.mon.uid === c.mon.uid)) continue;
+        if (isTeamLegal(out.concat([c]), data, legOpts)) out.push(c);
+      }
+      return out;
+    };
+    const seeds = [buildSeed([])];
+    for (const lg of pool.filter(c => legendSp(c.species)).slice(0, 3)) seeds.push(buildSeed([lg]));
+    for (const mg of pool.filter(c => isMegaSp(c.species, data)).slice(0, 2)) seeds.push(buildSeed([mg]));
+    let bestT = seeds[0], bestR = -1;
+    const seenS = new Set();
+    for (const s of seeds) {
+      if (!s?.length) continue;
+      const sk = s.map(c => c.mon.uid).sort().join('|');
+      if (seenS.has(sk)) continue;
+      seenS.add(sk);
+      const r = simulateChapter(s, plan, cap, 36);
+      if ((r?.rate ?? 0) > bestR) { bestR = r?.rate ?? 0; bestT = s; }
+    }
+    return bestT?.length ? {
+      team: bestT,
+      uids: bestT.map(c => String(c.mon.uid)),
+      names: bestT.map(c => displayName(c.species.id)),
+      win: Math.max(0, bestR),
+      rounds: null
+    } : null;
   }
 
   // 强化版进入传说洞窟（纯内存窗口预检 + 针对每只神兽自动配稳速最优6人队 + 防误折叠/防遮罩吞点击 + 进洞二次校验）
@@ -14987,37 +15062,9 @@
         if (Date.now() - lastUiAt >= 180) { refreshUi(); lastUiAt = Date.now(); }
         await sleep(0);
         if (tg.kind === 'L') {
-          const plan = eliteLeaguePlan(data, tg.id, tg.tier);
-          const foes = eliteLeagueFoes(data, tg.id, tg.tier);
-          let cands = projectCandidates(eng, data, save, cap, { region: tg.id, branches: false, linkStash: false, eliteTier: tg.tier });
-          const hi = cands.filter(c => (c.mon.level || 0) >= 90);
-          if (hi.length >= 6) cands = hi;
-          if (!cands.length) continue;
-          const scored = scoreCandidates(eng, data, foes, cands, cap, true);
-          rankCandidates(scored, state.preset);
-          const pool = scored.slice(0, 32);
-          const buildSeed = anchor => {
-            const out = anchor.slice();
-            for (const c of pool) {
-              if (out.length >= 6) break;
-              if (out.some(x => x.mon.uid === c.mon.uid)) continue;
-              if (isTeamLegal(out.concat([c]), data, legOpts)) out.push(c);
-            }
-            return out;
-          };
-          const seeds = [buildSeed([])];
-          for (const lg of pool.filter(c => legendSp(c.species)).slice(0, 3)) seeds.push(buildSeed([lg]));
-          for (const mg of pool.filter(c => isMegaSp(c.species, data)).slice(0, 2)) seeds.push(buildSeed([mg]));
-          let bestT = seeds[0], bestR = -1;
-          const seenS = new Set();
-          for (const s of seeds) {
-            if (!s?.length) continue;
-            const sk = s.map(c => c.mon.uid).sort().join('|');
-            if (seenS.has(sk)) continue;
-            seenS.add(sk);
-            const r = simulateChapter(s, plan, cap, 36);
-            if ((r?.rate ?? 0) > bestR) { bestR = r?.rate ?? 0; bestT = s; }
-          }
+          const picked = tbPickEliteLeagueTeam(tg.id, save, tg.tier);
+          if (!picked?.team?.length) continue;
+          const bestT = picked.team, bestR = picked.win;
           const isFrame = (data.cfg?.ELITE?.LEAGUE?.FRAMES || [3, 5]).includes(tg.tier);
           rows.push({
             key: tg.key, kind: 'L', id: tg.id, tier: tg.tier,
@@ -15025,6 +15072,8 @@
             winRate: Math.max(0, bestR), rounds: null,
             isGem: true, gemType: 'any',
             reward: isFrame ? '自选传说宝石 + 边框' : '自选传说宝石',
+            team: bestT,
+            uids: bestT.map(c => String(c.mon.uid)),
             teamNames: (bestT || []).map(c => displayName(c.species.id) + (c.mon.shiny ? '✨' : '') + (c.mon.rank ? 'R' + c.mon.rank : '')),
           });
         } else {
@@ -15055,6 +15104,8 @@
             winRate: crn.winRate || 0,
             rounds: crn.winRate > 0 ? Math.round(crn.avgWinRounds || 0) : null,
             isGem, gemType: gType, reward,
+            team: bestT,
+            uids: bestT.map(c => String(c.mon.uid)),
             teamNames: bestT.map(c => displayName(c.species.id) + (c.mon.shiny ? '✨' : '') + (c.mon.rank ? 'R' + c.mon.rank : '')),
           });
         }
@@ -15101,9 +15152,55 @@
     if (!item || !save0 || !state.data) return false;
     const wantTier = tbEliteCleared(save0, item) + 1;
     if (wantTier > 5) return false;
+    const label = tbEliteTargetLabel(save0, key);
+    // v1.20.9-lite.34：进场前先算出该精英关的「合法 6 人最优队」（优先复用 5 分钟内扫矿脉结果，避免冷算）
+    const away0 = awayUids(save0);
+    const ownSet0 = new Set((save0.mons || []).map(m => String(m.uid)));
+    const teamStillOk = arr => Array.isArray(arr) && arr.length >= 6 && arr.every(c => {
+      const u = String(c?.mon?.uid || '');
+      return u && ownSet0.has(u) && !away0.has(u);
+    });
+    let optPlan = null;
+    if (state.tbLegAutoOpt !== false && state.engine) {
+      const scanRow = (state.tbEliteMines && Date.now() - (state.tbEliteMines.at || 0) < 300e3)
+        ? (state.tbEliteMines.rows || []).find(r => r.key === key && r.tier === wantTier) : null;
+      if (scanRow && teamStillOk(scanRow.team)) {
+        optPlan = { team: scanRow.team, uids: scanRow.uids, win: scanRow.winRate, rounds: scanRow.rounds };
+      } else if (item.kind === 'Z') {
+        const z = (state.legends?.zones || []).find(x => +x.id === +item.id);
+        if (z) {
+          const prevOnlyMax = state.legOnlyMaxLv;
+          state.legOnlyMaxLv = true;
+          try { optPlan = tbPickFastStableLegendTeam(z, save0, wantTier); }
+          finally { state.legOnlyMaxLv = prevOnlyMax; }
+        }
+      } else {
+        optPlan = tbPickEliteLeagueTeam(item.id, save0, wantTier);
+      }
+    }
+    const eventKey = item.kind === 'Z' ? ('zone:' + item.id) : ('league:' + item.id);
+    const sameSet = (a, b) => a.length === b.length && a.length > 0 && a.every(u => b.includes(u));
+    const applyElitePicker = async editBtn => {
+      if (!editBtn || !tbClickable(editBtn)) return false;
+      editBtn.click();
+      const pickReady = await tbWaitFor(() => document.querySelector('#evt-pick.open #evt-team .slot, #evt-pop #evt-opt'), 2400, 80);
+      if (!pickReady) return false;
+      let applied = 0;
+      if (optPlan?.team?.length) applied = await applyToEventPicker(optPlan.team);
+      if (applied < 6) {
+        const optBtn = document.querySelector('#evt-pick.open #evt-opt, #evt-pop #evt-opt');
+        if (optBtn && tbClickable(optBtn)) { optBtn.click(); await sleep(350); }
+      }
+      const winTxt = optPlan ? ('（胜率 ' + Math.round((optPlan.win || 0) * 100) + '%' + (optPlan.rounds ? (' · ~' + optPlan.rounds + '回合') : '') + '）') : '';
+      tbAddLog('✨ 已为「' + label + '」自动配好 6 人最优队' + winTxt);
+      const closeBtn = document.querySelector('#evt-pick.open [data-evt-close], #evt-pop [data-evt-close], #evt-pop .close, #evt-pop .dc-x');
+      if (closeBtn) closeBtn.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await tbWaitFor(() => !document.querySelector('#evt-pick.open'), 1800, 80);
+      await sleep(160);
+      return true;
+    };
     state.tbEliteBusy = true;
     let entered = false;
-    const label = tbEliteTargetLabel(save0, key);
     try {
       await tbWithLock('进入' + label, async () => {
         if (!await gotoMapScreen(12)) return;
@@ -15111,9 +15208,12 @@
         const regionKey = item.kind === 'L' ? item.id : (state.legends?.zones?.find(z => +z.id === item.id)?.region || '');
         if (regionKey) {
           const regZh = capText(regionKey);
-          const regBtns = $$('#screen-map button, #screen-map [data-region]').filter(b => !b.closest('[data-pcopt], .pcopt-det, .pcopt-card'));
-          const rBtn = regBtns.find(b => b.dataset?.rg === regionKey || b.dataset?.region === regionKey || (b.textContent || '').includes(regZh));
-          if (rBtn && !rBtn.classList.contains('active')) { rBtn.click(); await sleep(260); }
+          let rBtn = document.querySelector('#map-root .pg-regions button[data-rg="' + regionKey + '"], #screen-map [data-rg="' + regionKey + '"]');
+          if (!rBtn) {
+            const regBtns = $$('#map-root .pg-regions button, #screen-map [data-region]').filter(b => !b.closest('[data-pcopt], .pcopt-det, .pcopt-card'));
+            rBtn = regBtns.find(b => b.dataset?.region === regionKey || (b.textContent || '').includes(regZh)) || null;
+          }
+          if (rBtn && !rBtn.classList.contains('active')) { rBtn.click(); await sleep(280); }
         }
         if (item.kind === 'Z') {
           const row = await tbWaitFor(() => document.querySelector('#screen-map button.mp-row[data-ch="Z' + item.id + '"]'), 1800, 100);
@@ -15122,18 +15222,18 @@
             tbAddLog('跳过「' + label + '」（未捕获或未解锁精英，90s后重试）');
             return;
           }
-          row.click(); await sleep(260);
+          // 防误折叠：已展开且目标按钮可见时不再重复点击 row
+          const alreadyOpen = row.classList.contains('sel') && !!document.querySelector('#screen-map button.mp-go[data-zone="' + item.id + '"], #screen-map button[data-lz-team="' + item.id + '"]');
+          if (!alreadyOpen) {
+            row.click();
+            await tbWaitFor(() => document.querySelector('#screen-map button.mp-go[data-zone="' + item.id + '"], #screen-map button[data-lz-team="' + item.id + '"]'), 1800, 80);
+          }
           const curSave = readSave();
-          if (state.tbLegAutoOpt && tbLegendTeamNeedsFill(curSave, item.id)) {
+          const curArr = (curSave?.eventTeams?.[eventKey] || []).map(String);
+          const needOpt = state.tbLegAutoOpt !== false && (tbEventTeamNeedsFill(curSave, eventKey, wantTier) || (optPlan?.uids?.length && !sameSet(curArr, optPlan.uids)));
+          if (needOpt) {
             const editBtn = document.querySelector('#screen-map button[data-lz-team="' + item.id + '"]');
-            if (editBtn && tbClickable(editBtn)) {
-              editBtn.click();
-              const optBtn = await tbWaitFor(() => document.querySelector('#evt-pick.open #evt-opt, #evt-pop #evt-opt, #evt-pop [data-pcopt="elite-opt"]'), 2200, 100);
-              if (optBtn && tbClickable(optBtn)) { optBtn.click(); await sleep(350); }
-              const closeBtn = document.querySelector('#evt-pick.open [data-evt-close], #evt-pop [data-evt-close], #evt-pop .close, #evt-pop .dc-x');
-              if (closeBtn) closeBtn.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-              await sleep(240);
-            }
+            await applyElitePicker(editBtn);
           }
           const goBtn = await tbWaitFor(() => document.querySelector('#screen-map button.mp-go[data-zone="' + item.id + '"][data-tier="' + wantTier + '"]:not([disabled])'), 1800, 100);
           if (!goBtn || !tbClickable(goBtn)) {
@@ -15149,9 +15249,17 @@
             tbAddLog('跳过「' + label + '」（未找到联盟入口，90s后重试）');
             return;
           }
-          lRow.click(); await sleep(260);
+          const lOpen = lRow.classList.contains('sel') && !!document.querySelector('#screen-map button[data-lg-view="elite"], #screen-map button.mp-go[data-league="' + item.id + '"]');
+          if (!lOpen) { lRow.click(); await sleep(260); }
           const elTab = await tbWaitFor(() => document.querySelector('#screen-map button[data-lg-view="elite"]'), 1600, 100);
           if (elTab && !elTab.classList.contains('on')) { elTab.click(); await sleep(260); }
+          const curSave = readSave();
+          const curArr = (curSave?.eventTeams?.[eventKey] || []).map(String);
+          const needOpt = state.tbLegAutoOpt !== false && (tbEventTeamNeedsFill(curSave, eventKey, wantTier) || (optPlan?.uids?.length && !sameSet(curArr, optPlan.uids)));
+          if (needOpt) {
+            const editBtn = document.querySelector('#screen-map button[data-lg-team="' + item.id + '"]');
+            await applyElitePicker(editBtn);
+          }
           const goBtn = await tbWaitFor(() => document.querySelector('#screen-map button.mp-go[data-league="' + item.id + '"][data-tier="' + wantTier + '"]:not([disabled])'), 1800, 100);
           if (!goBtn || !tbClickable(goBtn)) {
             state.tbEliteSkipUntil[key] = Date.now() + 90e3;
@@ -15160,14 +15268,25 @@
           }
           goBtn.click();
         }
-        await tbWaitFor(tbOnAdv, 2500, 100);
+        const okIn = await tbWaitFor(() => {
+          if (!tbOnAdv()) return false;
+          const s = readSave();
+          return item.kind === 'Z'
+            ? (s?.adv?.zone && +s.adv.zone.id === +item.id && +(s.adv.zone.elite || 0) >= wantTier)
+            : (s?.adv?.league && s.adv.league.reg === item.id && +(s.adv.league.tier || 0) >= wantTier);
+        }, 3200, 120);
+        if (!okIn) {
+          state.tbEliteSkipUntil[key] = Date.now() + 90e3;
+          tbAddLog('⚠️ 点击挑战「' + label + '」后未成功进入，90s 后重试');
+          return;
+        }
         const prevTries = state.tbEliteActive?.key === key ? (state.tbEliteActive.tries || 0) : 0;
         state.tbEliteActive = { ...item, wantTier, enteredAt: Date.now(), tries: prevTries + 1 };
         state.tbEliteOutSince = 0;
         delete state.tbEliteSkipUntil[key];
         tbAddLog('⚔️ 已进入 ' + label + (prevTries ? '（被踢后自动重进第 ' + (prevTries + 1) + ' 次）' : ''));
         entered = true;
-      }, 28000);
+      }, 32000);
       return entered;
     } finally {
       state.tbEliteBusy = false;
@@ -18088,6 +18207,7 @@
     buildFullBoxSnapshot, computeMissingDexPlan, tbGemReadable, tbGemLabel, tbCheckUnderShop, tbAutoEatBerries,
     tbTryDismissPopups, tbWithLock, tbBestUndergroundStart, tbPickUndergroundTeam, tbRunUndergroundPatrol, tbRunPensionHatch,
     tbRunAutoBuddy, tbPickBuddyTarget, tbRunTrainSwap, tbEnterEliteTarget, tbTickEliteQueue, tbEliteCleared, tbEliteTargetLabel,
+    tbEventTeamNeedsFill, tbLegendTeamNeedsFill, tbPickEliteLeagueTeam,
     tbMegaStoneDone, tbEnterChapterSafe, tbEnterMegaRaid, tbTickMegaRaid, tbPickMegaStoneWork, tbTickMegaStoneQueue,
     tbBlocQuota, tbCandyQuota, tbDailyRaidStatus, tbOptimizeEventPicker, tbStartDailyBloc, tbStartDailyCandy, tbStartDailyRaid, tbTickDailyQueue,
     tbTickLegendQueue, tbSchedStatusOf, tbHandoffStop, tbTickScheduler, tbEnsureRedGyaradosRunning, tbTickRedGyarados, tbFinishRedGyarados,
