@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.35",
-  "updatedAt": "2026-12-29T11:59:17.656Z",
-  "note": "v1.20.9-lite.35: add clear-queue buttons for all 4 queues, overwrite import & dual-type gem filter on Elite Mine Radar, and toggle remove on mine rows",
+  "version": "1.20.9-lite.36",
+  "updatedAt": "2026-12-29T14:12:16.098Z",
+  "note": "v36：修复精英矿脉雷达与选队弹窗胜率不一致（移除legendBoss全局state.legBoss跨首领污染、过滤noElite与wb伪精英关、接入代欧奇希斯周轮换形态与120场无偏复验、对齐eliteGem主副属性掉落）",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
