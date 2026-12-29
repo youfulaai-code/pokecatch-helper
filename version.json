@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.32",
-  "updatedAt": "2026-12-29T04:51:02.984Z",
-  "note": "v1.20.9-lite.32: fix friend lent pokemon (f:...) lookup, sb shiny-dex bonus and taste blocks in pickRosterCands/whatIf",
+  "version": "1.20.9-lite.33",
+  "updatedAt": "2026-12-29T06:37:00.477Z",
+  "note": "v1.20.9-lite.33: align legend battle engine with live game (dynamic 6/aliveN rage, Bo() single-target full damage, Chroma sb=15, confusion & Chinese chroma picker detection)",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
