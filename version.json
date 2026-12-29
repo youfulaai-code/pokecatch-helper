@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.33",
-  "updatedAt": "2026-12-29T06:37:00.477Z",
-  "note": "v1.20.9-lite.33: align legend battle engine with live game (dynamic 6/aliveN rage, Bo() single-target full damage, Chroma sb=15, confusion & Chinese chroma picker detection)",
+  "version": "1.20.9-lite.34",
+  "updatedAt": "2026-12-29T09:33:15.801Z",
+  "note": "v1.20.9-lite.34: auto-optimize & legally apply 6-mon teams for every Elite Legend & Elite League mine on queue entry (fixes stale 4-legend 3/6 bug, clears stale conflicting slots, anti-fold & PC-tab reset)",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
