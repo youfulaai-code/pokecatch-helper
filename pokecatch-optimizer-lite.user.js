@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.32
-// @description  精简稳定全能版 v32：修复「选中阵容测算」与「升阶/方块收益」在带入好友借宠（f:...）时将其误判为“已不在电脑里”并按5人少算的缺陷，完整读取好友借宠的真实等阶、闪光图鉴加成（sb）与能量方块口味；含周二传说超级团战 weatherDamage 修复与 v0.6.35 兼容。
+// @version      1.20.9-lite.33
+// @description  精简稳定全能版 v33：深度校准神兽/精英/周二传说超级团战战斗引擎至 100% 对齐真实游戏源码（动态 6/存活人数 涨怒气、Boss 自身回合单体满额打击 Bo()、异色 Boss 真实 +15% 闪图六维 sb=15、混乱独立结算与中文异色选队弹窗识别）；含好友借宠测算与 v0.6.35 兼容。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.32';
+  const SCRIPT_VER = '1.20.9-lite.33';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -4209,8 +4209,14 @@
     const sp = data.species[zone.id];
     if (!sp) return null;
     const level = zone.level || 100;
-    const rank = tier ? Math.min(cfg.UNDERGROUND?.RANK_MAX ?? 5, Math.max(0, Math.floor(+tier))) : 0;
-    const mon = { id: zone.id, level, types: sp.types, ...(!zone.mch ? { noHpBoost: true } : {}), ...(rank ? { rank } : {}), ...(zone.shiny ? { shiny: true } : {}) };
+    const E = cfg.ELITE || {};
+    const chroma = tier === 6;                       // the ✦ row: same shape, tier 6 in the game's log
+    const effTier = chroma ? 5 : tier;
+    const rank = effTier ? Math.min(cfg.UNDERGROUND?.RANK_MAX ?? 5, Math.max(0, Math.floor(+effTier))) : 0;
+    const chromaSb = chroma ? Math.round((E.CHROMA?.STAT ?? 0.15) * 100) : null;
+    const mon = { id: zone.id, level, types: sp.types, ...(!zone.mch ? { noHpBoost: true } : {}),
+      ...(rank ? { rank } : {}), ...((zone.shiny || chroma) ? { shiny: true } : {}),
+      ...(chromaSb != null ? { sb: chromaSb, owned: false } : {}) };
     const maxHp = eng.maxHp(mon);
     const rankStat = cfg.RANK_STAT ?? 1, rankMax = cfg.UNDERGROUND?.RANK_MAX ?? 5;
     const aura = team.length
@@ -4218,9 +4224,6 @@
           Math.min(c.proj.level, cfg.MAX_LEVEL) / cfg.MAX_LEVEL * Math.pow(rankStat, Math.min(rankMax, Math.floor(c.proj.rank || c.mon?.rank || 0)))))
         , 0) / team.length, cfg.LEGEND_ZONE?.AURA || 1)
       : 1;
-    const E = cfg.ELITE || {};
-    const chroma = tier === 6;                       // the ✦ row: same shape, tier 6 in the game's log
-    const effTier = chroma ? 5 : tier;
     const eliteHp = effTier ? (E.HP?.[effTier] ?? 1) : 1;
     const elitePower = effTier ? (E.POWER?.[effTier] ?? 1) : 1;
     const adjOf = (tbl, ids) => { for (const i of ids) { const r = tbl && tbl[i]; if (r) return r; } return null; };
@@ -4310,9 +4313,10 @@
       if (!prev || effPow > prev.effPow) aoePoolMap.set(sig, { key, type: mv.type, cat: mv.cat, power, acc, effPow });
     }
     const aoePool = [...aoePoolMap.values()];
+    const confSelfDmg = Math.max(1, Math.floor((2 * level / 5 + 2) * 40 * (bossSt?.atk || 1) / Math.max(1, bossSt?.def || 1) / 50 + 2));
     return {
       zone, mon, types: sp.types, level, maxHp, hp, resist, powerKnob, damageTo, rawHit,
-      wxOf, wxKey, statMul, spe: bossSt?.spe ?? 100, mainBiasCat, aoePool, aura
+      wxOf, wxKey, statMul, spe: bossSt?.spe ?? 100, mainBiasCat, aoePool, aura, confSelfDmg
     };
   }
   const bossHurt = (cfg, tier) => { const t = tier === 6 ? 5 : tier; return t ? (cfg.ELITE?.HURT?.[t] ?? cfg.BOSS_STATUS?.HURT ?? 60) : (cfg.BOSS_STATUS?.HURT ?? 60); };
@@ -4342,9 +4346,9 @@
     if (sm && sm.status in canLand) canLand[sm.status] += smRate * sm.chance / 100;
     const secRaw = atk && data.statusMoves?.[atk.key];
     let sec = null;
-    if (secRaw && secRaw[0] in canLand && canStatus(boss.mon, secRaw[0])) {
+    if (secRaw && (secRaw[0] in canLand || secRaw[0] === 'confusion') && canStatus(boss.mon, secRaw[0])) {
       const ch = Math.min(secRaw[1], statusCap(atk.key));
-      canLand[secRaw[0]] += (1 - smRate) * (atk.acc / 100) * ch / 100;
+      if (secRaw[0] in canLand) canLand[secRaw[0]] += (1 - smRate) * (atk.acc / 100) * ch / 100;
       sec = { status: secRaw[0], chance: ch * res };
     }
     for (const k of Object.keys(canLand)) canLand[k] = Math.min(1, canLand[k] * res);
@@ -4357,7 +4361,7 @@
       burnUp: expect(canLand.burn, dotTurns),
       paraP: expect(canLand.paralysis, cfg.STATUS_FX?.PARA_TURNS ?? 3),
       lockP: expect(canLand.sleep + canLand.freeze, 1.5),
-      sm: sm && sm.status in canLand ? { status: sm.status, acc: sm.chance * res } : null,
+      sm: sm && (sm.status in canLand || sm.status === 'confusion') ? { status: sm.status, acc: sm.chance * res } : null,
       sec,
     };
   }
@@ -4481,7 +4485,10 @@
     let aliveN = mLen;
     const tick = Math.max(1, Math.floor(boss.hp / bossHurt(cfg, tier)));
     const rageMax = cfg.LEGEND_ZONE?.RAGE ?? 8;
-    const rageStep = (cfg.LEGEND_ZONE?.RAGE_TEAM !== false) ? ((cfg.TEAM_SIZE ?? 6) / mLen) : 1;
+    const rageTeam = cfg.LEGEND_ZONE?.RAGE_TEAM !== false;
+    const teamSize = cfg.TEAM_SIZE ?? 6;
+    const confSelfHit = cfg.CONFUSION_SELF_HIT ?? .33;
+    const confSelfDmg = boss.confSelfDmg || 80;
     const statusMoveChance = cfg.STATUS_MOVE_CHANCE ?? .3;
     const dotTurns = bs.DOT_TURNS ?? 4;
     const defaultParaTurns = cfg.STATUS_FX?.PARA_TURNS ?? 3;
@@ -4496,16 +4503,19 @@
     const srStep = cfg.STATUS_RESIST?.STEP ?? .6;
     const srFloor = cfg.STATUS_RESIST?.FLOOR ?? .25;
     const mhOdds = cfg.MULTI_HIT_ODDS || [0.35, 0.35, 0.15, 0.15];
-    const pool = boss.aoePool;
-    const poolLen = pool ? pool.length : 0;
     const orderIdx = new Int8Array(mLen + 1); // -1 = boss, >=0 = prep index
     const orderKey = new Float64Array(mLen + 1);
     let bossHp = boss.hp, rounds = 0, rage = 0;
-    let bStatus = null, bBit = 0, bLost = 0, bSleep = 0, bStCap = 99, bLockCd = 0;
+    let bStatus = null, bConf = 0, bBit = 0, bLost = 0, bSleep = 0, bStCap = 99, bLockCd = 0;
     let srHits = 0; // shared STATUS_RESIST counter on boss (sleep/freeze/paralysis)
     let bPityMiss = false;
     const clearLock = () => { bStatus = null; bBit = 0; bLost = 0; bSleep = 0; bStCap = 99; bLockCd = lockCdSet; };
     const tryInflictBoss = (stName, chance100) => {
+      if (stName === 'confusion') {
+        if (bConf > 0 || rnd() * 100 >= chance100) return false;
+        bConf = 2 + Math.floor(rnd() * 4);
+        return true;
+      }
       if (bStatus) return false;
       const isLock = stName === 'sleep' || stName === 'freeze';
       if (isLock && bLockCd > 0) return false;
@@ -4614,53 +4624,40 @@
             bBit++;
             if (rnd() < fullParaChance) skip = true;
           }
-          if (!skip) {
-            const n = aliveN;
-            if (poolLen > 0) {
-              let bestMi = 0, bestSum = -1;
-              for (let mi = 0; mi < poolLen; mi++) {
-                const pm = pool[mi];
-                const mul = boss.statMul(pm.cat, bStatus) * (pm.acc / 100);
-                let s = 0;
-                for (let i = 0; i < n; i++) s += prep[activeIdx[i]].aoeByMv[mi];
-                if (s * mul > bestSum) { bestSum = s * mul; bestMi = mi; }
-              }
-              const bm = pool[bestMi];
-              const mult = boss.statMul(bm.cat, bStatus);
-              for (let i = aliveN - 1; i >= 0; i--) {
-                const si = activeIdx[i];
-                const raw = prep[si].aoeByMv[bestMi];
-                if (raw <= 0) continue;
-                const d = rollOne((raw / n) * mult, bm.acc, true, 0);
-                hpArr[si] -= d;
-                if (hpArr[si] <= 0) removeAliveAt(i);
-              }
-            } else {
-              for (let i = aliveN - 1; i >= 0; i--) {
-                const si = activeIdx[i];
-                const p = prep[si];
-                const mult = boss.statMul(p.aoeCat, bStatus);
-                const d = rollOne((p.aoeRaw / n) * mult, p.aoeAcc, true, 0);
-                hpArr[si] -= d;
-                if (hpArr[si] <= 0) removeAliveAt(i);
-              }
-            }
+          if (!skip && bConf > 0) {
+            if (--bConf <= 0) bConf = 0;
+            else if (rnd() < confSelfHit) { bossHp -= confSelfDmg; skip = true; }
+          }
+          if (!skip && bossHp > 0 && aliveN > 0) {
+            // v1.20.9-lite.33：精确对齐真实游戏 Bo(S, ka, W(ua), false) —— LegendZone/Boss 自身回合为随机单体满额打击（非 1/n 摊派）
+            const pos = Math.floor(rnd() * aliveN);
+            const si = activeIdx[pos];
+            const p = prep[si];
+            const mult = boss.statMul(p.aoeCat, bStatus);
+            const d = rollOne(p.aoeRaw * mult, p.aoeAcc, true, 0);
+            hpArr[si] -= d;
+            if (hpArr[si] <= 0) removeAliveAt(pos);
           }
           // 回合末异常结算（对齐 Mo()）
-          if (bStatus === 'poison' || bStatus === 'burn') {
-            bossHp -= tick;
-            bBit++;
-            if (bBit >= dotTurns) { bStatus = null; bBit = 0; }
-          } else if (bStatus === 'paralysis') {
-            const pCap = bStCap < 99 ? bStCap : defaultParaTurns;
-            if (bBit >= pCap) { bStatus = null; bBit = 0; bStCap = 99; }
+          if (bossHp > 0) {
+            if (bStatus === 'poison' || bStatus === 'burn') {
+              bossHp -= tick;
+              bBit++;
+              if (bBit >= dotTurns) { bStatus = null; bBit = 0; }
+            } else if (bStatus === 'paralysis') {
+              const pCap = bStCap < 99 ? bStCap : defaultParaTurns;
+              if (bBit >= pCap) { bStatus = null; bBit = 0; bStCap = 99; }
+            }
           }
         } else {
           if (hpArr[who] <= 0) continue;
           const p = prep[who];
           let hitBoss = false;
           const sm = p.plan.sm;
-          if (!bStatus && sm && !(bLockCd > 0 && (sm.status === 'sleep' || sm.status === 'freeze')) && rnd() < statusMoveChance) {
+          const canSm = sm && (sm.status === 'confusion'
+            ? bConf <= 0
+            : (!bStatus && !(bLockCd > 0 && (sm.status === 'sleep' || sm.status === 'freeze'))));
+          if (canSm && rnd() < statusMoveChance) {
             tryInflictBoss(sm.status, sm.acc);
           } else if (p.atkRaw > 0) {
             const d = rollAllyAtk(p, who);
@@ -4669,14 +4666,15 @@
               hitBoss = true;
               if (bStatus === 'freeze' && p.atkType === 'fire') clearLock();
               const sec = p.plan.sec;
-              if (!bStatus && sec) tryInflictBoss(sec.status, sec.chance);
+              if (sec && (sec.status === 'confusion' ? bConf <= 0 : !bStatus)) tryInflictBoss(sec.status, sec.chance);
             }
           }
           if (bossHp <= 0 || aliveN <= 0) break;
-          // 真实 wr()：睡眠/冰冻跳过怒气和反击；麻痹 20% 概率封反击；RAGE_TEAM 按 6/人数 涨怒气
+          // 真实 Lr()：睡眠/冰冻跳过怒气和反击；麻痹 20% 概率封反击；RAGE_TEAM 动态按 6/当前存活人数 涨怒气！
           if (hitBoss && bStatus !== 'sleep' && bStatus !== 'freeze') {
             if (!(bStatus === 'paralysis' && rnd() < paraBlock)) {
-              rage = Math.min(rageMax, rage + rageStep);
+              const dynStep = rageTeam ? (teamSize / Math.max(1, Math.min(teamSize, aliveN))) : 1;
+              rage = Math.min(rageMax, rage + dynStep);
               if (rage >= rageMax - 1e-9) {
                 rage = 0;
                 for (let i = aliveN - 1; i >= 0; i--) {
@@ -7489,8 +7487,9 @@
     }
     return null;
   }
-  function eliteTier(txt) {
-    if (/(?:[eé]lite|精英)\s*[✦✧]|[✦✧]\s*(?:[eé]lite|精英)/i.test(txt)) return 6;
+  function eliteTier(txt, headEl) {
+    if (/(?:[eé]lite|精英)\s*[✦✧]|[✦✧]\s*(?:[eé]lite|精英)|异色|闪光|chromatique|\bchroma\b/i.test(txt)) return 6;
+    if (headEl?.querySelector('h2 .shiny-mk, h2 .mon-sh, h2 img[src*="sparkle"]')) return 6;
     const m = txt.match(/(?:elite|élite|精英)\s*([IVX]+|\d+)\b/i);
     if (!m) return 0;
     const roman = { I: 1, V: 5, X: 10 };
@@ -7511,7 +7510,7 @@
     const zone = state.legends.zones.find(z => z.id === id)
       || (state.legends.megas || []).find(z => z.id === id);
     if (zone) {
-      let tier = eliteTier(txt);
+      let tier = eliteTier(txt, headEl);
       const mcap = !!(zone.mega && tier === 0);
       if (mcap) tier = 1; // 源码实锤：周二传说 Mega「捕获(w=7)」按 elite:1 (Rank 1 + 传说 1/1) 计算
       const forceLegCap = !!(tier || zone.mega || headEl.querySelector('.evt-legends'));
