@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.34
-// @description  精简稳定全能版 v34：修复「精英可打矿脉雷达 / 精英接力队列」进场不自动优化配队、直接沿用旧 4 神兽普通队导致只上 3/6 人的缺陷；现全自动针对每个精英神兽与精英联盟按 v33 校准引擎算出 6 人合法最优队、先清冲突槽位再精准拖入上阵（防反复折叠、防借宠标签页干扰）。
+// @version      1.20.9-lite.35
+// @description  精简稳定全能版 v35：补齐精英接力/传说抓宠/超级石/练级四大队列「🧹 清空队列」按钮；精英矿脉雷达「⚡ 覆盖入队」改为直接覆盖当前队列，新增按传说宝石属性筛选（完整识别双属性掉落，方便定向刷火/飞行喂凤王等），且单条矿脉支持点击切换入队/移出。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.34';
+  const SCRIPT_VER = '1.20.9-lite.35';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -8206,7 +8206,8 @@
     tbEliteMines: null,
     tbEliteMinesBusy: false,
     tbEliteMinesProg: '',
-    tbEliteMinesFilter: '5',
+    tbEliteMinesFilter: '30',
+    tbEliteMinesType: 'all',
     optGoal: (() => { try { const v = localStorage.getItem('pcopt-opt-goal'); return (v === 'win' || v === 'speed') ? v : 'smart'; } catch { return 'smart'; } })(),
     tbAutoBerryRazz: (() => { try { return localStorage.getItem('pcopt-berry-razz') === '1'; } catch { return false; } })(),
     tbAutoBerryPinap: (() => { try { return localStorage.getItem('pcopt-berry-pinap') === '1'; } catch { return false; } })(),
@@ -15070,7 +15071,7 @@
             key: tg.key, kind: 'L', id: tg.id, tier: tg.tier,
             name: capText(tg.id) + '联盟 ' + (ELITE_ROMAN[tg.tier] || tg.tier),
             winRate: Math.max(0, bestR), rounds: null,
-            isGem: true, gemType: 'any',
+            isGem: true, gemType: 'any', gemTypes: ['any'],
             reward: isFrame ? '自选传说宝石 + 边框' : '自选传说宝石',
             team: bestT,
             uids: bestT.map(c => String(c.mon.uid)),
@@ -15093,8 +15094,9 @@
             }
           }
           const sp = data.species[z.id];
-          const gType = sp?.types?.[0] || '';
-          const gZh = (typeof ZH_TYPES !== 'undefined' && ZH_TYPES[gType]) || gType;
+          const gTypes = [...new Set(sp?.types || [])];
+          const gType = gTypes[0] || '';
+          const gZh = gTypes.map(t => (typeof ZH_TYPES !== 'undefined' && ZH_TYPES[t]) || t).join('/');
           const spItem = itemRewardFor(z.id, tg.tier);
           const isGem = !spItem && tg.tier < 5;
           const reward = spItem ? ('专属道具·' + spItem) : (tg.tier === 5 ? '专属边框(开闪光试炼)' : (gZh + '传说宝石'));
@@ -15103,7 +15105,7 @@
             name: displayName(z.id) + ' ' + (ELITE_ROMAN[tg.tier] || tg.tier),
             winRate: crn.winRate || 0,
             rounds: crn.winRate > 0 ? Math.round(crn.avgWinRounds || 0) : null,
-            isGem, gemType: gType, reward,
+            isGem, gemType: gType, gemTypes: gTypes, reward,
             team: bestT,
             uids: bestT.map(c => String(c.mon.uid)),
             teamNames: bestT.map(c => displayName(c.species.id) + (c.mon.shiny ? '✨' : '') + (c.mon.rank ? 'R' + c.mon.rank : '')),
@@ -16879,7 +16881,8 @@
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap">
             <button class="btn small ${state.tbMegaStoneRunning ? '' : 'ghost'}" data-tb="mstoggle">${state.tbMegaStoneRunning ? '⏹ 停止野生接力' : '▶ 启动野生接力'}</button>
-            <button class="btn small ghost" data-tb="msaddall" title="将全部未齐的野生/定点超级石批量加入自动接力队列">+ 全部野生入队</button>
+            <button class="btn small ghost" data-tb="msaddall" title="用全部未齐的野生/定点超级石覆盖当前队列">⚡ 全部野生覆盖入队</button>
+            <button class="btn small ghost" data-tb="msclear" ${state.tbMegaStoneQueue.length ? '' : 'disabled'} title="清空超级石接力队列">🧹 清空</button>
           </div>
         </div>
         <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">${msQHtml}</div>
@@ -17351,6 +17354,7 @@
             <div class="pcopt-row" style="gap:6px;flex-wrap:wrap">
               <select data-tb="trsel" style="padding:2px 6px;border-radius:4px;max-width:200px">${trOpts || '<option value="">箱内无未满级候选</option>'}</select>
               <button class="btn small ghost" data-tb="tradd">+ 排替补</button>
+              <button class="btn small ghost" data-tb="trclear" ${state.tbTrainQueue.length ? '' : 'disabled'}>🧹 清空</button>
             </div>
             <div style="display:flex;gap:5px;flex-wrap:wrap">${trQHtml}</div>
           </div>
@@ -17423,25 +17427,35 @@
               <select data-tb="elsel" style="padding:2px 6px;border-radius:4px;max-width:220px">${elOpts || '<option value="">无未满5阶精英目标</option>'}</select>
               <button class="btn small ghost" data-tb="eladd">+ 入队</button>
               <button class="btn small" data-tb="eltoggle">${state.tbEliteRunning ? '⏹ 停止接力' : '▶ 启动接力'}</button>
-              <button class="btn small ghost" data-tb="el-r5" title="一键导入焰白 R3→R5 省宝石路线">🔥 导入R5路线</button>
+              <button class="btn small ghost" data-tb="elclear" ${state.tbEliteQueue.length ? '' : 'disabled'} title="一键清空上方精英接力队列并停止接力">🧹 清空队列(${state.tbEliteQueue.length})</button>
+              <button class="btn small ghost" data-tb="el-r5" title="用焰白 R3→R5 省宝石路线覆盖当前队列">🔥 覆盖R5路线</button>
             </div>
             <div style="display:flex;gap:5px;flex-wrap:wrap">${elQHtml}</div>
           </div>
           ${(() => {
             const mData = state.tbEliteMines;
-            const flt = state.tbEliteMinesFilter || '5';
+            const flt = state.tbEliteMinesFilter || '30';
+            const tFlt = state.tbEliteMinesType || 'all';
             const minWr = flt === '30' ? 0.3 : (flt === '5' ? 0.05 : -1);
             const allRows = mData?.rows || [];
-            const shown = allRows.filter(r => r.winRate >= minWr);
+            const matchType = r => {
+              if (tFlt === 'all') return true;
+              if (r.gemType === 'any') return true;
+              const ts = r.gemTypes || (r.gemType ? [r.gemType] : []);
+              return r.isGem && ts.includes(tFlt);
+            };
+            const shown = allRows.filter(r => r.winRate >= minWr && matchType(r));
             const solidN = allRows.filter(r => r.winRate >= 0.3).length;
             const grindN = allRows.filter(r => r.winRate >= 0.05 && r.winRate < 0.3).length;
             const gemN = allRows.filter(r => r.winRate >= 0.05 && r.isGem).length;
+            const typeOpts = ['all', 'fire', 'flying', 'psychic', 'steel', 'dragon', 'dark', 'water', 'ground', 'electric', 'ice', 'fighting', 'fairy', 'ghost', 'rock', 'grass', 'bug', 'normal']
+              .map(t => `<option value="${t}"${tFlt === t ? ' selected' : ''}>${t === 'all' ? '全部宝石属性' : ((typeof ZH_TYPES !== 'undefined' && ZH_TYPES[t]) || t) + '系宝石'}</option>`).join('');
             const sumLine = mData
-              ? `<div class="pcopt-mut" style="font-size:11.5px;margin-top:3px">已扫 ${mData.total} 关（${(mData.ms / 1000).toFixed(1)}s）：<b style="color:#4ade80">稳过(≥30%) ${solidN} 关</b> · <b style="color:#facc15">可凹(5~29%) ${grindN} 关</b> · 可领传说宝石 <b>${gemN}</b> 颗</div>`
-              : '<div class="pcopt-mut" style="font-size:11.5px;margin-top:3px">一键扫描你当前 Box 在全图未通精英神兽 & 精英联盟中的真实胜率，直接找现成可领的传说宝石。</div>';
+              ? `<div class="pcopt-mut" style="font-size:11.5px;margin-top:3px">已扫 ${mData.total} 关（${(mData.ms / 1000).toFixed(1)}s）：<b style="color:#4ade80">稳过(≥30%) ${solidN} 关</b> · <b style="color:#facc15">可凹(5~29%) ${grindN} 关</b> · 可领传说宝石 <b>${gemN}</b> 颗${tFlt !== 'all' ? ` · 当前筛选命中 <b>${shown.length}</b> 关` : ''}</div>`
+              : '<div class="pcopt-mut" style="font-size:11.5px;margin-top:3px">一键扫描你当前 Box 在全图未通精英神兽 & 精英联盟中的真实胜率，直接按宝石属性筛选并覆盖入队。</div>';
             const listHtml = mData
               ? (shown.length
-                  ? '<div style="max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:4px;margin-top:5px">' + shown.slice(0, 45).map(r => {
+                  ? '<div style="max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:4px;margin-top:5px">' + shown.slice(0, 50).map(r => {
                       const pct = Math.round(r.winRate * 100);
                       const col = r.winRate >= 0.5 ? '#4ade80' : (r.winRate >= 0.2 ? '#facc15' : (r.winRate >= 0.05 ? '#fb923c' : '#94a3b8'));
                       const inQ = state.tbEliteQueue.includes(r.key);
@@ -17452,10 +17466,10 @@
                           <span style="font-weight:600;white-space:nowrap">${esc(r.name)}</span>
                           <span class="pcopt-mut" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.isGem ? '💎 ' : ''}${esc(r.reward)}${r.rounds ? ' · ' + r.rounds + '回' : ''}</span>
                         </span>
-                        <button class="btn small ${inQ ? 'ghost' : ''}" data-tb-mine-add="${esc(r.key)}" ${inQ ? 'disabled' : ''} style="padding:1px 6px;font-size:11px;white-space:nowrap">${inQ ? '✓ 已在队列' : '+ 入队'}</button>
+                        <button class="btn small ${inQ ? 'ghost' : ''}" data-tb-mine-add="${esc(r.key)}" title="${inQ ? '点击移出队列' : '加入队列'}" style="padding:1px 6px;font-size:11px;white-space:nowrap">${inQ ? '✓ 移出' : '+ 入队'}</button>
                       </div>`;
                     }).join('') + '</div>'
-                  : '<div class="pcopt-mut" style="font-size:11.5px;margin-top:4px">当前筛选下没有命中目标（可切换「全部未满」查看）</div>')
+                  : '<div class="pcopt-mut" style="font-size:11.5px;margin-top:4px">当前筛选下没有命中目标（可放宽胜率或切回「全部宝石属性」）</div>')
               : '';
             return `<div class="pcopt-tb-card">
               <div class="pcopt-tb-h">
@@ -17465,11 +17479,12 @@
               <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
                 <button class="btn small" data-tb="el-scan" ${state.tbEliteMinesBusy ? 'disabled' : ''}>${state.tbEliteMinesBusy ? '扫描中…' : '🔍 扫全图矿脉'}</button>
                 <select data-tb="el-scan-filter" style="padding:2px 6px;border-radius:4px;font-size:12px">
-                  <option value="5"${flt === '5' ? ' selected' : ''}>可打 (≥5%)</option>
                   <option value="30"${flt === '30' ? ' selected' : ''}>稳过优先 (≥30%)</option>
+                  <option value="5"${flt === '5' ? ' selected' : ''}>可打 (≥5%)</option>
                   <option value="0"${flt === '0' ? ' selected' : ''}>全部未满</option>
                 </select>
-                <button class="btn small ghost" data-tb="el-scan-addall" ${solidN > 0 && !state.tbEliteMinesBusy ? '' : 'disabled'} title="将所有胜率 ≥30% 的未通精英一键加入上方精英接力队列">⚡ 稳过(${solidN})一键入队</button>
+                <select data-tb="el-scan-type" style="padding:2px 6px;border-radius:4px;font-size:12px">${typeOpts}</select>
+                <button class="btn small ghost" data-tb="el-scan-addall" ${shown.length > 0 && !state.tbEliteMinesBusy ? '' : 'disabled'} title="直接用当前筛选命中的 ${shown.length} 个矿脉覆盖替换上方精英接力队列">⚡ 覆盖入队(${shown.length})</button>
               </div>
               ${sumLine}
               ${listHtml}
@@ -17481,6 +17496,7 @@
               <select data-tb="qsel" style="padding:2px 6px;border-radius:4px">${addOpts || '<option value="">全部定点已捕获</option>'}</select>
               <button class="btn small ghost" data-tb="qadd">+ 入队</button>
               <button class="btn small" data-tb="qtoggle">${state.tbLegRunning ? '⏹ 停止队列' : '▶ 启动队列'}</button>
+              <button class="btn small ghost" data-tb="qclear" ${state.tbLegQueue.length ? '' : 'disabled'}>🧹 清空(${state.tbLegQueue.length})</button>
               <button class="btn small ghost" data-tb="qopt">✨ 测算队首</button>
               <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;cursor:pointer" title="每次进传说洞窟前自动按该 Boss 算出高胜率且回合最少的 6 人最优队并替换"><input type="checkbox" data-tb="leg-auto-opt" ${state.tbLegAutoOpt ? 'checked' : ''}> 进洞自动优配(稳速6人)</label>
               <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;cursor:pointer"><input type="checkbox" data-tb="leg-beep" ${state.tbLegBeep ? 'checked' : ''}> 提示音</label>
@@ -17594,7 +17610,7 @@
       state.tbDailyAuto, state.tbDailyBloc, state.tbDailyCandy, state.tbDailyRaid, state.tbDailyActive?.kind, blocQ.done, candyQ.done, raidSt.drawn, raidSt.done, raidSt.pity,
       state.tbAutoBerryRazz, state.tbAutoBerryPinap, state.tbAutoBerryLansat, state.tbAutoBerryStarf, state.tbAutoBerryRowap, state.tbAutoBerryPomeg, state.tbBerryMinStock,
       (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key,
-      state.tbEliteMinesBusy, state.tbEliteMinesProg, state.tbEliteMines?.at, state.tbEliteMinesFilter,
+      state.tbEliteMinesBusy, state.tbEliteMinesProg, state.tbEliteMines?.at, state.tbEliteMinesFilter, state.tbEliteMinesType,
       state.tbAutoTrainSwap, state.tbTrainQueue.join(','),
       state.tbMegaStopMode, state.tbMegaRaidAuto, (state.tbMegaRaidFilter || []).join(','), state.tbMegaStoneRunning, state.tbMegaStoneQueue.join(','), state.tbMegaStoneCur,
       state.tbLegAutoOpt, state.tbLegBeep, state.tbOnlyNow, state.tbNote, state.tbLock, state.busy,
@@ -17932,12 +17948,20 @@
       bindCb('mraid-auto', 'tbMegaRaidAuto', 'pcopt-mraid-auto', v => { if (v) tbAddLog('🔥 已开启天气超级团战自动巡逻'); });
       const bMsAll = el.querySelector('[data-tb="msaddall"]');
       if (bMsAll) bMsAll.onclick = () => {
-        let added = 0;
-        for (const r of wildSpotRows) {
-          if (!state.tbMegaStoneQueue.includes(r.key)) { state.tbMegaStoneQueue.push(r.key); added++; }
-        }
+        const next = wildSpotRows.map(r => r.key);
+        state.tbMegaStoneQueue = next;
         tbSaveMegaStoneQueue();
-        tbAddLog('💎 已批量入队 ' + added + ' 颗野生/定点超级石');
+        tbAddLog('⚡ 已用 ' + next.length + ' 颗野生/定点超级石覆盖队列');
+        refreshUi();
+      };
+      const bMsClear = el.querySelector('[data-tb="msclear"]');
+      if (bMsClear) bMsClear.onclick = () => {
+        state.tbMegaStoneQueue = [];
+        if (state.tbMegaStoneRunning) { state.tbMegaStoneRunning = false; if (state.loop?.running) state.loop.stop('已清空超级石队列'); }
+        state.tbMegaStoneCur = '';
+        tbSaveMegaStoneQueue();
+        tbAddLog('🧹 已清空野生/定点超级石队列');
+        tbUpdateTabTitle(readSave());
         refreshUi();
       };
       el.querySelectorAll('[data-tb-msdel]').forEach(a => a.onclick = e => {
@@ -17989,19 +18013,30 @@
         tbUpdateTabTitle(readSave());
         refreshUi();
       };
+      const bElClear = el.querySelector('[data-tb="elclear"]');
+      if (bElClear) bElClear.onclick = () => {
+        state.tbEliteQueue = [];
+        state.tbEliteRunning = false; state.tbEliteActive = null; state.tbEliteOutSince = 0; state.tbEliteSkipUntil = {};
+        tbSaveEliteQueue();
+        tbAddLog('🧹 已清空精英首通接力队列');
+        tbUpdateTabTitle(readSave());
+        refreshUi();
+      };
       const bElR5 = el.querySelector('[data-tb="el-r5"]');
       if (bElR5) bElR5.onclick = () => {
         const curSave = readSave();
         const r5 = ['Z:144', 'Z:378', 'L:kanto', 'Z:64602', 'Z:384', 'L:hoenn', 'L:johto', 'L:kalos'];
-        let added = 0;
+        const next = [];
         for (const k of r5) {
           const it = tbParseEliteKey(k);
-          if (!it || state.tbEliteQueue.includes(k)) continue;
+          if (!it) continue;
           if (it.kind === 'Z' && !tbIsCaught(curSave, it.id)) continue;
-          if (tbEliteCleared(curSave, it) < 5) { state.tbEliteQueue.push(k); added++; }
+          if (tbEliteCleared(curSave, it) < 5) next.push(k);
         }
+        state.tbEliteQueue = next;
+        state.tbEliteActive = null; state.tbEliteOutSince = 0; state.tbEliteSkipUntil = {};
         tbSaveEliteQueue();
-        tbAddLog('🔥 已导入 ' + added + ' 个焰白 R5 推荐精英目标');
+        tbAddLog('🔥 已用 ' + next.length + ' 个焰白 R5 推荐目标覆盖精英队列');
         refreshUi();
       };
       // 精英可打矿脉雷达事件
@@ -18009,24 +18044,42 @@
       if (bElScan) bElScan.onclick = () => { scanEliteMines(); };
       const sElFlt = el.querySelector('[data-tb="el-scan-filter"]');
       if (sElFlt) sElFlt.onchange = () => { state.tbEliteMinesFilter = sElFlt.value; refreshUi(); };
+      const sElType = el.querySelector('[data-tb="el-scan-type"]');
+      if (sElType) sElType.onchange = () => { state.tbEliteMinesType = sElType.value; refreshUi(); };
       const bElAddAll = el.querySelector('[data-tb="el-scan-addall"]');
       if (bElAddAll) bElAddAll.onclick = () => {
-        const rows = (state.tbEliteMines?.rows || []).filter(r => r.winRate >= 0.3);
-        let added = 0;
-        for (const r of rows) {
-          if (!state.tbEliteQueue.includes(r.key)) { state.tbEliteQueue.push(r.key); added++; }
-        }
+        const flt = state.tbEliteMinesFilter || '30';
+        const tFlt = state.tbEliteMinesType || 'all';
+        const minWr = flt === '30' ? 0.3 : (flt === '5' ? 0.05 : -1);
+        const rows = (state.tbEliteMines?.rows || []).filter(r => {
+          if (r.winRate < minWr) return false;
+          if (tFlt === 'all' || r.gemType === 'any') return true;
+          const ts = r.gemTypes || (r.gemType ? [r.gemType] : []);
+          return r.isGem && ts.includes(tFlt);
+        });
+        const next = [];
+        for (const r of rows) if (!next.includes(r.key)) next.push(r.key);
+        state.tbEliteQueue = next;
+        state.tbEliteActive = null; state.tbEliteOutSince = 0; state.tbEliteSkipUntil = {};
         tbSaveEliteQueue();
-        tbAddLog('⚡ 已将 ' + added + ' 个稳过精英矿脉加入精英接力队列');
+        const tLabel = tFlt === 'all' ? '' : (((typeof ZH_TYPES !== 'undefined' && ZH_TYPES[tFlt]) || tFlt) + '系');
+        tbAddLog('⚡ 已用 ' + next.length + ' 个' + tLabel + '精英矿脉覆盖当前队列');
         refreshUi();
       };
       el.querySelectorAll('[data-tb-mine-add]').forEach(btn => btn.onclick = () => {
         const k = btn.dataset.tbMineAdd;
-        if (k && !state.tbEliteQueue.includes(k)) {
-          state.tbEliteQueue.push(k); tbSaveEliteQueue();
+        if (!k) return;
+        if (state.tbEliteQueue.includes(k)) {
+          state.tbEliteQueue = state.tbEliteQueue.filter(x => x !== k);
+          if (state.tbEliteActive?.key === k) state.tbEliteActive = null;
+          tbSaveEliteQueue();
+          tbAddLog('已移出队列：' + tbEliteTargetLabel(readSave(), k));
+        } else {
+          state.tbEliteQueue.push(k);
+          tbSaveEliteQueue();
           tbAddLog('💎 矿脉入队：' + tbEliteTargetLabel(readSave(), k));
-          refreshUi();
         }
+        refreshUi();
       });
       // 练级替补队列事件
       const bTrAdd = el.querySelector('[data-tb="tradd"]');
@@ -18039,6 +18092,12 @@
           refreshUi();
         }
       };
+      const bTrClear = el.querySelector('[data-tb="trclear"]');
+      if (bTrClear) bTrClear.onclick = () => {
+        state.tbTrainQueue = []; tbSaveTrainQueue();
+        tbAddLog('🧹 已清空练级替补队列');
+        refreshUi();
+      };
       el.querySelectorAll('[data-tb-trdel]').forEach(a => a.onclick = e => {
         e.preventDefault();
         const u = a.dataset.tbTrdel;
@@ -18050,6 +18109,16 @@
       if (bQadd) bQadd.onclick = () => {
         const sel = el.querySelector('[data-tb="qsel"]'), id = +(sel?.value || 0);
         if (id && !state.tbLegQueue.includes(id)) { state.tbLegQueue.push(id); tbSaveQueue(); tbAddLog('已入队：' + displayName(id)); refreshUi(); }
+      };
+      const bQclear = el.querySelector('[data-tb="qclear"]');
+      if (bQclear) bQclear.onclick = () => {
+        state.tbLegQueue = [];
+        state.tbLegRunning = false; tbSaveLegRunning();
+        state.tbLegEnteredId = null; state.tbLegOutSince = 0; state.tbLegSkipUntil = {};
+        tbSaveQueue();
+        tbAddLog('🧹 已清空传说抓宠队列');
+        tbUpdateTabTitle(readSave());
+        refreshUi();
       };
       el.querySelectorAll('[data-tb-qdel]').forEach(a => a.onclick = e => {
         e.preventDefault();
