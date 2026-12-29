@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.35
-// @description  精简稳定全能版 v35：补齐精英接力/传说抓宠/超级石/练级四大队列「🧹 清空队列」按钮；精英矿脉雷达「⚡ 覆盖入队」改为直接覆盖当前队列，新增按传说宝石属性筛选（完整识别双属性掉落，方便定向刷火/飞行喂凤王等），且单条矿脉支持点击切换入队/移出。
+// @version      1.20.9-lite.36
+// @description  精简稳定全能版 v36：修复精英矿脉雷达与选队弹窗胜率不一致的根因——移除 legendBoss() 对全局 state.legBoss 的误兜底（彻底杜绝梦幻等无 ELITE_ADJ 首领错借上一只 Boss 系数导致 100% vs 0.4% 严重偏差）；矿脉雷达过滤 noElite(盖诺赛克特卡带)/wb(阿尔宙斯) 伪精英关、接入代欧奇希斯周轮换形态与独立 120 场无偏复验，并按游戏真实 eliteGem 规则精确区分 I/II/IV 主属性与 III 副属性传说宝石掉落。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.35';
+  const SCRIPT_VER = '1.20.9-lite.36';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -4204,6 +4204,14 @@
     }, 0);
     return Math.pow(sum / team.length, cfg.LEGEND_ZONE?.AURA || 1);
   }
+  // 严格对齐游戏 LegendZones.eliteFoe (Wt/We)：按 UTC 周一时间戳对多形态周轮换首领（如代欧奇希斯 4 形态）解析当周实际出场 ID
+  function activeZoneFoe(zone, nowMs = Date.now()) {
+    if (!zone?.forms?.length) return zone;
+    const d = new Date(nowMs);
+    const wkStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+    const foeId = zone.forms[Math.floor(wkStart / (7 * 864e5)) % zone.forms.length];
+    return foeId === zone.id ? zone : { ...zone, id: foeId, formId: foeId, zoneId: zone.id };
+  }
   function legendBoss(zone, tier, team, eng, data) {
     const cfg = data.cfg;
     const sp = data.species[zone.id];
@@ -4226,16 +4234,21 @@
       : 1;
     const eliteHp = effTier ? (E.HP?.[effTier] ?? 1) : 1;
     const elitePower = effTier ? (E.POWER?.[effTier] ?? 1) : 1;
+    // v1.20.9-lite.36：严格对齐游戏 LegendZones.eliteKnobs (qe[foeId] || qe[zoneId] || qe[z.chromaOf])，禁止回退到全局 state.legBoss 防跨首领污染！
     const adjOf = (tbl, ids) => { for (const i of ids) { const r = tbl && tbl[i]; if (r) return r; } return null; };
-    const ids = [zone.formId, zone.id, state.legBoss].filter(x => x != null);
-    const adj = effTier ? (adjOf(data.legends?.eliteAdj, ids) || [1, 1]) : [1, 1];
+    const foeKey = zone.formId ?? zone.id;
+    const ids = [zone.formId, zone.id, zone.zoneId, zone.chromaOf].filter(x => x != null);
+    const adj = effTier ? adjOf(data.legends?.eliteAdj, ids) : null;
     const chr = chroma ? (adjOf(data.legends?.eliteChroma, ids) || [1, 1]) : [1, 1];
-    const adjRow = Array.isArray(adj[Math.max(0, effTier - 1)]) ? adj[Math.max(0, effTier - 1)] : [1, 1];
+    const adjRow = (adj && Array.isArray(adj[Math.max(0, effTier - 1)])) ? adj[Math.max(0, effTier - 1)] : [1, 1];
+    const ov = effTier ? (zone.elite?.[foeKey]?.[effTier] || zone.elite?.[effTier] || null) : null;
+    const fk = (!effTier && zone.formKnobs?.[foeKey]) || null;
     const baseHp = E.BASE?.hp ?? cfg.LEGEND_ZONE?.HP ?? 3;
     const basePower = E.BASE?.power ?? cfg.LEGEND_ZONE?.POWER ?? .5;
-    const hpKnob = effTier ? baseHp * adjRow[0] * chr[0] * eliteHp : (zone.hp ?? cfg.LEGEND_ZONE?.HP ?? 3) * aura;
-    const powerKnob = effTier ? basePower * adjRow[1] * chr[1] * elitePower
-      : (zone.power ?? cfg.LEGEND_ZONE?.POWER ?? .5) * aura * aura;
+    const hpKnob = effTier ? (ov?.hp ?? baseHp * adjRow[0] * chr[0] * eliteHp)
+      : ((fk?.hp ?? zone.hp ?? cfg.LEGEND_ZONE?.HP ?? 3) * aura);
+    const powerKnob = effTier ? (ov?.power ?? basePower * adjRow[1] * chr[1] * elitePower)
+      : ((fk?.power ?? zone.power ?? cfg.LEGEND_ZONE?.POWER ?? .5) * aura * aura);
     const hp = Math.floor(maxHp * (1 + (cfg.ENEMY_HP_PER_ALLY ?? .7) * (cfg.TEAM_SIZE - 1)) * hpKnob);
     const resist = effTier ? (E.RESIST?.[effTier] ?? 1) : 1;
     const burst = zone.burst ? data.moves[zone.burst] : null;
@@ -7507,15 +7520,17 @@
     const m = txt.match(PICKER_VS_RE);
     const id = +(headEl.querySelector('img[data-id]')?.dataset.id || 0) || (m ? speciesIdByName(m[1].trim()) : null);
     if (id == null) return null;
-    const zone = state.legends.zones.find(z => z.id === id)
+    const baseZone = state.legends.zones.find(z => z.id === id || (Array.isArray(z.forms) && z.forms.includes(id)))
       || (state.legends.megas || []).find(z => z.id === id);
-    if (zone) {
+    if (baseZone) {
+      const zone = (baseZone.id !== id && Array.isArray(baseZone.forms) && baseZone.forms.includes(id))
+        ? { ...baseZone, id, formId: id, zoneId: baseZone.id } : baseZone;
       let tier = eliteTier(txt, headEl);
       const mcap = !!(zone.mega && tier === 0);
       if (mcap) tier = 1; // 源码实锤：周二传说 Mega「捕获(w=7)」按 elite:1 (Rank 1 + 传说 1/1) 计算
       const forceLegCap = !!(tier || zone.mega || headEl.querySelector('.evt-legends'));
       const zObj = (mcap || forceLegCap) ? { ...zone, ...(mcap ? { mcap: true } : {}), ...(forceLegCap ? { forceLegCap: true } : {}) } : zone;
-      return { zone: zObj, tier, mcap, teamKey: 'zone:' + zone.id };
+      return { zone: zObj, tier, mcap, teamKey: 'zone:' + baseZone.id };
     }
     const rd = mraidByBoss(state.data, id);
     const save = rd && readSave();
@@ -8449,9 +8464,14 @@
     if (mega) { state.legBoss = String(mega.id); return state.legMcap ? { ...mega, mcap: true } : mega; }
     const zones = legendZones().filter(z => z.region === state.legRegion);
     if (!zones.length) return null;
-    const cur = zones.find(z => String(z.id) === String(state.legBoss)) || zones[0];
-    state.legBoss = String(cur.id);
-    return cur;
+    const hit = zones.find(z => String(z.id) === String(state.legBoss)
+      || (Array.isArray(z.forms) && z.forms.some(f => String(f) === String(state.legBoss)))) || zones[0];
+    if (String(hit.id) !== String(state.legBoss) && Array.isArray(hit.forms) && hit.forms.some(f => String(f) === String(state.legBoss))) {
+      const fid = +state.legBoss;
+      return { ...hit, id: fid, formId: fid, zoneId: hit.id };
+    }
+    state.legBoss = String(hit.id);
+    return hit;
   }
   let legendInfoCache = { key: '', html: '' };
   function legendInfo() {
@@ -15003,7 +15023,7 @@
     if (!save || !item) return 0;
     if (item.kind === 'Z') {
       const e = save.elite?.[item.id];
-      return typeof e === 'number' ? e : (+e?.t || +e?.r?.t || 0);
+      return typeof e === 'number' ? e : (e?.r ? (+e.r.t || 0) : (+e?.t || 0));
     }
     return +(save.eliteLeague?.[item.id]?.t || 0);
   }
@@ -15013,10 +15033,11 @@
     const nextT = Math.min(5, tbEliteCleared(save, item) + 1);
     if (item.kind === 'Z') {
       const sp = state.data?.species?.[item.id];
-      const gType = sp?.types?.[0] ? ((typeof ZH_TYPES !== 'undefined' && ZH_TYPES[sp.types[0]]) || sp.types[0]) : '';
-      return displayName(item.id) + ' 精英' + (ELITE_ROMAN[nextT] || nextT) + (gType ? '(' + gType + ':3)' : '');
+      const dropT = (nextT === 3 && sp?.types?.[1]) ? sp.types[1] : (sp?.types?.[0] || '');
+      const gType = dropT ? ((typeof ZH_TYPES !== 'undefined' && ZH_TYPES[dropT]) || dropT) : '';
+      return displayName(item.id) + ' 精英' + (ELITE_ROMAN[nextT] || nextT) + (gType ? '(' + gType + '·传说)' : '');
     }
-    return capText(item.id) + '联盟 精英' + (ELITE_ROMAN[nextT] || nextT) + '(自选:3)';
+    return capText(item.id) + '联盟 精英' + (ELITE_ROMAN[nextT] || nextT) + '(自选·传说)';
   }
   // 精英可打矿脉雷达（类似攻略站「劳动所得」内置实盘版）：自动扫描全图已解锁且未通的精英神兽与精英联盟，给出真实胜率、掉落传说宝石属性与一键入队
   async function scanEliteMines(saveArg = null) {
@@ -15047,7 +15068,7 @@
       targets.push({ kind: 'L', id: r.key, key: 'L:' + r.key, tier: cleared + 1 });
     }
     for (const z of state.legends?.zones || []) {
-      if (!z || z.uncatchable || z.mch) continue;
+      if (!z || z.uncatchable || z.mch || z.noElite || z.wb) continue;
       if (!tbIsCaught(save, z.id)) continue;
       const cleared = tbEliteCleared(save, { kind: 'Z', id: z.id });
       if (cleared >= 5) continue;
@@ -15079,30 +15100,38 @@
           });
         } else {
           const z = tg.zone;
+          const evalZ = activeZoneFoe(z);
           const prevOnlyMax = state.legOnlyMaxLv;
           state.legOnlyMaxLv = true;
-          const cands = legendCandidates(z, tg.tier);
+          const cands = legendCandidates(evalZ, tg.tier);
           state.legOnlyMaxLv = prevOnlyMax;
           if (!cands.length) continue;
-          let bestT = pickLegendTeam(cands, z, tg.tier, eng, data);
+          let bestT = pickLegendTeam(cands, evalZ, tg.tier, eng, data);
           if (!bestT.length) continue;
-          let crn = legendEvalCRN(bestT, z, tg.tier, eng, data, 40);
+          let crn = legendEvalCRN(bestT, evalZ, tg.tier, eng, data, 40);
           if (crn.winRate < 0.95) {
-            const ref = refineLegendTeam(bestT, cands, z, tg.tier, eng, data, 75, 'win');
+            const ref = refineLegendTeam(bestT, cands, evalZ, tg.tier, eng, data, 140, 'win');
             if (ref?.team?.length && ref.crn && ref.crn.winRate > crn.winRate) {
               bestT = ref.team; crn = ref.crn;
             }
           }
-          const sp = data.species[z.id];
-          const gTypes = [...new Set(sp?.types || [])];
-          const gType = gTypes[0] || '';
-          const gZh = gTypes.map(t => (typeof ZH_TYPES !== 'undefined' && ZH_TYPES[t]) || t).join('/');
+          // 独立无偏复验（120 场新种子流）：消除寻优阶段共随机数的选优偏差，确保雷达胜率与弹窗 240 场测算严格一致
+          if (crn.winRate > 0 && crn.winRate < 1) {
+            const verifySeed = ((evalZ.id * 2654435761) ^ ((tg.tier + 1) * 0x45d9f3b) ^ 0x27d4eb2d) >>> 0;
+            crn = legendEvalCRN(bestT, evalZ, tg.tier, eng, data, 120, verifySeed);
+          }
+          const sp = data.species[evalZ.id] || data.species[z.id];
+          // 严格对齐游戏 LegendZones.eliteGem (Et)：普通精英 I/II/IV 掉第一属性，III 掉第二属性（单属性仍掉第一属性）
+          const dropType = (tg.tier === 3 && sp?.types?.[1]) ? sp.types[1] : (sp?.types?.[0] || '');
+          const gTypes = dropType ? [dropType] : [];
+          const gType = dropType;
+          const gZh = dropType ? ((typeof ZH_TYPES !== 'undefined' && ZH_TYPES[dropType]) || dropType) : '';
           const spItem = itemRewardFor(z.id, tg.tier);
           const isGem = !spItem && tg.tier < 5;
-          const reward = spItem ? ('专属道具·' + spItem) : (tg.tier === 5 ? '专属边框(开闪光试炼)' : (gZh + '传说宝石'));
+          const reward = spItem ? ('专属道具·' + spItem) : (tg.tier === 5 ? '专属边框(开闪光试炼)' : (gZh + '·传说宝石'));
           rows.push({
-            key: tg.key, kind: 'Z', id: z.id, tier: tg.tier,
-            name: displayName(z.id) + ' ' + (ELITE_ROMAN[tg.tier] || tg.tier),
+            key: tg.key, kind: 'Z', id: z.id, foeId: evalZ.id, tier: tg.tier,
+            name: displayName(evalZ.id) + ' ' + (ELITE_ROMAN[tg.tier] || tg.tier),
             winRate: crn.winRate || 0,
             rounds: crn.winRate > 0 ? Math.round(crn.avgWinRounds || 0) : null,
             isGem, gemType: gType, gemTypes: gTypes, reward,
@@ -15173,7 +15202,7 @@
         if (z) {
           const prevOnlyMax = state.legOnlyMaxLv;
           state.legOnlyMaxLv = true;
-          try { optPlan = tbPickFastStableLegendTeam(z, save0, wantTier); }
+          try { optPlan = tbPickFastStableLegendTeam(activeZoneFoe(z), save0, wantTier); }
           finally { state.legOnlyMaxLv = prevOnlyMax; }
         }
       } else {
@@ -18287,7 +18316,7 @@
     SCRIPT_VER, tbCompareVer, tbCheckScriptUpdate,
     tbSafeIsBreaking, tbSafeHumanDelayMs, tbSafeUpdateClock, tbSafeStartManualBreak, tbSafeEndBreak, tbSafeResetClock, tbPaceText,
     worldBossContext, pickWorldBossTeam, runWorldBossOptimizer, parseBundle,
-    legendBoss, bossHurt, bossResist, legendEvalCRN, scoreLegendCRN, optimizeUndergroundTeam, simBlocBossExact, tbIdleGemShards,
+    legendBoss, activeZoneFoe, bossHurt, bossResist, legendEvalCRN, scoreLegendCRN, optimizeUndergroundTeam, simBlocBossExact, tbIdleGemShards,
     megaRaidBoard, mraidRoamCoversSlot, runEliteLeagueOptimizer, refineLegendTeam, pickLegendTeam, legendCandidates, legendOdds,
     singleOfId, teamIdentityKey, isTeamLegal, canUseForCandyOrBloc,
     teamBossAura, candyRunRewardOf, tbPlanUndergroundBays, scanEliteMines,
