@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.37
-// @description  精简稳定全能版 v37：基于 v0.6.35 实盘公式重做「刷经验 · 刷钱 · 买糖一体化工作台」——全面升级最优章至 Ch101 卡洛斯·打败联盟后（1带5综合7823万XP/h、2带4极速刷钱144.2万₽/h、6全练9200万~1亿XP/h），内置自动选核整队、多模式满级自动换替补、高阶R3-R5神奇糖果省糖雷达、保底留存现金自动/一键购特大经验糖果、低稀有度伙伴糖策略，并补全「启动 / 停止 / 重置 / 释放 / 还原原队」完整生命周期控制。
+// @version      1.20.9-lite.38
+// @description  精简稳定全能版 v38：全面重构「🏠 日常与练级」页签的手机与桌面宜人度——大幅压缩按钮尺寸与下拉文案长度，手机端采用整齐 2×2 参数网格防撑爆；高频核心「🎓 刷经验·钱·糖」一屏直达（启动/停止/买特大糖/重置/释放），策略开关与替补队列及每日一条龙/伙伴续果/后台护盾节流均升级为带实时状态摘要的单行折叠抽屉，手机一屏即可看完所有状态与核心操作。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.37';
+  const SCRIPT_VER = '1.20.9-lite.38';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -9008,11 +9008,30 @@
       .pcopt-tb-tabs button{padding:4px 10px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--text);font-size:12px;cursor:pointer;opacity:.82}
       .pcopt-tb-tabs button.on{background:color-mix(in srgb,var(--yellow) 16%,var(--panel));border-color:var(--yellow);color:var(--text);font-weight:700;opacity:1}
       .pcopt-tb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:8px}
-      .pcopt-tb-card{border:1px solid color-mix(in srgb,var(--line) 80%,transparent);border-radius:8px;padding:8px 10px;background:rgba(15,23,42,.26);display:flex;flex-direction:column;gap:6px}
+      .pcopt-tb-card{border:1px solid color-mix(in srgb,var(--line) 80%,transparent);border-radius:8px;padding:7px 9px;background:rgba(15,23,42,.26);display:flex;flex-direction:column;gap:5px}
+      .pcopt-tb-card .btn.small,.pcopt-fold .btn.small{padding:3px 8px;font-size:11.5px;line-height:1.3;min-height:0}
+      .pcopt-tb-card select,.pcopt-fold select{padding:2px 5px;font-size:11.5px;min-width:0;max-width:100%}
       .pcopt-tb-h{font-size:12.5px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
-      .pcopt-tb-opts{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:12px}
+      .pcopt-tb-opts{display:flex;flex-wrap:wrap;gap:5px 10px;align-items:center;font-size:11.5px}
       .pcopt-tb-opts label{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
       .pcopt-tb-pill{display:inline-block;padding:1px 6px;border-radius:999px;font-size:11px;border:1px solid color-mix(in srgb,#4ade80 65%,var(--line));color:#4ade80;margin-left:4px;font-weight:600}
+      .pcopt-farm-acts{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+      .pcopt-farm-bar{display:flex;flex-wrap:wrap;gap:5px 8px;align-items:center;font-size:11.5px}
+      .pcopt-farm-bar label{display:inline-flex;align-items:center;gap:4px;min-width:0}
+      .pcopt-subdet{border-top:1px dashed rgba(148,163,184,.2);padding-top:5px;margin-top:1px}
+      .pcopt-subdet>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;color:var(--muted);user-select:none;padding:1px 0}
+      .pcopt-subdet>summary::-webkit-details-marker{display:none}
+      .pcopt-subdet-b{display:flex;flex-direction:column;gap:5px;padding-top:5px}
+      .pcopt-fold-stack{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+      .pcopt-fold{border:1px solid color-mix(in srgb,var(--line) 80%,transparent);border-radius:8px;background:rgba(15,23,42,.24);overflow:hidden}
+      .pcopt-fold>summary{list-style:none;cursor:pointer;padding:6px 9px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:12px;user-select:none}
+      .pcopt-fold>summary::-webkit-details-marker{display:none}
+      .pcopt-fold-t{display:inline-flex;align-items:center;gap:4px;font-weight:700;min-width:0}
+      .pcopt-fold-t::before{content:'▸';font-size:10px;opacity:.65;width:10px;display:inline-block}
+      .pcopt-fold[open]>summary .pcopt-fold-t::before{content:'▾'}
+      .pcopt-fold-m{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-left:auto;flex-wrap:wrap}
+      .pcopt-fold-b{padding:6px 9px 8px;border-top:1px dashed rgba(148,163,184,.18);display:flex;flex-direction:column;gap:6px}
+      .pcopt-stop-tog{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;color:var(--text);cursor:pointer;padding:1px 5px;border-radius:4px;border:1px solid color-mix(in srgb,var(--line) 75%,transparent);background:rgba(15,23,42,.35)}
       .pcopt-sched-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:5px 8px;border:1px solid color-mix(in srgb,var(--line) 75%,transparent);border-radius:6px;background:rgba(15,23,42,.22);font-size:12px}
       .pcopt-sched-row.cur{border-color:#4ade80;background:rgba(34,197,94,.09)}
       .pcopt-sched-row.off{opacity:.55}
@@ -9062,6 +9081,14 @@
         .pcopt-block select{font-size:11.5px;padding:2px 5px}
         .pcopt-tb-grid{grid-template-columns:minmax(0,1fr);gap:6px}
         .pcopt-tb-card{padding:6px 8px}
+        .pcopt-tb-card .btn.small,.pcopt-fold .btn.small{padding:3px 7px;font-size:11px}
+        .pcopt-farm-acts{gap:4px}
+        .pcopt-farm-bar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 6px}
+        .pcopt-farm-bar label{flex-direction:column;align-items:stretch;gap:2px;font-size:10.5px;color:var(--muted)}
+        .pcopt-farm-bar select{width:100%;font-size:11px}
+        .pcopt-fold>summary{padding:5px 7px;font-size:11.5px}
+        .pcopt-fold-m{font-size:10.5px}
+        .pcopt-fold-b{padding:5px 7px 7px}
         .pcopt-tb-tabs button{padding:3px 7px;font-size:11px}
         .pcopt-ms-list,.pcopt-item-list{grid-template-columns:minmax(0,1fr);max-height:none}
       }
@@ -17896,211 +17923,242 @@
       const carryPool = hasData ? tbPickFarmCarries(save, 18) : [];
       const carryOpts = (selUid, autoIdx) => {
         const autoName = autoCarries[autoIdx]
-          ? (displayName(autoCarries[autoIdx].mon.id) + (autoCarries[autoIdx].mon.shiny ? '✦' : '') + ' R' + (autoCarries[autoIdx].mon.rank || 0))
-          : '自动优选';
-        return '<option value="">自动优选(' + esc(autoName) + ')</option>'
+          ? (displayName(autoCarries[autoIdx].mon.id) + (autoCarries[autoIdx].mon.shiny ? '✦' : '') + 'R' + (autoCarries[autoIdx].mon.rank || 0))
+          : '自动';
+        return '<option value="">自动(' + esc(autoName) + ')</option>'
           + carryPool.map(c => '<option value="' + esc(c.mon.uid) + '"' + (String(selUid) === String(c.mon.uid) ? ' selected' : '') + '>'
             + esc(displayName(c.mon.id)) + (c.mon.shiny ? '✦' : '') + ' R' + (c.mon.rank || 0) + '</option>').join('');
       };
       const farmChOpts = [
-        [101, 'Ch101 卡洛斯·打败联盟后 (刷钱/经验双料第1)'],
-        [83, 'Ch83 合众·巨人洞窟 (合众过渡·钱0.75×)'],
-        [30, 'Ch30 城都·白银山 (钱0.5×)'],
-        [9, 'Ch9 关都联盟 (旧版·无城镇糖)']
+        [101, 'Ch101 打败联盟后(最优)'],
+        [83, 'Ch83 巨人洞窟(0.75×)'],
+        [30, 'Ch30 白银山(0.5×)'],
+        [9, 'Ch9 关都联盟(旧)']
       ].map(([ch, lbl]) => {
         const locked = ch > (save.adv?.unlocked ?? 0);
-        return '<option value="' + ch + '"' + (+state.tbFarmCh === ch ? ' selected' : '') + (locked ? ' disabled' : '') + '>' + esc(lbl) + (locked ? ' [未解锁]' : '') + '</option>';
+        return '<option value="' + ch + '"' + (+state.tbFarmCh === ch ? ' selected' : '') + (locked ? ' disabled' : '') + '>' + esc(lbl) + (locked ? ' [锁]' : '') + '</option>';
       }).join('');
       const hasBackup = !!((state.tbFarmSession?.startTeam?.length) || (state.tbFarmLastBackup?.startTeam?.length));
       const farmStatBar = (() => {
         const sess = state.tbFarmSession;
         if (!sess) {
-          return `<div class="pcopt-mut" style="font-size:11.5px">现金 <b>${Math.round((+save.money || 0) / 1e4)}万₽</b> · 特大糖 <b>${farmBigStock}</b> · 神奇糖 <b>${farmRareStock}</b> · 按当前留存线(${Math.round(farmReserve / 1e4)}万₽)可买 <b>${farmCanBuy} 颗特大糖</b>（每颗 81万 XP · 8.44 XP/₽，性价比是 XL 的 2 倍）</div>`;
+          return `<div class="pcopt-mut" style="font-size:11px;line-height:1.35"><b>${Math.round((+save.money || 0) / 1e4)}万₽</b> · 特大糖 <b>${farmBigStock}</b> · 神奇糖 <b>${farmRareStock}</b> · 留${Math.round(farmReserve / 1e4)}万可买 <b>${farmCanBuy}颗</b></div>`;
         }
         const elapsedMs = Math.max(1000, nowMs - (sess.startedAt || nowMs));
         const elapsedMin = Math.max(1, Math.round(elapsedMs / 60000));
         const earned = Math.max(0, (+save.money || 0) - (sess.startMoney || 0) + (sess.spentMoney || 0));
         const moneyHr = elapsedMs >= 60000 ? Math.round(earned / (elapsedMs / 3600000) / 1e4) : null;
-        return `<div style="font-size:11.5px;padding:4px 7px;border-radius:5px;background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.25)">
-          📊 本轮已挂 <b>${elapsedMin} 分</b> · 净赚 <b>+${Math.round(earned / 1e4)}万₽</b>${moneyHr != null ? `（约 <b>${moneyHr}万₽/h</b>）` : ''} · 购特大糖 <b>+${sess.boughtBig || 0}</b>（存 ${farmBigStock}） · 满级换入 <b>${sess.swapped || 0}</b> 只 · 余钱可买 <b>${farmCanBuy}</b> 颗
+        return `<div style="font-size:11px;padding:3px 6px;border-radius:5px;background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.25)">
+          📊 <b>${elapsedMin}分</b> · 赚 <b>+${Math.round(earned / 1e4)}万₽</b>${moneyHr != null ? `(${moneyHr}万/h)` : ''} · 买糖 <b>+${sess.boughtBig || 0}</b> · 换 <b>${sess.swapped || 0}只</b> · 可买 <b>${farmCanBuy}</b>
         </div>`;
       })();
       const rareRadarHtml = (() => {
-        const tips = hasData ? tbHighRankRareCandyTips(save).slice(0, 3) : [];
+        const tips = hasData ? tbHighRankRareCandyTips(save).slice(0, 2) : [];
         if (!tips.length) return '';
-        const items = tips.map(t => `${t.inTeam ? '【队内】' : ''}${t.name}(R${t.rank} Lv.${t.level}) 差${t.rareNeed}级→喂${t.rareNeed}神奇糖省 <b>${(t.remXp / 1e8).toFixed(2)}亿XP</b>(≈${t.eqBig}特大糖/${Math.round(t.eqMoney / 1e4)}万₽)`).join('；');
-        return `<div style="font-size:11.5px;padding:4px 7px;border-radius:5px;background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.35);color:#fde047">⚡ 高阶省糖雷达（神奇糖库存 ${farmRareStock}）：${items}</div>`;
+        const items = tips.map(t => `${t.name}(R${t.rank} Lv.${t.level}) 喂${t.rareNeed}神奇糖省<b>${(t.remXp / 1e8).toFixed(2)}亿XP</b>`).join(' · ');
+        return `<div style="font-size:11px;padding:3px 6px;border-radius:5px;background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.35);color:#fde047">⚡ 省糖提醒(存${farmRareStock})：${items}</div>`;
       })();
       const farmStatusPill = state.tbFarmBusy
-        ? '<span class="pcopt-tag wait">⏳ 执行中…</span>'
+        ? '<span class="pcopt-tag wait">⏳ 执行中</span>'
         : state.tbFarmRunning
-          ? `<span class="pcopt-tag ok">▶ 托管中 · ${state.tbFarmMode === '2v4' ? '2带4刷钱' : state.tbFarmMode === '6all' ? '6全练' : '1带5'} · Ch${farmTargetCh}</span>`
-          : '<span class="pcopt-tag">待机 · 推荐 Ch101 1带5</span>';
+          ? `<span class="pcopt-tag ok">▶ ${state.tbFarmMode === '2v4' ? '2带4' : state.tbFarmMode === '6all' ? '6全练' : '1带5'} · Ch${farmTargetCh}</span>`
+          : '<span class="pcopt-tag">待机</span>';
+      const farmFlagTags = [
+        state.tbFarmAutoTeam ? '整队' : '',
+        state.tbFarmAutoBerries ? '双果' : '',
+        state.tbAutoTrainSwap ? '自动换人' : '',
+        state.tbFarmAutoBuyBig ? '自动买糖' : '',
+        state.tbFarmStopHighRank ? ('R3+停Lv' + state.tbFarmStopHighLv) : ''
+      ].filter(Boolean);
+      const buddyModeShort = { smart: '均衡', common_candy: '常见糖', high_rank: '高阶1.3×', lowest: '最低级', max: '满级切' }[state.tbBuddyMode || 'smart'] || '均衡';
+      const activeBerryNames = [
+        state.tbAutoBerryRazz && '金蔓',
+        state.tbAutoBerryPinap && '凰梨',
+        state.tbAutoBerryLansat && '兰萨',
+        state.tbAutoBerryStarf && '星桃',
+        state.tbAutoBerryRowap && '雾莲',
+        state.tbAutoBerryPomeg && '榴石'
+      ].filter(Boolean);
+      const bgOnTags = [
+        state.tbAutoDismiss && '清弹窗',
+        state.tbAutoReturnAdv && ('回冒险' + state.tbIdleReturnSec + 's'),
+        state.tbAutoUnder && '地下',
+        state.tbAutoHatch && '孵蛋'
+      ].filter(Boolean);
+      const workMin = Math.floor((state.tbSafeWorkMs || 0) / 60000);
+      const limMin = Math.max(1, Math.round((state.tbSafeWorkLimitMs || ((+state.tbSafeWorkMin || 150) * 60000)) / 60000));
+      const pct = Math.min(100, Math.round(workMin / limMin * 100));
+      const paceSt = huntPacing.state(nowMs);
+      const safeSumTag = safeBreaking
+        ? `<span class="pcopt-tag wait">休眠 ${esc(mmss(state.tbSafeBreakUntil - nowMs))}</span>`
+        : `${state.tbSafeHuman ? '拟人' + paceSt.restartsLastHour + '/' + state.tbSafeMaxHr : '原速'} · ${workMin}/${limMin}分`;
+      const modeTip = '1带5: 7,823万XP/h·129万₽/h｜2带4: 144.2万₽/h(全游第1)｜6全练: 9,200万~1亿XP/h';
       tabContent = `
-        <div class="pcopt-tb-card" style="margin-bottom:8px;border-color:${state.tbFarmRunning ? '#22c55e' : 'var(--line)'}">
+        <div class="pcopt-tb-card" style="border-color:${state.tbFarmRunning ? '#22c55e' : 'var(--line)'}">
           <div class="pcopt-tb-h">
-            <span>🎓 刷经验 · 刷钱 · 买糖一体化工作台 <small class="pcopt-mut" style="font-weight:400">v0.6.35 实盘最优</small></span>
+            <span>🎓 刷经验 · 钱 · 糖</span>
             ${farmStatusPill}
           </div>
-          <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
-            <button class="btn small" data-tb="farm-toggle" ${state.tbFarmBusy ? 'disabled' : ''}>${state.tbFarmRunning ? '⏹ 停止托管' : '▶ 启动托管'}</button>
-            <button class="btn small ghost" data-tb="farm-reset" ${state.tbFarmBusy ? 'disabled' : ''} title="重置本轮收益统计与推荐默认参数(Ch101·1带5)；按住 Shift 点击同时清空替补队列">🔄 重置</button>
-            <button class="btn small ghost" data-tb="farm-release" ${state.tbFarmBusy ? 'disabled' : ''} title="彻底停机 + 关闭本章 🔁 循环 + 清空所有挂机忙锁，将控制权完全交还手动">🔓 释放</button>
-            <button class="btn small ghost" data-tb="farm-restore" ${!hasBackup || state.tbFarmBusy ? 'disabled' : ''} title="将当前冒险队伍一键还原为启动刷级托管前的原队伍">↩ 还原原队</button>
-            <button class="btn small ghost" data-tb="farm-buy-now" ${farmCanBuy < 1 || state.tbFarmBusy ? 'disabled' : ''} title="按留存现金底线立即切去商店买特大经验糖果（绝不花穿底线）">🍬 立即买特大糖(${farmCanBuy})</button>
+          <div class="pcopt-farm-acts">
+            <button class="btn small" data-tb="farm-toggle" ${state.tbFarmBusy ? 'disabled' : ''}>${state.tbFarmRunning ? '⏹ 停止' : '▶ 启动'}</button>
+            <button class="btn small ghost" data-tb="farm-buy-now" ${farmCanBuy < 1 || state.tbFarmBusy ? 'disabled' : ''} title="按留存底线去商店买特大经验糖果(9.6万₽=81万XP)">🍬 买特大(${farmCanBuy})</button>
+            <button class="btn small ghost" data-tb="farm-reset" ${state.tbFarmBusy ? 'disabled' : ''} title="重置本轮统计与默认参数(Ch101·1带5)；Shift+点击同时清空队列">🔄 重置</button>
+            <button class="btn small ghost" data-tb="farm-release" ${state.tbFarmBusy ? 'disabled' : ''} title="彻底停机 + 关闭本章循环 + 清空所有挂机忙锁">🔓 释放</button>
+            ${hasBackup ? `<button class="btn small ghost" data-tb="farm-restore" ${state.tbFarmBusy ? 'disabled' : ''} title="还原启动刷级托管前的原队伍">↩ 原队</button>` : ''}
           </div>
-          <div class="pcopt-tb-opts" style="margin-top:2px">
-            <label>模式
-              <select data-tb="farm-mode" style="padding:1px 4px;border-radius:4px;font-size:11.5px">
-                <option value="1v5"${state.tbFarmMode === '1v5' ? ' selected' : ''}>1带5 综合练级 (7,823万XP/h · 129万₽/h)</option>
-                <option value="2v4"${state.tbFarmMode === '2v4' ? ' selected' : ''}>2带4 极速刷钱 (144.2万₽/h · 7,332万XP/h)</option>
-                <option value="6all"${state.tbFarmMode === '6all' ? ' selected' : ''}>6全练 冲级天花板 (9,200万~1亿XP/h)</option>
+          <div class="pcopt-farm-bar">
+            <label title="${modeTip}">模式
+              <select data-tb="farm-mode">
+                <option value="1v5"${state.tbFarmMode === '1v5' ? ' selected' : ''}>1带5 综合</option>
+                <option value="2v4"${state.tbFarmMode === '2v4' ? ' selected' : ''}>2带4 刷钱</option>
+                <option value="6all"${state.tbFarmMode === '6all' ? ' selected' : ''}>6全练 冲级</option>
               </select>
             </label>
             <label>章节
-              <select data-tb="farm-ch" style="padding:1px 4px;border-radius:4px;font-size:11.5px">${farmChOpts}</select>
+              <select data-tb="farm-ch">${farmChOpts}</select>
             </label>
-            ${state.tbFarmMode !== '6all' ? `<label>1号核<select data-tb="farm-c1" style="padding:1px 4px;border-radius:4px;font-size:11.5px;max-width:170px">${carryOpts(state.tbFarmCarry1, 0)}</select></label>` : ''}
-            ${state.tbFarmMode === '2v4' ? `<label>2号核<select data-tb="farm-c2" style="padding:1px 4px;border-radius:4px;font-size:11.5px;max-width:170px">${carryOpts(state.tbFarmCarry2, 1)}</select></label>` : ''}
-            <label>买糖留存
-              <select data-tb="farm-reserve" style="padding:1px 4px;border-radius:4px;font-size:11.5px">
-                ${[[0, '不留(全买Max)'], [1000000, '留100万₽'], [2000000, '留200万₽(推荐)'], [5000000, '留500万₽'], [10000000, '留1000万₽']].map(([v, l]) => '<option value="' + v + '"' + (farmReserve === v ? ' selected' : '') + '>' + l + '</option>').join('')}
+            ${state.tbFarmMode !== '6all' ? `<label>1号核<select data-tb="farm-c1">${carryOpts(state.tbFarmCarry1, 0)}</select></label>` : ''}
+            ${state.tbFarmMode === '2v4' ? `<label>2号核<select data-tb="farm-c2">${carryOpts(state.tbFarmCarry2, 1)}</select></label>` : ''}
+            <label>留存
+              <select data-tb="farm-reserve">
+                ${[[0, '不留(Max)'], [1000000, '留100万'], [2000000, '留200万'], [5000000, '留500万'], [10000000, '留1000万']].map(([v, l]) => '<option value="' + v + '"' + (farmReserve === v ? ' selected' : '') + '>' + l + '</option>').join('')}
               </select>
-            </label>
-          </div>
-          <div class="pcopt-tb-opts">
-            <label title="点击「启动托管」时自动按当前模式排好带队核 + 未满级老板 + 替补队列"><input type="checkbox" data-tb="farm-autoteam" ${state.tbFarmAutoTeam ? 'checked' : ''}> 启动自动整队</label>
-            <label title="启动托管时自动开启凰梨果(XP×1.25)与兰萨果(₽×1.25)原地续吃"><input type="checkbox" data-tb="farm-autoberries" ${state.tbFarmAutoBerries ? 'checked' : ''}> 启动续双果</label>
-            <label title="按模式(1带5换2-6/2带4换3-6/6全练换1-6)满级自动换入队列下一只"><input type="checkbox" data-tb="auto-train-swap" ${state.tbAutoTrainSwap ? 'checked' : ''}> 满级自动换替补</label>
-            <label title="托管期间空闲且余钱够买 ≥10 颗特大糖(96万₽+)时，自动去商店买特大糖并秒回冒险（每10分钟最多1次，绝不低于留存线）"><input type="checkbox" data-tb="farm-autobuy" ${state.tbFarmAutoBuyBig ? 'checked' : ''}> 余钱自动买特大糖</label>
-            <label title="高阶 R3–R5 练到设定等级即自动换下，把最后几级高倍率经验留给神奇糖果">
-              <input type="checkbox" data-tb="farm-stophigh" ${state.tbFarmStopHighRank ? 'checked' : ''}> R3+到
-              <select data-tb="farm-stophigh-lv" style="padding:1px 3px;border-radius:4px;font-size:11px" ${state.tbFarmStopHighRank ? '' : 'disabled'}>
-                ${[90, 92, 95, 97].map(lv => '<option value="' + lv + '"' + (+state.tbFarmStopHighLv === lv ? ' selected' : '') + '>Lv.' + lv + '</option>').join('')}
-              </select>停练留神奇糖
             </label>
           </div>
           ${farmStatBar}
           ${rareRadarHtml}
-          ${state.tbFarmNote ? '<div class="pcopt-mut" style="font-size:11.5px">ℹ️ ' + esc(state.tbFarmNote) + '</div>' : ''}
-          <div style="border-top:1px dashed rgba(148,163,184,.22);padding-top:6px;margin-top:2px;display:flex;flex-direction:column;gap:5px">
-            <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
-              <span style="font-size:12px;font-weight:600">📋 练级替补队列(${state.tbTrainQueue.length})</span>
-              <select data-tb="trsel" style="padding:2px 6px;border-radius:4px;max-width:200px">${trOpts || '<option value="">箱内无未满级候选</option>'}</select>
-              <button class="btn small ghost" data-tb="tradd">+ 排替补</button>
-              <button class="btn small ghost" data-tb="trfill-high" title="一键追加箱内所有 R2–R5 未满级主力进队列">⚡ 填高阶</button>
-              <button class="btn small ghost" data-tb="trfill-low" title="按等级从低到高一键追加 20 只未满级白板（适合冲对战塔全盒100级）">📦 填低级20只</button>
-              <button class="btn small ghost" data-tb="trclear" ${state.tbTrainQueue.length ? '' : 'disabled'}>🧹 清空</button>
+          ${state.tbFarmNote ? '<div class="pcopt-mut" style="font-size:11px">ℹ️ ' + esc(state.tbFarmNote) + '</div>' : ''}
+          <details class="pcopt-subdet" data-det="tb-farm-more">
+            <summary>
+              <span>⚙ 策略开关 &amp; 替补队列(<b>${state.tbTrainQueue.length}</b>)</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:58%">${esc(farmFlagTags.join('·') || '默认')} ▾</span>
+            </summary>
+            <div class="pcopt-subdet-b">
+              <div class="pcopt-tb-opts">
+                <label title="点击「启动」时按当前模式自动配好大哥+老板"><input type="checkbox" data-tb="farm-autoteam" ${state.tbFarmAutoTeam ? 'checked' : ''}> 自动整队</label>
+                <label title="启动时自动开启凰梨果与兰萨果续吃"><input type="checkbox" data-tb="farm-autoberries" ${state.tbFarmAutoBerries ? 'checked' : ''}> 续双果</label>
+                <label title="按模式满级自动换入替补队列下一只"><input type="checkbox" data-tb="auto-train-swap" ${state.tbAutoTrainSwap ? 'checked' : ''}> 满级换人</label>
+                <label title="托管空闲且余钱够买 ≥10 颗特大糖时自动购糖(绝不低于留存线)"><input type="checkbox" data-tb="farm-autobuy" ${state.tbFarmAutoBuyBig ? 'checked' : ''}> 自动买糖</label>
+                <label title="高阶 R3–R5 到指定级自动换下，尾段留给神奇糖果">
+                  <input type="checkbox" data-tb="farm-stophigh" ${state.tbFarmStopHighRank ? 'checked' : ''}> R3+停
+                  <select data-tb="farm-stophigh-lv" ${state.tbFarmStopHighRank ? '' : 'disabled'}>
+                    ${[90, 92, 95, 97].map(lv => '<option value="' + lv + '"' + (+state.tbFarmStopHighLv === lv ? ' selected' : '') + '>Lv.' + lv + '</option>').join('')}
+                  </select>
+                </label>
+              </div>
+              <div class="pcopt-row" style="gap:4px;flex-wrap:wrap;align-items:center">
+                <select data-tb="trsel" style="flex:1 1 130px;max-width:200px">${trOpts || '<option value="">无未满级候选</option>'}</select>
+                <button class="btn small ghost" data-tb="tradd">+ 排</button>
+                <button class="btn small ghost" data-tb="trfill-high" title="追加全部 R2–R5 未满级">⚡ 高阶</button>
+                <button class="btn small ghost" data-tb="trfill-low" title="按低级优先追加 20 只白板">📦 低级20</button>
+                <button class="btn small ghost" data-tb="trclear" ${state.tbTrainQueue.length ? '' : 'disabled'}>🧹 清</button>
+              </div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap">${trQHtml}</div>
             </div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap">${trQHtml}</div>
-          </div>
+          </details>
         </div>
-        <div class="pcopt-tb-grid">
-          <div class="pcopt-tb-card">
-            <div class="pcopt-tb-h"><span>🛡️ 稳定护盾 & 后台零打扰</span><span class="pcopt-mut" style="font-weight:400;font-size:11px">空闲 ≥15s 才切屏</span></div>
-            <div class="pcopt-tb-opts">
-              <label title="自动跳过过场动画、新宠卡、欢迎回来、战斗页残留资料卡"><input type="checkbox" data-tb="auto-dismiss" ${state.tbAutoDismiss ? 'checked' : ''}> 清安全弹窗</label>
-              <label>
-                <input type="checkbox" data-tb="auto-ret" ${state.tbAutoReturnAdv ? 'checked' : ''}> 空闲回冒险
-                <select data-tb="idle-sec" style="padding:1px 4px;border-radius:4px;font-size:11px">
-                  ${[30,60,90,120,180,300].map(s => '<option value="' + s + '" ' + (state.tbIdleReturnSec===s?'selected':'') + '>' + s + 's</option>').join('')}
-                </select>
-              </label>
-              <label title="领奖后自动避开主队与今日已下井，跑满9/9（不动晶洞）"><input type="checkbox" data-tb="auto-under" ${state.tbAutoUnder ? 'checked' : ''}> 地下自动收派</label>
-              <label title="出发灰掉或未满3人时自动打开选人窗重配最强3人"><input type="checkbox" data-tb="auto-under-opt" ${state.tbAutoUnderOpt ? 'checked' : ''}> 地下重配3人</label>
-              <label title="纯内存监测 hatchAt <= now 自动孵化并秒回"><input type="checkbox" data-tb="auto-hatch" ${state.tbAutoHatch ? 'checked' : ''}> 培育屋自动孵蛋</label>
+        <div class="pcopt-fold-stack">
+          <details class="pcopt-fold" data-det="tb-daily-sched">
+            <summary>
+              <span class="pcopt-fold-t">📅 每日一条龙</span>
+              <span class="pcopt-fold-m">
+                <span>方块${blocQ.done}/${blocQ.perDay} · 糖果${candyQ.done}/${candyQ.perDay} · 团战${raidSt.done ? '✓' : (raidSt.drawn ? raidSt.pity + '/150' : '待抽')}</span>
+                <label class="pcopt-stop-tog"><input type="checkbox" data-tb="daily-auto" ${state.tbDailyAuto ? 'checked' : ''}> 启用</label>
+              </span>
+            </summary>
+            <div class="pcopt-fold-b">
+              <div class="pcopt-tb-opts">
+                <label title="进场主动优化10人队，~2.5分钟演出防打断"><input type="checkbox" data-tb="daily-bloc" ${state.tbDailyBloc ? 'checked' : ''}> ① 方块Boss(${blocQ.done}/${blocQ.perDay})</label>
+                <label title="每日经验第1！进场主动优化6人克制队"><input type="checkbox" data-tb="daily-candy" ${state.tbDailyCandy ? 'checked' : ''}> ② 糖果工厂(${candyQ.done}/${candyQ.perDay})</label>
+                <label title="只打已手动确认抽签的地区"><input type="checkbox" data-tb="daily-raid" ${state.tbDailyRaid ? 'checked' : ''}> ③ 已抽签团战(${raidSt.done ? '✓' : (raidSt.drawn ? capText(raidSt.reg) + ' ' + raidSt.pity + '/150' : '待抽签')})</label>
+              </div>
+              ${state.tbDailyActive ? '<div style="font-size:11px;color:#fde047">▶ 执行中：' + esc(state.tbDailyActive.kind) + '（打完自动回 Ch101）</div>' : '<div class="pcopt-mut" style="font-size:11px">每项进场自动优化阵容，打完自动切回原挂机章</div>'}
             </div>
-          </div>
-          <div class="pcopt-tb-card">
-            <div class="pcopt-tb-h">
-              <span>📅 每日一条龙排班</span>
-              <label style="font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px">
-                <input type="checkbox" data-tb="daily-auto" ${state.tbDailyAuto ? 'checked' : ''}> 启用排班
-              </label>
+          </details>
+          <details class="pcopt-fold" data-det="tb-daily-buddy">
+            <summary>
+              <span class="pcopt-fold-t">❤️ 伙伴 &amp; 🍓 原地续果</span>
+              <span class="pcopt-fold-m">${state.tbAutoBuddy ? '伙伴:' + buddyModeShort : '伙伴:关'} · ${activeBerryNames.length ? activeBerryNames.join('/') : '未开续果'} · 留${state.tbBerryMinStock}</span>
+            </summary>
+            <div class="pcopt-fold-b">
+              <div class="pcopt-tb-opts">
+                <label>
+                  <input type="checkbox" data-tb="auto-buddy" ${state.tbAutoBuddy ? 'checked' : ''}> 切伙伴
+                  <select data-tb="buddy-mode">
+                    <option value="smart" ${(state.tbBuddyMode||'smart')==='smart'?'selected':''}>不亏糖均衡(≥2级&amp;ko≤5)</option>
+                    <option value="common_candy" ${state.tbBuddyMode==='common_candy'?'selected':''}>低稀有度伙伴糖最大化(5KO)</option>
+                    <option value="high_rank" ${state.tbBuddyMode==='high_rank'?'selected':''}>高阶R3-R5主力优先(1.3×)</option>
+                    <option value="max" ${state.tbBuddyMode==='max'?'selected':''}>满100级再切</option>
+                    <option value="lowest" ${state.tbBuddyMode==='lowest'?'selected':''}>始终最低级</option>
+                  </select>
+                </label>
+                <label>底线
+                  <select data-tb="berry-min">
+                    ${[10,20,50].map(n => '<option value="' + n + '" ' + (state.tbBerryMinStock===n?'selected':'') + '>留' + n + '颗</option>').join('')}
+                  </select>
+                </label>
+              </div>
+              <div class="pcopt-tb-opts">
+                <label><input type="checkbox" data-tb="berry-razz" ${state.tbAutoBerryRazz ? 'checked' : ''}> 金蔓莓(${save.items?.['golden-razz-berry'] || 0})</label>
+                <label><input type="checkbox" data-tb="berry-pinap" ${state.tbAutoBerryPinap ? 'checked' : ''}> 凰梨果(${save.items?.['pinap-berry'] || 0})</label>
+                <label><input type="checkbox" data-tb="berry-lansat" ${state.tbAutoBerryLansat ? 'checked' : ''}> 兰萨果(${save.items?.['lansat-berry'] || 0})</label>
+                <label><input type="checkbox" data-tb="berry-starf" ${state.tbAutoBerryStarf ? 'checked' : ''}> 星桃果(${save.items?.['starf-berry'] || 0})</label>
+                <label title="超级团战窗口 1h → 2h"><input type="checkbox" data-tb="berry-rowap" ${state.tbAutoBerryRowap ? 'checked' : ''}> 🍇雾莲(${save.items?.['rowap-berry'] || 0})</label>
+                <label title="野生超级石群战 ×5"><input type="checkbox" data-tb="berry-pomeg" ${state.tbAutoBerryPomeg ? 'checked' : ''}> 🍒榴石(${save.items?.['pomeg-berry'] || 0})</label>
+              </div>
             </div>
-            <div class="pcopt-tb-opts">
-              <label title="进场主动优化10人队，~2.5分钟演出防打断"><input type="checkbox" data-tb="daily-bloc" ${state.tbDailyBloc ? 'checked' : ''}> ① 方块Boss(${blocQ.done}/${blocQ.perDay})</label>
-              <label title="每日经验第1！进场主动优化6人克制队，全自动推塔"><input type="checkbox" data-tb="daily-candy" ${state.tbDailyCandy ? 'checked' : ''}> ② 糖果工厂(${candyQ.done}/${candyQ.perDay})</label>
-              <label title="绝不代抽签！只打已手动确认的地区，进场自动「最快通关」配队与队友"><input type="checkbox" data-tb="daily-raid" ${state.tbDailyRaid ? 'checked' : ''}> ③ 已抽签团战(${raidSt.done ? '✓' : (raidSt.drawn ? capText(raidSt.reg) + ' ' + raidSt.pity + '/150' : '待手动抽签')})</label>
+          </details>
+          <details class="pcopt-fold" data-det="tb-daily-guard">
+            <summary>
+              <span class="pcopt-fold-t">🛡️ 后台零打扰 &amp; 节流休眠</span>
+              <span class="pcopt-fold-m">${bgOnTags.length ? esc(bgOnTags.slice(0, 3).join('·')) + ' · ' : ''}${safeSumTag}</span>
+            </summary>
+            <div class="pcopt-fold-b">
+              <div class="pcopt-tb-opts">
+                <label title="自动跳过过场动画、新宠卡、欢迎回来、残留资料卡"><input type="checkbox" data-tb="auto-dismiss" ${state.tbAutoDismiss ? 'checked' : ''}> 清安全弹窗</label>
+                <label>
+                  <input type="checkbox" data-tb="auto-ret" ${state.tbAutoReturnAdv ? 'checked' : ''}> 空闲回冒险
+                  <select data-tb="idle-sec">
+                    ${[30,60,90,120,180,300].map(s => '<option value="' + s + '" ' + (state.tbIdleReturnSec===s?'selected':'') + '>' + s + 's</option>').join('')}
+                  </select>
+                </label>
+                <label title="领奖后自动避开主队与今日已下井，跑满9/9"><input type="checkbox" data-tb="auto-under" ${state.tbAutoUnder ? 'checked' : ''}> 地下自动收派</label>
+                <label title="出发灰掉或未满3人时自动重配最强3人"><input type="checkbox" data-tb="auto-under-opt" ${state.tbAutoUnderOpt ? 'checked' : ''}> 地下重配3人</label>
+                <label title="纯内存监测 hatchAt <= now 自动孵化"><input type="checkbox" data-tb="auto-hatch" ${state.tbAutoHatch ? 'checked' : ''}> 自动孵蛋</label>
+              </div>
+              <div style="border-top:1px dashed rgba(148,163,184,.18);padding-top:5px;display:flex;flex-direction:column;gap:5px">
+                <div class="pcopt-tb-opts">
+                  <label><input type="checkbox" data-tb="safe-human" ${state.tbSafeHuman ? 'checked' : ''}> 拟人节流</label>
+                  <label>上限
+                    <select data-tb="safe-maxhr" ${state.tbSafeHuman ? '' : 'disabled'}>
+                      ${[[45, '45/h'], [60, '60/h(荐)'], [80, '80/h'], [120, '120/h']].map(([n, lbl]) => '<option value="' + n + '" ' + (+state.tbSafeMaxHr === n ? 'selected' : '') + '>' + lbl + '</option>').join('')}
+                    </select>
+                  </label>
+                  <label><input type="checkbox" data-tb="safe-rest-on" ${state.tbSafeRestOn ? 'checked' : ''}> 自动休眠</label>
+                  <label>连挂
+                    <select data-tb="safe-workmin" ${state.tbSafeRestOn ? '' : 'disabled'}>
+                      ${[[60, '1h'], [120, '2h'], [150, '2.5h'], [180, '3h'], [240, '4h']].map(([n, lbl]) => '<option value="' + n + '" ' + (+state.tbSafeWorkMin === n ? 'selected' : '') + '>' + lbl + '</option>').join('')}
+                    </select>
+                  </label>
+                  <label>休
+                    <select data-tb="safe-breakmin" ${state.tbSafeRestOn ? '' : 'disabled'}>
+                      ${[[15, '15分'], [25, '25分'], [35, '35分'], [45, '45分']].map(([n, lbl]) => '<option value="' + n + '" ' + (+state.tbSafeBreakMin === n ? 'selected' : '') + '>' + lbl + '</option>').join('')}
+                    </select>
+                  </label>
+                </div>
+                <div class="pcopt-row" style="gap:5px;flex-wrap:wrap;align-items:center">
+                  ${safeBreaking
+                    ? '<button class="btn small" data-tb="safe-resume">▶ 立即恢复</button>'
+                    : '<button class="btn small ghost" data-tb="safe-break-now">⏸ 立即休眠</button>'}
+                  <button class="btn small ghost" data-tb="safe-reset">🔄 归零计时</button>
+                  <span class="pcopt-mut" style="font-size:11px">仅礼貌降频，不碰游戏检测</span>
+                </div>
+                ${state.tbSafeRestOn ? `<div class="pcopt-prog"><i style="width:${safeBreaking ? 100 : pct}%"></i></div>` : ''}
+              </div>
             </div>
-            ${state.tbDailyActive ? '<div style="font-size:11.5px;color:#fde047">▶ 当前执行中：' + esc(state.tbDailyActive.kind) + '（打完自动推进并回原挂机章）</div>' : '<div class="pcopt-mut" style="font-size:11px">每天先打 2 次糖果工厂（≈1.7亿XP/h + 神奇糖），打完自动回 Ch101 挂机</div>'}
-          </div>
-          <div class="pcopt-tb-card" style="grid-column:1 / -1">
-            <div class="pcopt-tb-h"><span>❤️ 练级伙伴 & 🍓 原地续树果</span><span class="pcopt-mut" style="font-weight:400;font-size:11px">零切屏 · &lt;10分补</span></div>
-            <div class="pcopt-tb-opts">
-              <label>
-                <input type="checkbox" data-tb="auto-buddy" ${state.tbAutoBuddy ? 'checked' : ''}> 切伙伴
-                <select data-tb="buddy-mode" style="padding:1px 4px;border-radius:4px;font-size:11px">
-                  <option value="smart" ${(state.tbBuddyMode||'smart')==='smart'?'selected':''}>不亏糖均衡(≥2级&amp;ko≤5)</option>
-                  <option value="common_candy" ${state.tbBuddyMode==='common_candy'?'selected':''}>低稀有度伙伴糖最大化(常见5KO)</option>
-                  <option value="high_rank" ${state.tbBuddyMode==='high_rank'?'selected':''}>高阶R3-R5主力优先(吃1.3×)</option>
-                  <option value="max" ${state.tbBuddyMode==='max'?'selected':''}>满100级再切</option>
-                  <option value="lowest" ${state.tbBuddyMode==='lowest'?'selected':''}>始终最低级</option>
-                </select>
-              </label>
-              <label>底线
-                <select data-tb="berry-min" style="padding:1px 4px;border-radius:4px;font-size:11px">
-                  ${[10,20,50].map(n => '<option value="' + n + '" ' + (state.tbBerryMinStock===n?'selected':'') + '>留' + n + '颗</option>').join('')}
-                </select>
-              </label>
-            </div>
-            <div class="pcopt-tb-opts">
-              <label><input type="checkbox" data-tb="berry-razz" ${state.tbAutoBerryRazz ? 'checked' : ''}> 金蔓莓(${save.items?.['golden-razz-berry'] || 0})</label>
-              <label><input type="checkbox" data-tb="berry-pinap" ${state.tbAutoBerryPinap ? 'checked' : ''}> 凰梨果(${save.items?.['pinap-berry'] || 0})</label>
-              <label><input type="checkbox" data-tb="berry-lansat" ${state.tbAutoBerryLansat ? 'checked' : ''}> 兰萨果(${save.items?.['lansat-berry'] || 0})</label>
-              <label><input type="checkbox" data-tb="berry-starf" ${state.tbAutoBerryStarf ? 'checked' : ''}> 星桃果(${save.items?.['starf-berry'] || 0})</label>
-              <label title="v0.6.33：正在打未出货的章节超级团战时自动吃 1 颗雾莲果，将窗口从 1h 延至 2h"><input type="checkbox" data-tb="berry-rowap" ${state.tbAutoBerryRowap ? 'checked' : ''}> 🍇雾莲果(${save.items?.['rowap-berry'] || 0})</label>
-              <label title="v0.6.33：循环刷野生超级石时自动续吃榴石果，群战 5 只全部独立判定超级石(效率×5)"><input type="checkbox" data-tb="berry-pomeg" ${state.tbAutoBerryPomeg ? 'checked' : ''}> 🍒榴石果(${save.items?.['pomeg-berry'] || 0})</label>
-            </div>
-          </div>
-        </div>
-        ${(() => {
-          const workMin = Math.floor((state.tbSafeWorkMs || 0) / 60000);
-          const limMin = Math.max(1, Math.round((state.tbSafeWorkLimitMs || ((+state.tbSafeWorkMin || 150) * 60000)) / 60000));
-          const pct = Math.min(100, Math.round(workMin / limMin * 100));
-          const paceSt = huntPacing.state(nowMs);
-          const safeBadge = safeBreaking
-            ? `<span class="pcopt-tag wait">🛡️ 休眠中 · 剩 ${esc(mmss(state.tbSafeBreakUntil - nowMs))}</span>`
-            : `<span class="pcopt-tag ${state.tbSafeHuman ? 'ok' : ''}">近1h重启 ${paceSt.restartsLastHour}/${state.tbSafeHuman ? state.tbSafeMaxHr : HUNT_RESTARTS_PER_HOUR} · 连挂 ${workMin}/${limMin}分</span>`;
-          return `<div class="pcopt-tb-card" style="margin-top:8px">
-            <div class="pcopt-tb-h">
-              <span>🛡️ 温和拟人节流 & 自动作息暂停</span>
-              ${safeBadge}
-            </div>
-            <div class="pcopt-tb-opts">
-              <label title="开启后：自动重启前增加 1.8~4.8 秒随机停顿、延长重启间隔并错开后台收菜周期（手动点按钮仍 0 延迟）">
-                <input type="checkbox" data-tb="safe-human" ${state.tbSafeHuman ? 'checked' : ''}> 温和拟人节流
-              </label>
-              <label>每小时重启上限
-                <select data-tb="safe-maxhr" style="padding:1px 4px;border-radius:4px;font-size:11px" ${state.tbSafeHuman ? '' : 'disabled'}>
-                  ${[[45, '45次/h（极稳）'], [60, '60次/h（推荐）'], [80, '80次/h（均衡）'], [120, '120次/h（原速）']].map(([n, lbl]) => '<option value="' + n + '" ' + (+state.tbSafeMaxHr === n ? 'selected' : '') + '>' + lbl + '</option>').join('')}
-                </select>
-              </label>
-            </div>
-            <div class="pcopt-tb-opts">
-              <label title="连续自动挂机达到设定时长后自动进入休眠（实际时长带 ±10%~15% 随机抖动），期间暂停一切切图、重启与后台收菜">
-                <input type="checkbox" data-tb="safe-rest-on" ${state.tbSafeRestOn ? 'checked' : ''}> 自动作息休眠
-              </label>
-              <label>连挂
-                <select data-tb="safe-workmin" style="padding:1px 4px;border-radius:4px;font-size:11px" ${state.tbSafeRestOn ? '' : 'disabled'}>
-                  ${[[60, '1小时'], [120, '2小时'], [150, '2.5小时'], [180, '3小时'], [240, '4小时']].map(([n, lbl]) => '<option value="' + n + '" ' + (+state.tbSafeWorkMin === n ? 'selected' : '') + '>' + lbl + '</option>').join('')}
-                </select>
-              </label>
-              <label>后休眠
-                <select data-tb="safe-breakmin" style="padding:1px 4px;border-radius:4px;font-size:11px" ${state.tbSafeRestOn ? '' : 'disabled'}>
-                  ${[[15, '15分'], [25, '25分'], [35, '35分'], [45, '45分']].map(([n, lbl]) => '<option value="' + n + '" ' + (+state.tbSafeBreakMin === n ? 'selected' : '') + '>' + lbl + '</option>').join('')}
-                </select>
-              </label>
-              ${safeBreaking
-                ? '<button class="btn small" data-tb="safe-resume">▶ 立即恢复</button>'
-                : '<button class="btn small ghost" data-tb="safe-break-now">⏸ 立即休眠</button>'}
-              <button class="btn small ghost" data-tb="safe-reset">🔄 归零计时</button>
-            </div>
-            ${state.tbSafeRestOn ? `<div class="pcopt-prog"><i style="width:${safeBreaking ? 100 : pct}%"></i></div>` : ''}
-            <div class="pcopt-mut" style="font-size:11px">💡 仅做礼貌降频与自然作息停顿，绝不篡改任何游戏检测；刷细胞/灵魂夜间最稳仍推荐直接用游戏官方 8 小时离线挂机。</div>
-          </div>`;
-        })()}
-        ${hasData ? `<details class="pcopt-det" data-det="tb-quickfarm" style="margin-top:8px"><summary style="cursor:pointer;font-weight:600;font-size:12.5px">⚡ 快捷刷取预设（金钱 / 经验 / 综合 / 糖果 / 树果）${activeFarm.length ? ' <span class="pcopt-tb-pill">运行中:' + esc(activeFarm.map(p => p.label).join('/')) + '</span>' : ''}</summary><div style="margin-top:6px">${farmPicksHtml(save, hunterRunning)}</div></details>` : ''}`;
+          </details>
+          ${hasData ? `<details class="pcopt-fold" data-det="tb-quickfarm"><summary><span class="pcopt-fold-t">⚡ 快捷刷取预设</span><span class="pcopt-fold-m">${activeFarm.length ? '<span class="pcopt-tb-pill" style="margin:0">▶ ' + esc(activeFarm.map(p => p.label).join('/')) + '</span>' : '金钱 · 经验 · 树果'}</span></summary><div class="pcopt-fold-b">${farmPicksHtml(save, hunterRunning)}</div></details>` : ''}
+        </div>`;
     } else if (curTab === 'elite') {
       const m = cardSize();
       const liveRoamCards = liveRoamList.length
@@ -18333,6 +18391,7 @@
         refreshUi();
       });
       el.querySelectorAll('img[data-fb-ico]').forEach(img => { img.onerror = () => { img.style.display = 'none'; }; });
+      el.querySelectorAll('.pcopt-stop-tog').forEach(lbl => lbl.addEventListener('click', e => e.stopPropagation()));
       el.querySelector('[data-act="stopall"]')?.addEventListener('click', () => {
         let stoppedAny = false;
         if (state.tbSchedRunning) { state.tbSchedRunning = false; state.tbSchedCur = ''; try { localStorage.setItem('pcopt-sched-on', '0'); } catch {} stoppedAny = true; }
