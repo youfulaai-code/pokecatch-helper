@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.38
-// @description  精简稳定全能版 v38：全面重构「🏠 日常与练级」页签的手机与桌面宜人度——大幅压缩按钮尺寸与下拉文案长度，手机端采用整齐 2×2 参数网格防撑爆；高频核心「🎓 刷经验·钱·糖」一屏直达（启动/停止/买特大糖/重置/释放），策略开关与替补队列及每日一条龙/伙伴续果/后台护盾节流均升级为带实时状态摘要的单行折叠抽屉，手机一屏即可看完所有状态与核心操作。
+// @version      1.20.9-lite.39
+// @description  精简稳定全能版 v39：全插件 6 大页签 + 顶部日常雷达统一紧凑化与手机端宜人度重做——全局压紧工具箱按钮/下拉/横幅高度；「🎛️ 总控队列」大幅瘦身并新增「🔓 释放」键与紧凑优先级行；「⚔️ 精英与神兽」「💎 超级石」「🎒 道具与特殊宠」「📖 缺宠与诊断」全面统一为高频置顶 + 带实时状态摘要的单行折叠抽屉，电脑和手机各页签均能一屏掌握全貌。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.38';
+  const SCRIPT_VER = '1.20.9-lite.39';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -9004,37 +9004,45 @@
       .pcopt-farm-txt{display:block;padding:5px 7px 6px}
       .pcopt-farm-txt b{display:block;font-size:13px;line-height:1.2}
       .pcopt-farm-txt small{display:block;color:var(--muted);font-size:11px;line-height:1.3}
-      .pcopt-tb-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0 8px}
-      .pcopt-tb-tabs button{padding:4px 10px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--text);font-size:12px;cursor:pointer;opacity:.82}
+      .pcopt-tb-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:5px 0 6px}
+      .pcopt-tb-tabs button{padding:3px 9px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--text);font-size:11.5px;line-height:1.3;cursor:pointer;opacity:.82}
       .pcopt-tb-tabs button.on{background:color-mix(in srgb,var(--yellow) 16%,var(--panel));border-color:var(--yellow);color:var(--text);font-weight:700;opacity:1}
-      .pcopt-tb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:8px}
-      .pcopt-tb-card{border:1px solid color-mix(in srgb,var(--line) 80%,transparent);border-radius:8px;padding:7px 9px;background:rgba(15,23,42,.26);display:flex;flex-direction:column;gap:5px}
-      .pcopt-tb-card .btn.small,.pcopt-fold .btn.small{padding:3px 8px;font-size:11.5px;line-height:1.3;min-height:0}
-      .pcopt-tb-card select,.pcopt-fold select{padding:2px 5px;font-size:11.5px;min-width:0;max-width:100%}
-      .pcopt-tb-h{font-size:12.5px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+      [data-pcopt="toolbox"] .btn.small,[data-pcopt="dailybar"] .btn.small{padding:2px 7px;font-size:11.5px;line-height:1.25;min-height:0}
+      [data-pcopt="toolbox"] select{padding:2px 5px;font-size:11.5px;line-height:1.25;min-width:0;max-width:100%}
+      [data-pcopt="toolbox"] .pcopt-banner{padding:3px 7px;margin-bottom:5px;font-size:11.5px;gap:6px}
+      .pcopt-tb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:6px}
+      .pcopt-tb-card{border:1px solid color-mix(in srgb,var(--line) 80%,transparent);border-radius:8px;padding:6px 8px;background:rgba(15,23,42,.26);display:flex;flex-direction:column;gap:5px}
+      .pcopt-tb-h{font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
       .pcopt-tb-opts{display:flex;flex-wrap:wrap;gap:5px 10px;align-items:center;font-size:11.5px}
       .pcopt-tb-opts label{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
-      .pcopt-tb-pill{display:inline-block;padding:1px 6px;border-radius:999px;font-size:11px;border:1px solid color-mix(in srgb,#4ade80 65%,var(--line));color:#4ade80;margin-left:4px;font-weight:600}
-      .pcopt-farm-acts{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
-      .pcopt-farm-bar{display:flex;flex-wrap:wrap;gap:5px 8px;align-items:center;font-size:11.5px}
+      .pcopt-tb-pill{display:inline-block;padding:0 5px;border-radius:999px;font-size:10.5px;line-height:1.5;border:1px solid color-mix(in srgb,#4ade80 65%,var(--line));color:#4ade80;margin-left:4px;font-weight:600}
+      .pcopt-farm-acts{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+      .pcopt-farm-bar{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;font-size:11.5px}
       .pcopt-farm-bar label{display:inline-flex;align-items:center;gap:4px;min-width:0}
-      .pcopt-subdet{border-top:1px dashed rgba(148,163,184,.2);padding-top:5px;margin-top:1px}
+      .pcopt-subdet{border-top:1px dashed rgba(148,163,184,.2);padding-top:4px;margin-top:1px}
       .pcopt-subdet>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;color:var(--muted);user-select:none;padding:1px 0}
       .pcopt-subdet>summary::-webkit-details-marker{display:none}
       .pcopt-subdet-b{display:flex;flex-direction:column;gap:5px;padding-top:5px}
-      .pcopt-fold-stack{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+      .pcopt-fold-stack{display:flex;flex-direction:column;gap:5px;margin-top:5px}
       .pcopt-fold{border:1px solid color-mix(in srgb,var(--line) 80%,transparent);border-radius:8px;background:rgba(15,23,42,.24);overflow:hidden}
-      .pcopt-fold>summary{list-style:none;cursor:pointer;padding:6px 9px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:12px;user-select:none}
+      .pcopt-fold>summary{list-style:none;cursor:pointer;padding:5px 8px;display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;font-size:12px;user-select:none}
       .pcopt-fold>summary::-webkit-details-marker{display:none}
       .pcopt-fold-t{display:inline-flex;align-items:center;gap:4px;font-weight:700;min-width:0}
       .pcopt-fold-t::before{content:'▸';font-size:10px;opacity:.65;width:10px;display:inline-block}
       .pcopt-fold[open]>summary .pcopt-fold-t::before{content:'▾'}
-      .pcopt-fold-m{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-left:auto;flex-wrap:wrap}
-      .pcopt-fold-b{padding:6px 9px 8px;border-top:1px dashed rgba(148,163,184,.18);display:flex;flex-direction:column;gap:6px}
-      .pcopt-stop-tog{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;color:var(--text);cursor:pointer;padding:1px 5px;border-radius:4px;border:1px solid color-mix(in srgb,var(--line) 75%,transparent);background:rgba(15,23,42,.35)}
-      .pcopt-sched-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:5px 8px;border:1px solid color-mix(in srgb,var(--line) 75%,transparent);border-radius:6px;background:rgba(15,23,42,.22);font-size:12px}
+      .pcopt-fold-m{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);margin-left:auto;flex-wrap:wrap}
+      .pcopt-fold-b{padding:5px 8px 7px;border-top:1px dashed rgba(148,163,184,.18);display:flex;flex-direction:column;gap:5px}
+      .pcopt-stop-tog{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--text);cursor:pointer;padding:1px 5px;border-radius:4px;border:1px solid color-mix(in srgb,var(--line) 75%,transparent);background:rgba(15,23,42,.35)}
+      .pcopt-sched-row{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 7px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent);border-radius:6px;background:rgba(15,23,42,.22);font-size:11.5px;line-height:1.3}
       .pcopt-sched-row.cur{border-color:#4ade80;background:rgba(34,197,94,.09)}
-      .pcopt-sched-row.off{opacity:.55}
+      .pcopt-sched-row.off{opacity:.52}
+      .pcopt-sched-l{display:inline-flex;align-items:center;gap:5px;min-width:0;flex-shrink:0}
+      .pcopt-sched-r{display:inline-flex;align-items:center;gap:5px;min-width:0;margin-left:auto;justify-content:flex-end}
+      .pcopt-sched-badge{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
+      .pcopt-sched-mv{padding:0 4px!important;min-width:18px;font-size:10.5px!important;line-height:1.35!important}
+      .pcopt-radar-box{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:4px 7px;margin-bottom:4px;border:1px solid var(--line);border-radius:7px;background:rgba(15,23,42,.35)}
+      .pcopt-radar-box.sprint{border-color:rgba(234,179,8,.4);background:rgba(234,179,8,.07)}
+      .pcopt-radar-chip{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border:1px solid;border-radius:999px;font-size:11px;line-height:1.35;background:transparent;cursor:pointer;white-space:nowrap}
       .pcopt-ms-bar{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
       .pcopt-ms-bar button.chip{padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--text);font-size:11.5px;cursor:pointer;opacity:.85}
       .pcopt-ms-bar button.chip.on{background:color-mix(in srgb,var(--yellow) 18%,var(--panel));border-color:var(--yellow);font-weight:700;opacity:1}
@@ -9079,17 +9087,25 @@
         .pcopt-block .pcopt-mut{font-size:11.5px;line-height:1.4}
         .pcopt-block .btn.small{font-size:11.5px;padding:3px 7px}
         .pcopt-block select{font-size:11.5px;padding:2px 5px}
-        .pcopt-tb-grid{grid-template-columns:minmax(0,1fr);gap:6px}
-        .pcopt-tb-card{padding:6px 8px}
-        .pcopt-tb-card .btn.small,.pcopt-fold .btn.small{padding:3px 7px;font-size:11px}
+        .pcopt-tb-grid{grid-template-columns:minmax(0,1fr);gap:5px}
+        .pcopt-tb-card{padding:5px 7px;gap:4px}
+        [data-pcopt="toolbox"] .btn.small,[data-pcopt="dailybar"] .btn.small{padding:2px 6px;font-size:11px}
+        [data-pcopt="toolbox"] .pcopt-banner{padding:3px 5px;font-size:11px}
         .pcopt-farm-acts{gap:4px}
         .pcopt-farm-bar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 6px}
         .pcopt-farm-bar label{flex-direction:column;align-items:stretch;gap:2px;font-size:10.5px;color:var(--muted)}
         .pcopt-farm-bar select{width:100%;font-size:11px}
         .pcopt-fold>summary{padding:5px 7px;font-size:11.5px}
         .pcopt-fold-m{font-size:10.5px}
-        .pcopt-fold-b{padding:5px 7px 7px}
-        .pcopt-tb-tabs button{padding:3px 7px;font-size:11px}
+        .pcopt-fold-b{padding:5px 7px 6px}
+        .pcopt-sched-row{flex-wrap:wrap;padding:4px 6px;gap:3px 6px;font-size:11px}
+        .pcopt-sched-r{width:100%;justify-content:space-between;padding-left:20px}
+        .pcopt-sched-badge{max-width:74vw;font-size:10.5px}
+        .pcopt-radar-box{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:3px 6px;gap:4px}
+        .pcopt-radar-box::-webkit-scrollbar{display:none}
+        .pcopt-radar-chip{font-size:10.5px;padding:1px 5px;flex:0 0 auto}
+        .pcopt-tb-tabs{gap:3px;margin:4px 0 5px}
+        .pcopt-tb-tabs button{padding:2px 6px;font-size:11px}
         .pcopt-ms-list,.pcopt-item-list{grid-template-columns:minmax(0,1fr);max-height:none}
       }
     `;
@@ -14309,7 +14325,7 @@
         gold: 'border-color:#eab308;color:#fde047;font-weight:700;background:rgba(234,179,8,.12)',
         mut: 'border-color:var(--line);opacity:.85'
       };
-      return '<button type="button" data-daily-go="' + screen + '" title="' + esc(tip) + '" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid;border-radius:999px;font-size:11.5px;background:transparent;cursor:pointer;' + (colors[tone] || colors.mut) + '">' + text + '</button>';
+      return '<button type="button" class="pcopt-radar-chip" data-daily-go="' + screen + '" title="' + esc(tip) + '" style="' + (colors[tone] || colors.mut) + '">' + text + '</button>';
     };
     const parts = [];
     const shInfo = tbIdleGemShards(save, state.data);
@@ -14348,14 +14364,14 @@
     }
     if (isTue) parts.push(chip('raid', '⚡ 周二传说Mega团战日', 'gold', '每周二开放传说超级石团战'));
     if (wbLive || isSat) parts.push(chip('raid', wbLive ? '👑 阿尔宙斯世界首领开启中！' : '👑 周六世界首领日', wbLive ? 'gold' : 'warn', '世界首领活动'));
-    parts.push('<button type="button" data-daily-ret-tog="1" title="单击一键开启/暂停「空闲自动切回冒险页」（看图鉴/配队/交易不想被切屏时点一下即可暂停）" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:11px;background:transparent;cursor:pointer;opacity:' + (state.tbAutoReturnAdv ? '.9' : '.6') + '">' + (state.tbAutoReturnAdv ? ('🔄 空闲' + state.tbIdleReturnSec + 's回冒险') : '⏸ 不自动回冒险') + '</button>');
+    parts.push('<button type="button" class="pcopt-radar-chip" data-daily-ret-tog="1" title="单击一键开启/暂停「空闲自动切回冒险页」（看图鉴/配队/交易不想被切屏时点一下即可暂停）" style="border-color:var(--line);opacity:' + (state.tbAutoReturnAdv ? '.9' : '.6') + '">' + (state.tbAutoReturnAdv ? ('🔄 ' + state.tbIdleReturnSec + 's回冒险') : '⏸ 不回冒险') + '</button>');
     const sprintTips = computeProactiveSprintTips(save, state.data, now);
     const sprintHtml = sprintTips.length
-      ? '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:5px 8px;margin-bottom:6px;border:1px solid rgba(234,179,8,.4);border-radius:8px;background:rgba(234,179,8,.07)"><span style="font-size:11.5px;font-weight:700;color:#fde047">🎯 冲刺领航</span>'
+      ? '<div class="pcopt-radar-box sprint"><span style="font-size:11px;font-weight:700;color:#fde047;flex:0 0 auto">🎯 领航</span>'
         + sprintTips.map(t => chip(t.screen + (t.tab ? '|' + t.tab : ''), esc(t.text), t.tone || 'warn', '点击前往对应页面处理')).join('')
         + '</div>'
       : '';
-    const html = '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;margin-bottom:6px;border:1px solid var(--line);border-radius:8px;background:rgba(15,23,42,.35)"><span style="font-size:11.5px;font-weight:600;opacity:.8">📋 日常雷达</span>' + parts.join('') + '</div>' + sprintHtml;
+    const html = '<div class="pcopt-radar-box"><span style="font-size:11px;font-weight:600;opacity:.8;flex:0 0 auto">📋 雷达</span>' + parts.join('') + '</div>' + sprintHtml;
     const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, eggsMax, pUsedS, pOpenS, buddyMissing, isTue, isSat, wbLive, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
     mountBlock(host, 'dailybar', sig, html, el => {
       el.querySelectorAll('[data-daily-go]').forEach(b => b.onclick = () => {
@@ -17275,27 +17291,27 @@
       pokePills.push(`<span class="pcopt-tag ok">🟢 当前可抓 ${openPokeCnt} 只</span>`);
     }
 
-    return `<div style="display:flex;flex-direction:column;gap:8px">
+    return `<div style="display:flex;flex-direction:column;gap:5px">
       ${lockNote}
       <div class="pcopt-tb-card">
         <div class="pcopt-tb-h" data-farm-fold="items" style="cursor:pointer;user-select:none" title="点击折叠或展开本区块">
-          <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap"><span>${foldItems ? '▶' : '▼'}</span><span>🎒 收集素材 & 剧情道具一键刷取（待刷 ${farmLeft.length} 项）</span>${itemPills.join('')}</span>
-          <span style="display:inline-flex;align-items:center;gap:6px">
-            ${loop?.running ? '<button class="btn small" data-act="stop-loop">⏹ 停止当前循环</button>' : ''}
+          <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><span>${foldItems ? '▸' : '▾'}</span><span>🎒 素材 &amp; 剧情道具 (${farmLeft.length})</span>${itemPills.join('')}</span>
+          <span style="display:inline-flex;align-items:center;gap:5px">
+            ${loop?.running ? '<button class="btn small" data-act="stop-loop">⏹ 停止</button>' : ''}
             <span class="pcopt-mut" style="font-weight:400;font-size:11px">${foldItems ? '展开' : '收起'}</span>
           </span>
         </div>
-        ${foldItems ? '' : `<div class="pcopt-mut" style="font-size:11.5px">${loopStatusLine}${adv?.paused ? ' · ⚠ 冒险已暂停' : ''}</div>${itemCards}`}
+        ${foldItems ? '' : `<div class="pcopt-mut" style="font-size:11px">${loopStatusLine}${adv?.paused ? ' · ⚠ 冒险已暂停' : ''}</div>${itemCards}`}
       </div>
       <div class="pcopt-tb-card">
         <div class="pcopt-tb-h" data-farm-fold="poke" style="cursor:pointer;user-select:none" title="点击折叠或展开本区块">
-          <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap"><span>${foldPoke ? '▶' : '▼'}</span><span>✨ 特殊天气 / 时段宝可梦捕捉器（缺失 ${poke.length} 只）</span>${pokePills.join('')}</span>
-          <span style="display:inline-flex;align-items:center;gap:6px">
-            ${pokeRun?.running ? '<button class="btn small" data-act="stop-poke">⏹ 停止捕捉</button>' : ''}
+          <span style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap"><span>${foldPoke ? '▸' : '▾'}</span><span>✨ 天气/时段特殊宠 (缺${poke.length})</span>${pokePills.join('')}</span>
+          <span style="display:inline-flex;align-items:center;gap:5px">
+            ${pokeRun?.running ? '<button class="btn small" data-act="stop-poke">⏹ 停止</button>' : ''}
             <span class="pcopt-mut" style="font-weight:400;font-size:11px">${foldPoke ? '展开' : '收起'}</span>
           </span>
         </div>
-        ${foldPoke ? '' : `<div class="pcopt-mut" style="font-size:11.5px">${pokeStatusLine}</div>${pokeCards}`}
+        ${foldPoke ? '' : `<div class="pcopt-mut" style="font-size:11px">${pokeStatusLine}</div>${pokeCards}`}
       </div>
     </div>`;
   }
@@ -17481,37 +17497,37 @@
 
     // 排队中的野生/定点芯片
     const msQHtml = state.tbMegaStoneQueue.length
-      ? state.tbMegaStoneQueue.map((k, i) => `<span style="display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border:1px solid ${state.tbMegaStoneCur === k ? '#4ade80' : 'var(--line)'};border-radius:4px;font-size:11.5px">${i + 1}. ${esc(displayItem(k).replace(/进化石$/, '石'))} <a href="#" data-tb-msdel="${esc(k)}" style="color:#f87171;text-decoration:none">×</a></span>`).join(' ')
-      : '<span class="pcopt-mut" style="font-size:11.5px">野生/定点接力队列为空（点下方卡片「➕ 排入接力」或「+ 全部入队」）</span>';
+      ? state.tbMegaStoneQueue.map((k, i) => `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border:1px solid ${state.tbMegaStoneCur === k ? '#4ade80' : 'var(--line)'};border-radius:4px;font-size:11px">${i + 1}. ${esc(displayItem(k).replace(/进化石$/, '石'))} <a href="#" data-tb-msdel="${esc(k)}" style="color:#f87171;text-decoration:none">×</a></span>`).join(' ')
+      : '';
 
     const raidFilterCount = (state.tbMegaRaidFilter || []).length;
     const topAutoBar = `
-      <div class="pcopt-tb-card" style="gap:5px">
+      <div class="pcopt-tb-card" style="gap:4px">
         <div class="pcopt-tb-h">
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;font-size:12px" title="开启后，只要天气超级团战开放（勾选心愿则仅打心愿，未勾则见开就打）立刻自动进场补满6人开刷">
-              <input type="checkbox" data-tb="mraid-auto" ${state.tbMegaRaidAuto ? 'checked' : ''}> 🔥 自动巡逻天气团战${raidFilterCount ? `（心愿 ${raidFilterCount} 颗）` : '（全选）'}
+          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+            <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;font-size:11.5px" title="开启后，只要天气超级团战开放（勾选心愿则仅打心愿，未勾则见开就打）立刻自动进场补满6人开刷">
+              <input type="checkbox" data-tb="mraid-auto" ${state.tbMegaRaidAuto ? 'checked' : ''}> 🔥 巡逻团战${raidFilterCount ? `(心愿${raidFilterCount})` : ''}
             </label>
-            <label style="font-weight:400;font-size:12px;display:inline-flex;align-items:center;gap:4px" title="智能追闪（推荐）：还没普通石时刷到普通即停；已有普通石而你排入队列/开刷时，自动追闪光版到底！">停手条件
-              <select data-tb="mega-stop" style="padding:1px 4px;border-radius:4px;font-size:11.5px">
-                <option value="smart" ${state.tbMegaStopMode !== 'both' && state.tbMegaStopMode !== 'plainOnly' ? 'selected' : ''}>智能（已有普通自动追闪✦）</option>
-                <option value="both" ${state.tbMegaStopMode === 'both' ? 'selected' : ''}>普通+闪光两版全齐</option>
-                <option value="plainOnly" ${state.tbMegaStopMode === 'plainOnly' ? 'selected' : ''}>仅补普通石</option>
+            <label style="font-weight:400;font-size:11.5px;display:inline-flex;align-items:center;gap:3px" title="智能追闪：没普通补普通，已有普通排入则追闪光版到底">停手
+              <select data-tb="mega-stop">
+                <option value="smart" ${state.tbMegaStopMode !== 'both' && state.tbMegaStopMode !== 'plainOnly' ? 'selected' : ''}>智能追闪✦</option>
+                <option value="both" ${state.tbMegaStopMode === 'both' ? 'selected' : ''}>普+闪全齐</option>
+                <option value="plainOnly" ${state.tbMegaStopMode === 'plainOnly' ? 'selected' : ''}>仅补普通</option>
               </select>
             </label>
           </div>
-          <div style="display:flex;gap:5px;flex-wrap:wrap">
-            <button class="btn small ${state.tbMegaStoneRunning ? '' : 'ghost'}" data-tb="mstoggle">${state.tbMegaStoneRunning ? '⏹ 停止野生接力' : '▶ 启动野生接力'}</button>
-            <button class="btn small ghost" data-tb="msaddall" title="用全部未齐的野生/定点超级石覆盖当前队列">⚡ 全部野生覆盖入队</button>
-            <button class="btn small ghost" data-tb="msclear" ${state.tbMegaStoneQueue.length ? '' : 'disabled'} title="清空超级石接力队列">🧹 清空</button>
+          <div class="pcopt-farm-acts">
+            <button class="btn small ${state.tbMegaStoneRunning ? '' : 'ghost'}" data-tb="mstoggle">${state.tbMegaStoneRunning ? '⏹ 停野生' : '▶ 野生接力'}</button>
+            <button class="btn small ghost" data-tb="msaddall" title="用全部未齐的野生/定点超级石覆盖当前队列">⚡ 全野生</button>
+            <button class="btn small ghost" data-tb="msclear" ${state.tbMegaStoneQueue.length ? '' : 'disabled'} title="清空超级石接力队列">🧹 清(${state.tbMegaStoneQueue.length})</button>
           </div>
         </div>
-        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">${msQHtml}</div>
-        ${pendingRows.length ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;border:1px solid #facc15;border-radius:6px;background:rgba(250,204,21,.12);font-size:12px">
-          <span>🎁 <b>待领取超级石</b>：${esc(pendingRows.map(r => displayItem(r.key)).join('、'))}</span>
-          <button class="btn small" data-ms-act="goto" data-screen="gems">前往领取 ›</button>
+        ${msQHtml ? `<div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">${msQHtml}</div>` : ''}
+        ${pendingRows.length ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 7px;border:1px solid #facc15;border-radius:6px;background:rgba(250,204,21,.12);font-size:11.5px">
+          <span>🎁 <b>待领</b>：${esc(pendingRows.map(r => displayItem(r.key).replace(/进化石$/, '石')).join('、'))}</span>
+          <button class="btn small" data-ms-act="goto" data-screen="gems">去领取 ›</button>
         </div>` : ''}
-        ${state.gemNote ? `<div class="pcopt-lock" style="margin:0">${esc(state.gemNote)}</div>` : ''}
+        ${state.gemNote ? `<div class="pcopt-lock" style="margin:0;font-size:11px">${esc(state.gemNote)}</div>` : ''}
       </div>`;
 
     const filterBtns = [
@@ -17846,22 +17862,22 @@
     ).join('') + '</div>';
 
     const homeChoices = [
-      [101, '卡洛斯·打败联盟后 (刷钱/经验双料第1)'],
-      [83, '合众·巨人洞窟 (合众过渡 · 钱0.75×)'],
-      [30, '城都·白银山 (钱0.5×)'],
-      [9, '关都联盟 (旧版 · 钱0.5×无城镇糖)'],
-      [96, '卡洛斯联盟 (钱0.5×无城镇糖)'],
-      [77, '合众联盟 (钱0.5×无城镇糖)'],
-      [60, '神奥联盟'],
-      [43, '丰缘联盟'],
-      [25, '城都联盟'],
-      [-1, '保持当前所在章']
+      [101, 'Ch101 打败联盟后(最优)'],
+      [83, 'Ch83 巨人洞窟(0.75×)'],
+      [30, 'Ch30 白银山(0.5×)'],
+      [9, 'Ch9 关都联盟(旧)'],
+      [96, 'Ch96 卡洛斯联盟'],
+      [77, 'Ch77 合众联盟'],
+      [60, 'Ch60 神奥联盟'],
+      [43, 'Ch43 丰缘联盟'],
+      [25, 'Ch25 城都联盟'],
+      [-1, '保持当前章']
     ];
     const homeOpts = homeChoices.map(([ch, lbl]) => '<option value="' + ch + '" ' + (state.tbSchedHomeCh === ch ? 'selected' : '') + '>' + esc(lbl) + '</option>').join('');
 
-    const statusBanner = `<div class="pcopt-banner" style="margin-bottom:6px">
-      <span class="pcopt-mut">${state.events ? esc(zhChapterName(state.events.name)) + ' · 步骤 ' + (adv?.node ?? '-') + '/' + (adv?.nodes || []).length : '数据加载中'} · 等级上限 <b>${state.events?.cap ?? cap}</b> · ${state.eligible || 0} 只可上阵${state.roamer ? ` · 游走 <b>${esc(displayName(state.roamer.id))}</b> ${(state.roamer.catch * 100).toFixed(1)}%` : ''}</span>
-      ${runLine || state.tbSchedRunning || state.tbLegRunning || state.tbEliteRunning || state.tbMegaStoneRunning || state.tbFarmRunning ? `<span style="display:inline-flex;align-items:center;gap:6px"><span style="color:#4ade80;font-size:11.5px;font-weight:600">▶ ${esc(runLine || (state.tbSchedRunning ? '总控排程中' : state.tbFarmRunning ? '刷级/刷钱托管中' : state.tbLegRunning ? '传说队列中' : state.tbEliteRunning ? '精英接力中' : '超级石接力中'))}</span><button class="btn small" data-act="stopall" ${state.farmBusy ? 'disabled' : ''}>${state.farmBusy ? '⏳ 停止中…' : '⏹ 停止'}</button></span>` : ''}
+    const statusBanner = `<div class="pcopt-banner">
+      <span class="pcopt-mut">${state.events ? esc(zhChapterName(state.events.name)) + ' · ' + (adv?.node ?? '-') + '/' + (adv?.nodes || []).length : '加载中'} · 上限<b>${state.events?.cap ?? cap}</b> · ${state.eligible || 0}只${state.roamer ? ` · 游走<b>${esc(displayName(state.roamer.id))}</b>` : ''}</span>
+      ${runLine || state.tbSchedRunning || state.tbLegRunning || state.tbEliteRunning || state.tbMegaStoneRunning || state.tbFarmRunning ? `<span style="display:inline-flex;align-items:center;gap:5px"><span style="color:#4ade80;font-size:11px;font-weight:600">▶ ${esc(runLine || (state.tbSchedRunning ? '总控排程' : state.tbFarmRunning ? '刷级托管' : state.tbLegRunning ? '传说队列' : state.tbEliteRunning ? '精英接力' : '超级石接力'))}</span><button class="btn small" data-act="stopall" ${state.farmBusy ? 'disabled' : ''}>${state.farmBusy ? '⏳…' : '⏹ 停止'}</button></span>` : ''}
     </div>`;
 
     let tabContent = '';
@@ -17869,46 +17885,45 @@
       const schedListHtml = schedRows.map((r, i) => {
         const isCur = state.tbSchedRunning && state.tbSchedCur === r.id;
         return `<div class="pcopt-sched-row${isCur ? ' cur' : ''}${r.on ? '' : ' off'}" title="${esc(r.meta.tip)}">
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <input type="checkbox" data-sched-on="${esc(r.id)}" ${r.on ? 'checked' : ''} title="启用/停用此优先级槽位">
+          <div class="pcopt-sched-l">
+            <input type="checkbox" data-sched-on="${esc(r.id)}" ${r.on ? 'checked' : ''} title="启用/停用">
             <span style="display:inline-flex;gap:2px">
-              <button type="button" class="btn small ghost" data-sched-up="${i}" ${i === 0 ? 'disabled' : ''} style="padding:0 5px;min-width:0" title="提高优先级">↑</button>
-              <button type="button" class="btn small ghost" data-sched-dn="${i}" ${i === schedRows.length - 1 ? 'disabled' : ''} style="padding:0 5px;min-width:0" title="降低优先级">↓</button>
+              <button type="button" class="btn small ghost pcopt-sched-mv" data-sched-up="${i}" ${i === 0 ? 'disabled' : ''} title="上移">↑</button>
+              <button type="button" class="btn small ghost pcopt-sched-mv" data-sched-dn="${i}" ${i === schedRows.length - 1 ? 'disabled' : ''} title="下移">↓</button>
             </span>
             <b>#${r.rank} ${r.meta.icon} ${esc(r.meta.name)}</b>
-            ${isCur ? '<span class="pcopt-tb-pill" style="margin-left:0">运行中</span>' : ''}
+            ${isCur ? '<span class="pcopt-tb-pill" style="margin-left:0">运行</span>' : ''}
           </div>
-          <div style="display:flex;align-items:center;gap:6px">
-            <span class="pcopt-mut" style="font-size:11.5px">${esc(r.st.badge)}</span>
-            ${r.meta.cfgTab !== 'sched' ? '<button type="button" class="btn small ghost" data-tbtab="' + esc(r.meta.cfgTab) + '" style="padding:1px 6px;font-size:11px">⚙ 配置</button>' : ''}
+          <div class="pcopt-sched-r">
+            <span class="pcopt-sched-badge" title="${esc(r.st.badge)}">${esc(r.st.badge)}</span>
+            ${r.meta.cfgTab !== 'sched' ? '<button type="button" class="btn small ghost" data-tbtab="' + esc(r.meta.cfgTab) + '" style="padding:1px 5px" title="前往配置此项">⚙</button>' : ''}
           </div>
         </div>`;
       }).join('');
       const redGNeed = !save.adv?.gifts?.['red-gyarados'];
       const redGBar = redGNeed
-        ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:5px 8px;border:1px solid #f43f5e;border-radius:6px;background:rgba(244,63,94,.1);font-size:12px">
-            <span>🔴 <b>愤怒之湖·必闪红色暴鲤龙</b>（未捕获 · 不卡天气 · 抓到自动关循环并切回兜底章）</span>
-            <label style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;font-weight:600">
-              <input type="checkbox" data-tb="red-gyara" ${state.tbRedGyaraAuto ? 'checked' : ''}> 自动挂红暴鲤龙
+        ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:3px 7px;border:1px solid #f43f5e;border-radius:6px;background:rgba(244,63,94,.1);font-size:11.5px">
+            <span>🔴 <b>必闪红暴鲤龙</b>（未捕 · 抓到自动回兜底章）</span>
+            <label style="cursor:pointer;display:inline-flex;align-items:center;gap:3px;font-weight:600">
+              <input type="checkbox" data-tb="red-gyara" ${state.tbRedGyaraAuto ? 'checked' : ''}> 自动挂
             </label>
           </div>` : '';
       tabContent = `
-        <div class="pcopt-tb-card">
-          <div class="pcopt-tb-h">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <button class="btn small" data-tb="sched-toggle">${state.tbSchedRunning ? '⏹ 停止总控排程' : '▶ 启动总控排程'}</button>
-              <label style="font-weight:400;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px" title="勾选后：当高优先级任务（如愤怒之湖暴风雨、游走刷新）出现时，自动打断低优任务切过去，完事自动切回；方块Boss/糖果塔/精英攻坚中绝不中途打断">
-                <input type="checkbox" data-tb="sched-preempt" ${state.tbSchedPreempt ? 'checked' : ''}> 高优自动抢占
-              </label>
-              <label style="font-weight:400;font-size:12px;display:inline-flex;align-items:center;gap:4px">兜底章
-                <select data-tb="sched-home" style="padding:1px 4px;border-radius:4px;font-size:11.5px">${homeOpts}</select>
+        <div class="pcopt-tb-card" style="border-color:${state.tbSchedRunning ? '#22c55e' : 'var(--line)'}">
+          <div class="pcopt-tb-h" title="从 #1 到 #7 依次找第一个「🟢就绪」的项目执行；后台服务(地下/孵蛋/伙伴/续果)独立并行">
+            <div class="pcopt-farm-acts">
+              <button class="btn small" data-tb="sched-toggle">${state.tbSchedRunning ? '⏹ 停止总控' : '▶ 启动总控'}</button>
+              <button class="btn small ghost" data-tb="sched-release" title="停止总控与所有运行中循环，并清空全部挂机忙锁">🔓 释放</button>
+              <label style="font-weight:400;font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:3px" title="高优任务就绪时自动打断低优切过去，方块/糖果塔/精英攻坚中绝不打断">
+                <input type="checkbox" data-tb="sched-preempt" ${state.tbSchedPreempt ? 'checked' : ''}> 高优抢占
               </label>
             </div>
-            <span class="pcopt-mut" style="font-weight:400;font-size:11px">从 #1 到 #7 依次找第一个「🟢就绪」的项目执行</span>
+            <label style="font-weight:400;font-size:11.5px;display:inline-flex;align-items:center;gap:4px">兜底
+              <select data-tb="sched-home">${homeOpts}</select>
+            </label>
           </div>
           ${redGBar}
-          <div style="display:flex;flex-direction:column;gap:5px">${schedListHtml}</div>
-          <div class="pcopt-mut" style="font-size:11px">💡 后台服务（地下9/9、孵蛋、不亏糖伙伴、原地续果）独立并行；刷基格尔德细胞/花岩怪灵魂在「🎒 道具与特殊宠」，选超级石开刷在「💎 超级石」。</div>
+          <div style="display:flex;flex-direction:column;gap:3px">${schedListHtml}</div>
         </div>`;
     } else if (curTab === 'daily') {
       const hunterRunning = !!(state.hunt?.running || state.loop?.running || state.poke?.running);
@@ -18169,105 +18184,125 @@
             return `<button class="rp-pk${isHunting ? ' in' : ''}" data-roam-go="${r.id}" data-roam="${r.id}" title="单击立即追猎/停止：${esc(displayName(r.id))} · 第 ${r.ch + 1} 章 ${esc(chName)} · 余 ${left}">
               <span class="dc-hero fr-mon" style="--m:${m}">${sprOf(r.id, m - 2)}</span>
               <small>${esc(displayName(r.id))} · ${left}</small>
-              <span class="mine">${isHunting ? '⏹ 点此停追' : '▶ ' + esc(chName)}</span>
+              <span class="mine">${isHunting ? '⏹ 停追' : '▶ ' + esc(chName)}</span>
             </button>`;
           }).join('')}</div>` : '';
+      const mData = state.tbEliteMines;
+      const flt = state.tbEliteMinesFilter || '30';
+      const tFlt = state.tbEliteMinesType || 'all';
+      const minWr = flt === '30' ? 0.3 : (flt === '5' ? 0.05 : -1);
+      const allRows = mData?.rows || [];
+      const matchType = r => {
+        if (tFlt === 'all') return true;
+        if (r.gemType === 'any') return true;
+        const ts = r.gemTypes || (r.gemType ? [r.gemType] : []);
+        return r.isGem && ts.includes(tFlt);
+      };
+      const shown = allRows.filter(r => r.winRate >= minWr && matchType(r));
+      const solidN = allRows.filter(r => r.winRate >= 0.3).length;
+      const grindN = allRows.filter(r => r.winRate >= 0.05 && r.winRate < 0.3).length;
+      const gemN = allRows.filter(r => r.winRate >= 0.05 && r.isGem).length;
+      const typeOpts = ['all', 'fire', 'flying', 'psychic', 'steel', 'dragon', 'dark', 'water', 'ground', 'electric', 'ice', 'fighting', 'fairy', 'ghost', 'rock', 'grass', 'bug', 'normal']
+        .map(t => `<option value="${t}"${tFlt === t ? ' selected' : ''}>${t === 'all' ? '全部属性' : ((typeof ZH_TYPES !== 'undefined' && ZH_TYPES[t]) || t) + '系'}</option>`).join('');
+      const mineSumShort = state.tbEliteMinesBusy
+        ? `<span class="pcopt-tag wait">扫描中 ${esc(state.tbEliteMinesProg)}</span>`
+        : mData
+          ? `<span style="color:#4ade80">稳过${solidN}</span> · 可凹${grindN} · 💎${gemN}`
+          : '点右侧扫全图胜率';
+      const mineListHtml = mData
+        ? (shown.length
+            ? '<div style="max-height:200px;overflow:auto;display:flex;flex-direction:column;gap:3px">' + shown.slice(0, 50).map(r => {
+                const pct = Math.round(r.winRate * 100);
+                const col = r.winRate >= 0.5 ? '#4ade80' : (r.winRate >= 0.2 ? '#facc15' : (r.winRate >= 0.05 ? '#fb923c' : '#94a3b8'));
+                const inQ = state.tbEliteQueue.includes(r.key);
+                const tip = '推荐 6 人：' + r.teamNames.join(' / ');
+                return `<div style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:2px 6px;border:1px solid var(--line);border-radius:5px;font-size:11.5px" title="${esc(tip)}">
+                  <span style="display:inline-flex;align-items:center;gap:4px;min-width:0;flex:1">
+                    <b style="color:${col};min-width:34px">${pct}%</b>
+                    <span style="font-weight:600;white-space:nowrap">${esc(r.name)}</span>
+                    <span class="pcopt-mut" style="font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.isGem ? '💎' : ''}${esc(r.reward)}</span>
+                  </span>
+                  <button class="btn small ${inQ ? 'ghost' : ''}" data-tb-mine-add="${esc(r.key)}" style="padding:1px 5px;white-space:nowrap">${inQ ? '✓ 移出' : '+ 入队'}</button>
+                </div>`;
+              }).join('') + '</div>'
+            : '<div class="pcopt-mut" style="font-size:11px">当前筛选无命中目标</div>')
+        : '<div class="pcopt-mut" style="font-size:11px">扫描当前 Box 在全图未通精英关的真实胜率，按属性筛选一键覆盖入队。</div>';
+      const activeRoamCnt = liveRoamList.filter(r => r.until > nowMs).length;
       tabContent = `
-        <div style="display:flex;flex-direction:column;gap:8px">
-          <div class="pcopt-tb-card">
-            <div class="pcopt-tb-h"><span>⚔️ 精英开荒「首通接力队列」</span><span class="pcopt-mut" style="font-weight:400;font-size:11px">首通拿宝石切下关 · 被踢 8s 重进</span></div>
-            <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
-              <select data-tb="elsel" style="padding:2px 6px;border-radius:4px;max-width:220px">${elOpts || '<option value="">无未满5阶精英目标</option>'}</select>
-              <button class="btn small ghost" data-tb="eladd">+ 入队</button>
-              <button class="btn small" data-tb="eltoggle">${state.tbEliteRunning ? '⏹ 停止接力' : '▶ 启动接力'}</button>
-              <button class="btn small ghost" data-tb="elclear" ${state.tbEliteQueue.length ? '' : 'disabled'} title="一键清空上方精英接力队列并停止接力">🧹 清空队列(${state.tbEliteQueue.length})</button>
-              <button class="btn small ghost" data-tb="el-r5" title="用焰白 R3→R5 省宝石路线覆盖当前队列">🔥 覆盖R5路线</button>
-            </div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap">${elQHtml}</div>
+        <div class="pcopt-tb-card" style="border-color:${state.tbEliteRunning ? '#22c55e' : 'var(--line)'}">
+          <div class="pcopt-tb-h" title="首通拿宝石自动切下关，被踢 8s 自动重进">
+            <span>⚔️ 精英首通接力 (${state.tbEliteQueue.length})</span>
+            <span class="pcopt-tag ${state.tbEliteRunning ? 'ok' : ''}">${state.tbEliteRunning ? '▶ 接力中' : '待机'}</span>
           </div>
-          ${(() => {
-            const mData = state.tbEliteMines;
-            const flt = state.tbEliteMinesFilter || '30';
-            const tFlt = state.tbEliteMinesType || 'all';
-            const minWr = flt === '30' ? 0.3 : (flt === '5' ? 0.05 : -1);
-            const allRows = mData?.rows || [];
-            const matchType = r => {
-              if (tFlt === 'all') return true;
-              if (r.gemType === 'any') return true;
-              const ts = r.gemTypes || (r.gemType ? [r.gemType] : []);
-              return r.isGem && ts.includes(tFlt);
-            };
-            const shown = allRows.filter(r => r.winRate >= minWr && matchType(r));
-            const solidN = allRows.filter(r => r.winRate >= 0.3).length;
-            const grindN = allRows.filter(r => r.winRate >= 0.05 && r.winRate < 0.3).length;
-            const gemN = allRows.filter(r => r.winRate >= 0.05 && r.isGem).length;
-            const typeOpts = ['all', 'fire', 'flying', 'psychic', 'steel', 'dragon', 'dark', 'water', 'ground', 'electric', 'ice', 'fighting', 'fairy', 'ghost', 'rock', 'grass', 'bug', 'normal']
-              .map(t => `<option value="${t}"${tFlt === t ? ' selected' : ''}>${t === 'all' ? '全部宝石属性' : ((typeof ZH_TYPES !== 'undefined' && ZH_TYPES[t]) || t) + '系宝石'}</option>`).join('');
-            const sumLine = mData
-              ? `<div class="pcopt-mut" style="font-size:11.5px;margin-top:3px">已扫 ${mData.total} 关（${(mData.ms / 1000).toFixed(1)}s）：<b style="color:#4ade80">稳过(≥30%) ${solidN} 关</b> · <b style="color:#facc15">可凹(5~29%) ${grindN} 关</b> · 可领传说宝石 <b>${gemN}</b> 颗${tFlt !== 'all' ? ` · 当前筛选命中 <b>${shown.length}</b> 关` : ''}</div>`
-              : '<div class="pcopt-mut" style="font-size:11.5px;margin-top:3px">一键扫描你当前 Box 在全图未通精英神兽 & 精英联盟中的真实胜率，直接按宝石属性筛选并覆盖入队。</div>';
-            const listHtml = mData
-              ? (shown.length
-                  ? '<div style="max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:4px;margin-top:5px">' + shown.slice(0, 50).map(r => {
-                      const pct = Math.round(r.winRate * 100);
-                      const col = r.winRate >= 0.5 ? '#4ade80' : (r.winRate >= 0.2 ? '#facc15' : (r.winRate >= 0.05 ? '#fb923c' : '#94a3b8'));
-                      const inQ = state.tbEliteQueue.includes(r.key);
-                      const tip = '推荐 6 人：' + r.teamNames.join(' / ');
-                      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 6px;border:1px solid var(--line);border-radius:5px;font-size:12px" title="${esc(tip)}">
-                        <span style="display:inline-flex;align-items:center;gap:5px;min-width:0;flex:1">
-                          <b style="color:${col};min-width:38px">${pct}%</b>
-                          <span style="font-weight:600;white-space:nowrap">${esc(r.name)}</span>
-                          <span class="pcopt-mut" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${r.isGem ? '💎 ' : ''}${esc(r.reward)}${r.rounds ? ' · ' + r.rounds + '回' : ''}</span>
-                        </span>
-                        <button class="btn small ${inQ ? 'ghost' : ''}" data-tb-mine-add="${esc(r.key)}" title="${inQ ? '点击移出队列' : '加入队列'}" style="padding:1px 6px;font-size:11px;white-space:nowrap">${inQ ? '✓ 移出' : '+ 入队'}</button>
-                      </div>`;
-                    }).join('') + '</div>'
-                  : '<div class="pcopt-mut" style="font-size:11.5px;margin-top:4px">当前筛选下没有命中目标（可放宽胜率或切回「全部宝石属性」）</div>')
-              : '';
-            return `<div class="pcopt-tb-card">
-              <div class="pcopt-tb-h">
-                <span>💎 精英可打矿脉雷达（实盘一键领传说宝石）</span>
-                ${state.tbEliteMinesBusy ? `<span class="pcopt-tag wait">扫描中 ${esc(state.tbEliteMinesProg)}</span>` : ''}
-              </div>
-              <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
-                <button class="btn small" data-tb="el-scan" ${state.tbEliteMinesBusy ? 'disabled' : ''}>${state.tbEliteMinesBusy ? '扫描中…' : '🔍 扫全图矿脉'}</button>
-                <select data-tb="el-scan-filter" style="padding:2px 6px;border-radius:4px;font-size:12px">
-                  <option value="30"${flt === '30' ? ' selected' : ''}>稳过优先 (≥30%)</option>
-                  <option value="5"${flt === '5' ? ' selected' : ''}>可打 (≥5%)</option>
+          <div class="pcopt-farm-acts">
+            <button class="btn small" data-tb="eltoggle">${state.tbEliteRunning ? '⏹ 停止' : '▶ 启动'}</button>
+            <button class="btn small ghost" data-tb="elclear" ${state.tbEliteQueue.length ? '' : 'disabled'}>🧹 清空</button>
+            <button class="btn small ghost" data-tb="el-r5" title="用焰白 R3→R5 省宝石路线覆盖队列">🔥 R5路线</button>
+            <select data-tb="elsel" style="flex:1 1 130px;max-width:210px">${elOpts || '<option value="">无未满5阶目标</option>'}</select>
+            <button class="btn small ghost" data-tb="eladd">+ 入队</button>
+          </div>
+          ${state.tbEliteQueue.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap">${elQHtml}</div>` : '<div class="pcopt-mut" style="font-size:11px">队列为空（可用下方矿脉雷达一键覆盖入队）</div>'}
+        </div>
+        <div class="pcopt-fold-stack">
+          <details class="pcopt-fold" data-det="tb-el-mines" ${mData || state.tbEliteMinesBusy ? 'open' : ''}>
+            <summary>
+              <span class="pcopt-fold-t">💎 精英矿脉雷达</span>
+              <span class="pcopt-fold-m">
+                <span>${mineSumShort}</span>
+                <button type="button" class="btn small pcopt-stop-tog" data-tb="el-scan" ${state.tbEliteMinesBusy ? 'disabled' : ''}>${state.tbEliteMinesBusy ? '扫描中…' : '🔍 扫矿'}</button>
+              </span>
+            </summary>
+            <div class="pcopt-fold-b">
+              <div class="pcopt-farm-acts">
+                <select data-tb="el-scan-filter">
+                  <option value="30"${flt === '30' ? ' selected' : ''}>稳过(≥30%)</option>
+                  <option value="5"${flt === '5' ? ' selected' : ''}>可打(≥5%)</option>
                   <option value="0"${flt === '0' ? ' selected' : ''}>全部未满</option>
                 </select>
-                <select data-tb="el-scan-type" style="padding:2px 6px;border-radius:4px;font-size:12px">${typeOpts}</select>
-                <button class="btn small ghost" data-tb="el-scan-addall" ${shown.length > 0 && !state.tbEliteMinesBusy ? '' : 'disabled'} title="直接用当前筛选命中的 ${shown.length} 个矿脉覆盖替换上方精英接力队列">⚡ 覆盖入队(${shown.length})</button>
+                <select data-tb="el-scan-type">${typeOpts}</select>
+                <button class="btn small ghost" data-tb="el-scan-addall" ${shown.length > 0 && !state.tbEliteMinesBusy ? '' : 'disabled'}>⚡ 覆盖入队(${shown.length})</button>
               </div>
-              ${sumLine}
-              ${listHtml}
-            </div>`;
-          })()}
-          <div class="pcopt-tb-card">
-            <div class="pcopt-tb-h"><span>🐉 传说洞窟抓宠队列（未捕获定点：${missingZones.length} 只）</span></div>
-            <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
-              <select data-tb="qsel" style="padding:2px 6px;border-radius:4px">${addOpts || '<option value="">全部定点已捕获</option>'}</select>
-              <button class="btn small ghost" data-tb="qadd">+ 入队</button>
-              <button class="btn small" data-tb="qtoggle">${state.tbLegRunning ? '⏹ 停止队列' : '▶ 启动队列'}</button>
-              <button class="btn small ghost" data-tb="qclear" ${state.tbLegQueue.length ? '' : 'disabled'}>🧹 清空(${state.tbLegQueue.length})</button>
-              <button class="btn small ghost" data-tb="qopt">✨ 测算队首</button>
-              <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;cursor:pointer" title="每次进传说洞窟前自动按该 Boss 算出高胜率且回合最少的 6 人最优队并替换"><input type="checkbox" data-tb="leg-auto-opt" ${state.tbLegAutoOpt ? 'checked' : ''}> 进洞自动优配(稳速6人)</label>
-              <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;cursor:pointer"><input type="checkbox" data-tb="leg-beep" ${state.tbLegBeep ? 'checked' : ''}> 提示音</label>
+              ${mineListHtml}
             </div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap">${qHtml}</div>
-            ${lastOptLine}
-          </div>
-          <div class="pcopt-tb-card">
-            <div class="pcopt-tb-h">
-              <span>🧭 游走神兽（未捕获：${roamAll.length} 只 · 当前刷新：${liveRoamList.length} 只）</span>
-              <label style="font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px">
-                <input type="checkbox" data-tb="roam-auto" ${state.tbRoamAuto ? 'checked' : ''}> 自动追未捕获游走
-              </label>
+          </details>
+          <details class="pcopt-fold" data-det="tb-el-leg">
+            <summary>
+              <span class="pcopt-fold-t">🐉 传说洞窟抓宠</span>
+              <span class="pcopt-fold-m">
+                <span>未捕${missingZones.length} · 队列${state.tbLegQueue.length}${state.tbLegRunning ? ' · ▶中' : ''}</span>
+                ${state.tbLegQueue.length ? `<button type="button" class="btn small pcopt-stop-tog" data-tb="qtoggle">${state.tbLegRunning ? '⏹ 停' : '▶ 启'}</button>` : ''}
+              </span>
+            </summary>
+            <div class="pcopt-fold-b">
+              <div class="pcopt-farm-acts">
+                <select data-tb="qsel" style="flex:1 1 120px;max-width:190px">${addOpts || '<option value="">定点已全齐</option>'}</select>
+                <button class="btn small ghost" data-tb="qadd">+ 入队</button>
+                <button class="btn small" data-tb="qtoggle">${state.tbLegRunning ? '⏹ 停止' : '▶ 启动'}</button>
+                <button class="btn small ghost" data-tb="qclear" ${state.tbLegQueue.length ? '' : 'disabled'}>🧹 清</button>
+                <button class="btn small ghost" data-tb="qopt">✨ 测队首</button>
+              </div>
+              <div class="pcopt-tb-opts">
+                <label title="每次进传说洞窟前自动配 6 人稳速队"><input type="checkbox" data-tb="leg-auto-opt" ${state.tbLegAutoOpt ? 'checked' : ''}> 进洞自动优配</label>
+                <label><input type="checkbox" data-tb="leg-beep" ${state.tbLegBeep ? 'checked' : ''}> 提示音</label>
+              </div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap">${qHtml}</div>
+              ${lastOptLine}
             </div>
-            <div class="pcopt-mut" style="font-size:11.5px">${roamRunNote}</div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap">${roamChips}</div>
-            ${liveRoamCards}
-          </div>
+          </details>
+          <details class="pcopt-fold" data-det="tb-el-roam">
+            <summary>
+              <span class="pcopt-fold-t">🧭 游走神兽</span>
+              <span class="pcopt-fold-m">
+                <span>未捕${roamAll.length}${activeRoamCnt ? ' · 🟢刷新' + activeRoamCnt : ''}</span>
+                <label class="pcopt-stop-tog"><input type="checkbox" data-tb="roam-auto" ${state.tbRoamAuto ? 'checked' : ''}> 自动追</label>
+              </span>
+            </summary>
+            <div class="pcopt-fold-b">
+              <div class="pcopt-mut" style="font-size:11px">${roamRunNote}</div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap">${roamChips}</div>
+              ${liveRoamCards}
+            </div>
+          </details>
         </div>`;
     } else if (curTab === 'farm') {
       tabContent = renderFarmItemsHtml(save, nowMs);
@@ -18275,41 +18310,51 @@
       tabContent = renderMegaCenterHtml(save, nowMs);
     } else {
       const missing = loadsMissing();
-      const retryRow = missing || state.retryNote ? `<div class="pcopt-row" style="margin-top:4px">
+      const retryRow = missing || state.retryNote ? `<div class="pcopt-row" style="margin-top:3px">
           ${missing ? `<button class="btn small ghost" data-act="retry" ${retryBusy || state.busy ? 'disabled' : ''}>${retryBusy || state.busy ? '重试中…' : '重试加载'}</button>` : ''}
-          <span class="pcopt-mut">${esc(state.retryNote || ('数据表已试 ' + loadTry.data.tries + ' 次（上限 ' + LOAD_TRY_MAX + ' 次），可点这里重试'))}</span>
+          <span class="pcopt-mut" style="font-size:11px">${esc(state.retryNote || ('已试 ' + loadTry.data.tries + '/' + LOAD_TRY_MAX + ' 次'))}</span>
         </div>` : '';
+      const lastLogOne = state.tbLogs[0] ? state.tbLogs[0].slice(0, 38) : '看门狗运行中';
       tabContent = `
-        <div class="pcopt-tb-grid">
-          <div class="pcopt-tb-card">
-            <div class="pcopt-tb-h">
-              <span>📖 缺宠推荐（共缺 ${dexPlan.totalMissing} 种）</span>
-              <div style="display:flex;gap:6px;align-items:center;font-weight:400">
-                <label style="font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:3px"><input type="checkbox" data-tb="only-now" ${state.tbOnlyNow ? 'checked' : ''}> 仅当前时段</label>
-                <button class="btn small ghost" data-tb="copy-miss">复制清单</button>
-              </div>
-            </div>
-            <div class="pcopt-mut" style="font-size:11.5px">${regLine}</div>
-            <div style="max-height:170px;overflow:auto">${missPreview || '<div class="pcopt-mut">当前筛选下没有可推荐的野外缺宠</div>'}</div>
+        <div class="pcopt-tb-card">
+          <div class="pcopt-tb-h">
+            <span>📦 工具箱快照 &amp; 诊断</span>
+            <button class="btn small ghost" data-tb="unlock" title="清空全部忙锁恢复自动化">🛡️ 强制解锁</button>
           </div>
-          <div class="pcopt-tb-card">
-            <div class="pcopt-tb-h">
-              <span>📦 快照 / 心愿 / 看门狗</span>
-              <button class="btn small ghost" data-tb="unlock" title="若任何自动化卡死，一键清空忙锁恢复">🛡️ 强制解锁</button>
-            </div>
-            <div class="pcopt-row" style="gap:6px;flex-wrap:wrap">
-              <button class="btn small" data-tb="copy-snap">📋 复制快照</button>
-              <button class="btn small ghost" data-tb="dl-snap">💾 下载 JSON</button>
-              <button class="btn small ghost" data-tb="wish-edit">💎 商店心愿(${esc((state.tbGemWish || []).map(tbGemLabel).join('/') || '默认:3')})</button>
-              <button class="btn small ghost" data-tb="check-upd" ${state.tbUpdBusy ? 'disabled' : ''}>${state.tbUpdBusy ? '🔄 检查中…' : '🔄 检查更新'}</button>
-            </div>
-            ${state.tbUpdStatus ? '<div class="pcopt-mut" style="font-size:11px">更新状态：' + esc(state.tbUpdStatus) + '</div>' : ''}
-            <div class="pcopt-mut" style="font-size:11px">数据：${hasData ? Object.keys(state.data.species).length + ' 物种 · ' + (state.legends?.zones.length ?? 0) + ' 区域' : '未加载'} · 属性表 ${esc(state.chartSource || '-')} · 锁：${state.tbLock ? esc(state.tbLock) : (state.busy ? '计算中' : '空闲')}${state.tbNote ? ' · ' + esc(state.tbNote) : ''}</div>
-            ${retryRow}${errLine()}
-            <div style="max-height:150px;overflow:auto;font-family:monospace;border-top:1px solid var(--line);padding-top:4px">${logHtml}</div>
+          <div class="pcopt-farm-acts">
+            <button class="btn small" data-tb="copy-snap">📋 复制快照</button>
+            <button class="btn small ghost" data-tb="dl-snap">💾 导出JSON</button>
+            <button class="btn small ghost" data-tb="wish-edit">💎 心愿(${esc((state.tbGemWish || []).map(tbGemLabel).join('/') || '默认')})</button>
+            <button class="btn small ghost" data-tb="check-upd" ${state.tbUpdBusy ? 'disabled' : ''}>${state.tbUpdBusy ? '检查中…' : '🔄 查更新'}</button>
           </div>
+          ${state.tbUpdStatus ? '<div class="pcopt-mut" style="font-size:11px">' + esc(state.tbUpdStatus) + '</div>' : ''}
+          <div class="pcopt-mut" style="font-size:11px">${hasData ? Object.keys(state.data.species).length + '物种·' + (state.legends?.zones.length ?? 0) + '区' : '未加载'} · 锁:${state.tbLock ? esc(state.tbLock) : (state.busy ? '计算中' : '空闲')}${state.tbNote ? ' · ' + esc(state.tbNote) : ''}</div>
+          ${retryRow}${errLine()}
         </div>
-        ${hasData ? `<div style="margin-top:6px">${underExpHtml(save, nowMs)}</div>` : ''}`;
+        <div class="pcopt-fold-stack">
+          <details class="pcopt-fold" data-det="tb-dex-miss">
+            <summary>
+              <span class="pcopt-fold-t">📖 缺宠推荐</span>
+              <span class="pcopt-fold-m"><span>${dexPlan.totalMissing ? '共缺 ' + dexPlan.totalMissing + ' 种' : '✅ 全齐'}</span></span>
+            </summary>
+            <div class="pcopt-fold-b">
+              <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
+                <label style="font-size:11px;cursor:pointer;display:inline-flex;align-items:center;gap:3px"><input type="checkbox" data-tb="only-now" ${state.tbOnlyNow ? 'checked' : ''}> 仅当前时段</label>
+                <button class="btn small ghost" data-tb="copy-miss">复制清单</button>
+                <span class="pcopt-mut" style="font-size:10.5px">${regLine}</span>
+              </div>
+              <div style="max-height:160px;overflow:auto">${missPreview || '<div class="pcopt-mut" style="font-size:11px">当前筛选无推荐缺宠</div>'}</div>
+            </div>
+          </details>
+          <details class="pcopt-fold" data-det="tb-dex-logs">
+            <summary>
+              <span class="pcopt-fold-t">📜 运行日志 (${state.tbLogs.length})</span>
+              <span class="pcopt-fold-m" style="max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(lastLogOne)}</span>
+            </summary>
+            <div class="pcopt-fold-b" style="max-height:150px;overflow:auto;font-family:monospace">${logHtml}</div>
+          </details>
+          ${hasData ? `<details class="pcopt-fold" data-det="tb-dex-under"><summary><span class="pcopt-fold-t">⛏ 地下远征期望速查</span><span class="pcopt-fold-m">展开看各层收益</span></summary><div class="pcopt-fold-b">${underExpHtml(save, nowMs)}</div></details>` : ''}
+        </div>`;
     }
 
     const updAvail = !!(state.tbUpdInfo && tbCompareVer(state.tbUpdInfo.version, SCRIPT_VER) > 0 && state.tbUpdDismiss !== state.tbUpdInfo.version);
@@ -18391,7 +18436,10 @@
         refreshUi();
       });
       el.querySelectorAll('img[data-fb-ico]').forEach(img => { img.onerror = () => { img.style.display = 'none'; }; });
-      el.querySelectorAll('.pcopt-stop-tog').forEach(lbl => lbl.addEventListener('click', e => e.stopPropagation()));
+      el.querySelectorAll('.pcopt-stop-tog').forEach(node => node.addEventListener('click', e => {
+        e.stopPropagation();
+        if (node.tagName === 'BUTTON') e.preventDefault();
+      }));
       el.querySelector('[data-act="stopall"]')?.addEventListener('click', () => {
         let stoppedAny = false;
         if (state.tbSchedRunning) { state.tbSchedRunning = false; state.tbSchedCur = ''; try { localStorage.setItem('pcopt-sched-on', '0'); } catch {} stoppedAny = true; }
@@ -18547,6 +18595,28 @@
           state.tbSchedSwitchedAt = 0;
         }
         tbAddLog(state.tbSchedRunning ? '▶ 统一优先级总控排程已启动' : '⏹ 统一优先级总控排程已停止');
+        tbUpdateTabTitle(readSave());
+        refreshUi();
+      };
+      const bSchedRel = el.querySelector('[data-tb="sched-release"]');
+      if (bSchedRel) bSchedRel.onclick = () => {
+        state.tbSchedRunning = false;
+        state.tbSchedCur = '';
+        state.tbFarmRunning = false;
+        state.tbLegRunning = false;
+        state.tbEliteRunning = false; state.tbEliteActive = null;
+        state.tbMegaStoneRunning = false; state.tbMegaStoneCur = '';
+        state.tbDailyActive = null;
+        state.busy = false; state.busySince = 0;
+        state.tbLock = ''; state.tbLockSince = 0;
+        state.tbLegBusy = false; state.tbEliteBusy = false; state.tbMegaRaidBusy = false; state.tbDailyBusy = false; state.tbRedGyaraBusy = false; state.tbFarmBusy = false; state.farmBusy = false;
+        try {
+          localStorage.setItem('pcopt-sched-on', '0');
+          localStorage.setItem('pcopt-farm-on', '0');
+          tbSaveLegRunning();
+        } catch {}
+        for (const r of [state.hunt, state.loop, state.poke]) if (r?.running) r.stop('总控一键释放');
+        tbAddLog('🔓 总控已彻底释放（全部排程与循环已停，忙锁已清空）');
         tbUpdateTabTitle(readSave());
         refreshUi();
       };
@@ -18950,7 +19020,7 @@
         state.tbTrainQueue = state.tbTrainQueue.filter(x => x !== u);
         tbSaveTrainQueue(); refreshUi();
       });
-      // 传说抓宠队列事件
+      // 传说抓宠队列事件（折叠摘要与展开区均可能有 qtoggle，统一绑定全部！）
       const bQadd = el.querySelector('[data-tb="qadd"]');
       if (bQadd) bQadd.onclick = () => {
         const sel = el.querySelector('[data-tb="qsel"]'), id = +(sel?.value || 0);
@@ -18972,8 +19042,8 @@
         state.tbLegQueue = state.tbLegQueue.filter(x => x !== id);
         tbSaveQueue(); refreshUi();
       });
-      const bQtog = el.querySelector('[data-tb="qtoggle"]');
-      if (bQtog) bQtog.onclick = () => {
+      el.querySelectorAll('[data-tb="qtoggle"]').forEach(bQtog => bQtog.onclick = e => {
+        e.stopPropagation();
         if (state.tbEliteRunning || state.hunt?.running || state.loop?.running) { tbAddLog('已有其他循环在跑，请先停止'); refreshUi(); return; }
         state.tbLegRunning = !state.tbLegRunning;
         tbSaveLegRunning();
@@ -18981,7 +19051,7 @@
         tbAddLog(state.tbLegRunning ? '▶ 传说队列已启动' : '⏹ 传说队列已停止');
         tbUpdateTabTitle(readSave());
         refreshUi();
-      };
+      });
       const bQopt = el.querySelector('[data-tb="qopt"]');
       if (bQopt) bQopt.onclick = () => tbOptimizeQueueHead();
       const cbRoam = el.querySelector('[data-tb="roam-auto"]');
