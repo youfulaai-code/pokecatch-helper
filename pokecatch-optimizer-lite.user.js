@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.36
-// @description  精简稳定全能版 v36：修复精英矿脉雷达与选队弹窗胜率不一致的根因——移除 legendBoss() 对全局 state.legBoss 的误兜底（彻底杜绝梦幻等无 ELITE_ADJ 首领错借上一只 Boss 系数导致 100% vs 0.4% 严重偏差）；矿脉雷达过滤 noElite(盖诺赛克特卡带)/wb(阿尔宙斯) 伪精英关、接入代欧奇希斯周轮换形态与独立 120 场无偏复验，并按游戏真实 eliteGem 规则精确区分 I/II/IV 主属性与 III 副属性传说宝石掉落。
+// @version      1.20.9-lite.37
+// @description  精简稳定全能版 v37：基于 v0.6.35 实盘公式重做「刷经验 · 刷钱 · 买糖一体化工作台」——全面升级最优章至 Ch101 卡洛斯·打败联盟后（1带5综合7823万XP/h、2带4极速刷钱144.2万₽/h、6全练9200万~1亿XP/h），内置自动选核整队、多模式满级自动换替补、高阶R3-R5神奇糖果省糖雷达、保底留存现金自动/一键购特大经验糖果、低稀有度伙伴糖策略，并补全「启动 / 停止 / 重置 / 释放 / 还原原队」完整生命周期控制。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.36';
+  const SCRIPT_VER = '1.20.9-lite.37';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -8212,7 +8212,7 @@
     tbAutoUnder: (() => { try { return localStorage.getItem('pcopt-auto-under') === '1'; } catch { return false; } })(),
     tbLastUnderAt: 0,
     tbAutoBuddy: (() => { try { return localStorage.getItem('pcopt-auto-buddy') === '1'; } catch { return false; } })(),
-    tbBuddyMode: (() => { try { const v = localStorage.getItem('pcopt-buddy-mode'); return ['smart', 'max', 'lowest'].includes(v) ? v : 'smart'; } catch { return 'smart'; } })(),
+    tbBuddyMode: (() => { try { const v = localStorage.getItem('pcopt-buddy-mode'); return ['smart', 'max', 'lowest', 'common_candy', 'high_rank'].includes(v) ? v : 'smart'; } catch { return 'smart'; } })(),
     tbLastBuddyAt: 0,
     tbAutoUnderOpt: (() => { try { const v = localStorage.getItem('pcopt-auto-under-opt'); return v == null ? true : v === '1'; } catch { return true; } })(),
     tbGemWish: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-gem-wish') || '["dragon:3","ice:3"]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : ['dragon:3', 'ice:3']; } catch { return ['dragon:3', 'ice:3']; } })(),
@@ -8242,6 +8242,23 @@
     tbTrainQueue: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-train-queue') || '[]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : []; } catch { return []; } })(),
     tbAutoTrainSwap: (() => { try { return localStorage.getItem('pcopt-auto-train-swap') === '1'; } catch { return false; } })(),
     tbLastTrainSwapAt: 0,
+    // 🎓 刷经验 · 刷钱 · 买糖一体化工作台（v37 重做：支持 1带5 / 2带4 / 6全练、Ch101 最优、保底留存买特大糖、完整 启动/停止/重置/释放）
+    tbFarmRunning: (() => { try { return localStorage.getItem('pcopt-farm-on') === '1'; } catch { return false; } })(),
+    tbFarmBusy: false,
+    tbFarmMode: (() => { try { const v = localStorage.getItem('pcopt-farm-mode'); return ['1v5', '2v4', '6all'].includes(v) ? v : '1v5'; } catch { return '1v5'; } })(),
+    tbFarmCh: (() => { try { const v = localStorage.getItem('pcopt-farm-ch'); return v == null ? 101 : +v; } catch { return 101; } })(),
+    tbFarmCarry1: (() => { try { return localStorage.getItem('pcopt-farm-c1') || ''; } catch { return ''; } })(),
+    tbFarmCarry2: (() => { try { return localStorage.getItem('pcopt-farm-c2') || ''; } catch { return ''; } })(),
+    tbFarmAutoTeam: (() => { try { const v = localStorage.getItem('pcopt-farm-autoteam'); return v == null ? true : v === '1'; } catch { return true; } })(),
+    tbFarmAutoBerries: (() => { try { const v = localStorage.getItem('pcopt-farm-autoberries'); return v == null ? true : v === '1'; } catch { return true; } })(),
+    tbFarmStopHighRank: (() => { try { return localStorage.getItem('pcopt-farm-stophigh') === '1'; } catch { return false; } })(),
+    tbFarmStopHighLv: (() => { try { const n = +localStorage.getItem('pcopt-farm-stophigh-lv'); return [90, 92, 95, 97].includes(n) ? n : 95; } catch { return 95; } })(),
+    tbFarmAutoBuyBig: (() => { try { return localStorage.getItem('pcopt-farm-autobuy') === '1'; } catch { return false; } })(),
+    tbFarmBuyReserve: (() => { try { const v = localStorage.getItem('pcopt-farm-reserve'); const n = v == null ? 2000000 : +v; return Number.isFinite(n) && n >= 0 ? n : 2000000; } catch { return 2000000; } })(),
+    tbFarmLastBuyAt: 0,
+    tbFarmSession: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-farm-session') || 'null'); return v && typeof v === 'object' ? v : null; } catch { return null; } })(),
+    tbFarmLastBackup: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-farm-backup') || 'null'); return v && typeof v === 'object' ? v : null; } catch { return null; } })(),
+    tbFarmNote: '',
     tbOrigTitle: typeof document !== 'undefined' ? (document.title || "Poke'Catch") : "Poke'Catch",
     tbWhatIf: null,
     tbBanPresets: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-ban-presets') || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } })(),
@@ -8279,7 +8296,18 @@
     // 🎛️ 统一优先级总控调度器（所有挂机项目自由排序与独立启用，高优就绪自动抢占，低优/兜底无缝接力）
     tbSchedRunning: (() => { try { return localStorage.getItem('pcopt-sched-on') === '1'; } catch { return false; } })(),
     tbSchedPreempt: (() => { try { const v = localStorage.getItem('pcopt-sched-preempt'); return v == null ? true : v === '1'; } catch { return true; } })(),
-    tbSchedHomeCh: (() => { try { const v = localStorage.getItem('pcopt-sched-home'); return v == null ? 9 : +v; } catch { return 9; } })(),
+    tbSchedHomeCh: (() => {
+      try {
+        // v37 平滑升级：旧默认关都联盟(9)已远落后于 Ch101(卡洛斯·打败联盟后)，首次升级自动迁至 101，之后始终尊重用户自选
+        if (!localStorage.getItem('pcopt-home-v37')) {
+          localStorage.setItem('pcopt-home-v37', '1');
+          const old = localStorage.getItem('pcopt-sched-home');
+          if (old == null || +old === 9) { localStorage.setItem('pcopt-sched-home', '101'); return 101; }
+        }
+        const v = localStorage.getItem('pcopt-sched-home');
+        return v == null ? 101 : +v;
+      } catch { return 101; }
+    })(),
     tbSchedItems: (() => {
       const def = [
         { id: 'mraid', on: true },
@@ -8378,7 +8406,7 @@
   };
   const ZH_COND = {"sun":"大晴天","rain":"下雨","storm":"雷暴雨","fog":"起雾","snow":"下雪","blizzard":"暴雪","ash":"火山灰","breeze":"微风","gale":"阵风","hail":"冰雹","sand":"沙暴","wind":"刮风","heat":"酷热","cold":"严寒","mist":"薄雾","cloud":"多云","clear":"晴朗","morning":"清晨","day":"白天","night":"夜晚","dawn":"黎明","dusk":"黄昏","spring":"春季","summer":"夏季","autumn":"秋季","winter":"冬季"};
   const ZH_WHY = {"rest":"服务器限速休息中","gap":"重启间隔等待","gone":"目标已消失","timer":"放置计时结束","moved":"目标已移动","event":"特殊事件进行中","battle":"战斗进行中","button":"按钮未找到","row":"章节行未找到","map":"地图不可用","verify":"校验失败","aborted":"已中止"};
-  const ZH_LOOP = {"Legend Badge":"传说徽章","Kanto League":"关都联盟","Giant Chasm":"巨大洞穴","Kanto Victory Road":"关都冠军之路","Freeze Badge":"冰冻徽章","Balance Badge":"平衡徽章","Trio Badge":"三元徽章"};
+  const ZH_LOOP = {"Après la Ligue":"卡洛斯·打败联盟后","After the League":"卡洛斯·打败联盟后","Legend Badge":"传说徽章","Kanto League":"关都联盟","Giant Chasm":"合众·巨人洞窟","Kanto Victory Road":"关都冠军之路","Freeze Badge":"冰冻徽章","Balance Badge":"平衡徽章","Trio Badge":"三元徽章"};
   const ZH_STATUS = {idle:'待机',restarting:'重启中',waiting:'等待中',fighting:'战斗中',missed:'未捕获',retarget:'重新定位',watching:'观察中',caught:'已捕获',stopped:'已停止',done:'完成','resting (server pacing)':'休息中（服务器限速）'};
   const zhStatus = s => ZH_STATUS[s] || s;
   const zhCond = k => ZH_COND[k] || k;
@@ -9252,13 +9280,13 @@
   }
   const FARM_SECTIONS = [
     {
-      title: '目标刷取',
-      hint: '每个目标的最佳章节',
+      title: '目标刷取（v0.6.35 实测最优）',
+      hint: '双果 1.25× · 4× 挂机 · 钱买特大糖（8.44 XP/₽）',
       picks: [
-        { key: 'money', label: '金钱', loop: 'Legend Badge', metric: '₽990K/小时', note: '快速循环，终局队伍', berries: ['lansat-berry'] },
-        { key: 'exp', label: '经验', loop: 'Kanto League', metric: '72M XP/小时', note: '1 只主力 + 5 只练级', berries: ['pinap-berry'] },
-        { key: 'overall', label: '综合', loop: 'Giant Chasm', metric: '₽820K + 35M XP + 20M 糖果/小时', note: '最佳组合', berries: ['lansat-berry', 'pinap-berry'] },
-        { key: 'candy', label: '糖果', loop: 'Kanto Victory Road', metric: '23M 糖果 XP/小时', note: '经验糖果' }
+        { key: 'overall', ch: 101, mode: '1v5', label: '综合练级 (1带5)', loop: 'Après la Ligue', metric: '7,823万 XP/h · 129万₽/h', note: '1满级带5老板，双料第1（每日先打2次糖果工厂）', berries: ['pinap-berry', 'lansat-berry'] },
+        { key: 'money', ch: 101, mode: '2v4', label: '极速刷钱 (2带4)', loop: 'Après la Ligue', metric: '144.2万 ₽/h（全游第1）', note: '2满级加速双打 +11.6%，余钱只买特大经验糖', berries: ['lansat-berry', 'pinap-berry'] },
+        { key: 'exp6', ch: 101, mode: '6all', label: '6全练冲级天花板', loop: 'Après la Ligue', metric: '9,200万~1亿 XP/h', note: '6只 Lv.80+ 稳过零槽位浪费，高阶尾段留神奇糖', berries: ['pinap-berry', 'lansat-berry'] },
+        { key: 'ch83', ch: 83, mode: '1v5', label: '合众过渡 · 巨人洞窟', loop: 'Giant Chasm', metric: '81~87万 ₽/h · 6,894~7,214万 XP/h', note: '卡洛斯未解锁前次选（合众金币 0.75×）', berries: ['lansat-berry', 'pinap-berry'] }
       ]
     },
     {
@@ -9361,7 +9389,12 @@
       return [...steps].reverse().find(s => s.kind === 'gym') || [...steps].reverse().find(s => s.kind === 'static')
         || steps.find(s => s.bg === 'cave' && s.kind !== 'heal') || steps[steps.length - 1];
     };
-    const nm = String(name || '').trim();
+    const nm = typeof name === 'number' ? `ch:${name}` : String(name || '').trim();
+    const numCh = /^ch:(\d+)$/i.exec(nm);
+    if (numCh) {
+      const idx = +numCh[1];
+      return chapters[idx] ? { ch: idx, step: repOf(chapters[idx]), chapter: chapters[idx] } : null;
+    }
     const badge = /^(.+) badge$/i.exec(nm);
     if (badge) {
       const hit = BADGE_SPRITE[badge[1].toLowerCase()];
@@ -9409,21 +9442,25 @@
     const adv = save?.adv;
     const loops = adv?.loops || [];
     if (!state.data || !loops.length || adv?.zone || adv?.event || adv?.league || adv?.tower) return [];
-    // 只有「循环开关开启 且 当前人真在这一章里」才算正在快捷刷取；留在别章的旧 🔁 偏好绝不误报、绝不锁死面板！
-    return FARM_SECTIONS.flatMap(s => s.picks).filter(p => {
-      const h = chapterForLoop(p.loop);
+    // 只有「循环开关开启 且 当前人真在这一章里」才算正在快捷刷取；同一章多模式预设按当前 tbFarmMode 去重，绝不重复叠标
+    const hits = FARM_SECTIONS.flatMap(s => s.picks).filter(p => {
+      const h = p.ch != null ? chapterForLoop(p.ch) : chapterForLoop(p.loop);
       return h && hasLoop(save, h.ch) && onChapter(save, h.ch);
     });
+    if (hits.length <= 1) return hits;
+    const byMode = hits.find(p => p.mode && p.mode === state.tbFarmMode);
+    return byMode ? [byMode] : [hits[0]];
   }
   function farmPicksHtml(save, hunterBusy = false) {
     const unlocked = save?.adv?.unlocked ?? 0;
     const inOtherMode = !!(save?.adv?.zone || save?.adv?.event || save?.adv?.league || save?.adv?.tower);
     const body = FARM_SECTIONS.map(sec => {
       const rows = sec.picks.map(p => {
-        const hit = state.data ? chapterForLoop(p.loop) : null;
+        const hit = state.data ? (p.ch != null ? chapterForLoop(p.ch) : chapterForLoop(p.loop)) : null;
         const ch = hit ? hit.ch : null;
         const looped = ch != null && hasLoop(save, ch);
-        const on = looped && !inOtherMode && onChapter(save, ch);
+        const modeMatch = !p.mode || p.mode === state.tbFarmMode;
+        const on = looped && !inOtherMode && onChapter(save, ch) && modeMatch;
         return { p, ch, art: hit ? sceneStepSrc(hit.step, hit.chapter.reg || 'kanto') : null,
           on, looped, locked: !state.data || ch == null || ch > unlocked };
       }).sort((x, y) => x.locked - y.locked);
@@ -9458,16 +9495,21 @@
       refreshUi();
       return;
     }
-    const hit = state.data ? chapterForLoop(pick.loop) : null;
+    const hit = state.data ? (pick.ch != null ? chapterForLoop(pick.ch) : chapterForLoop(pick.loop)) : null;
     if (!hit) { state.farmStatus = `${zhLoop(pick.loop)}：未在 bundle 中找到章节`; refreshUi(); return; }
     if (hit.ch > (save.adv.unlocked ?? 0)) {
       state.farmStatus = `${zhLoop(pick.loop)}：第 ${hit.ch + 1} 章尚未解锁`;
       refreshUi();
       return;
     }
+    if (pick.mode && ['1v5', '2v4', '6all'].includes(pick.mode)) {
+      state.tbFarmMode = pick.mode;
+      state.tbFarmCh = hit.ch;
+      try { localStorage.setItem('pcopt-farm-mode', pick.mode); localStorage.setItem('pcopt-farm-ch', String(hit.ch)); } catch {}
+    }
     const gen = ++state.farmGen;
     const alive = () => gen === state.farmGen;
-    const isActiveHere = hasLoop(save, hit.ch) && onChapter(save, hit.ch) && !save.adv.zone && !save.adv.event;
+    const isActiveHere = hasLoop(save, hit.ch) && onChapter(save, hit.ch) && !save.adv.zone && !save.adv.event && (!pick.mode || pick.mode === state.tbFarmMode);
     state.farmBusy = true;
     state.farmStatus = `${pick.label}：${isActiveHere ? '正在关闭循环…' : '正在切入刷取…'}`;
     refreshUi();
@@ -11190,9 +11232,19 @@
       : plan
         ? `<button class="btn small ghost" data-act="cancel">关闭</button>`
         : `<button class="btn small" data-act="plan" ${!live || !mon || capped || state.busy ? 'disabled' : ''} title="${esc(why)}">优化糖果</button>`;
+    const rareTipHtml = (() => {
+      if (!live || !mon || !data || capped || (mon.rank || 0) < 3 || (mon.level || 0) < 90) return '';
+      const needNow = candyNeedFor(data, save, mon);
+      const bigXp = Math.max(1, candyXpFor(data, save, 'exp-candy-big'));
+      const price = +(data.cfg?.EXP_CANDIES?.['exp-candy-big']?.price) || 96000;
+      const eqBig = Math.ceil(needNow / bigXp);
+      const eqMoney = Math.round(eqBig * price / 1e4);
+      return `<div class="pcopt-mut" style="font-size:11px;color:#fde047;margin-top:2px">💡 R${mon.rank} Lv.${mon.level} 升 1 级需 ${(needNow / 1e6).toFixed(1)}M XP：1 颗神奇糖果等价 <b>${eqBig} 颗特大糖（≈${eqMoney}万₽）</b>，建议尾段优先用神奇糖果！</div>`;
+    })();
     const html = `
       <div class="pcopt-candyrow"><span class="pcopt-title"><span>🍬 糖果</span><small>${esc(summary)}</small>${modeSegs}</span>
         <span class="pcopt-row">${buttons}</span></div>
+      ${rareTipHtml}
       ${plan && !plan.reachable && !cappedPlan ? `<div class="pcopt-err">缺少 XP：${fmt(plan.missingXp)}</div>` : ''}
       ${chips}${msg}`;
     const sig = JSON.stringify([uid, mon?.id, mon?.level, mon?.xp, state.busy, live, mode,
@@ -14837,29 +14889,55 @@
     }, 24000);
   }
 
-  // 零打扰智能练级伙伴切换（3档策略：smart 不亏糖智能均衡[默认] / max 满100级再切 / lowest 始终最低级）
+  // 零打扰智能练级伙伴切换（5档策略：smart 不亏糖智能均衡[默认] / max 满100级再切 / lowest 始终最低级 / common_candy 低稀有度伙伴糖最大化 / high_rank 高阶R3-R5优先吃1.3x）
   function tbPickBuddyTarget(save) {
     if (!save || !state.data) return null;
     const cap = state.data.cfg?.MAX_LEVEL ?? 100;
     const byUid = new Map((save.mons || []).map(m => [String(m.uid), m]));
     const teamMons = (save.team || []).map((u, idx) => ({ idx, mon: byUid.get(String(u)) })).filter(x => x.mon);
-    const needTrain = teamMons
-      .filter(x => (x.mon.level || 0) < cap)
-      .sort((a, b) => (a.mon.level || 0) - (b.mon.level || 0) || (a.mon.xp || 0) - (b.mon.xp || 0));
+    const mode = state.tbBuddyMode || 'smart';
+    const koNeedOf = m => {
+      const kos = state.data.cfg?.BUDDY_KOS || [5, 10, 20, 50, 50, 50];
+      const tt = Math.max(0, Math.min(kos.length - 1, tradeTier(state.data, m.id) || 0));
+      return kos[tt] ?? 50;
+    };
+    const needTrain = teamMons.filter(x => (x.mon.level || 0) < cap);
     if (!needTrain.length) return null;
-    const lowest = needTrain[0];
+    const sorted = needTrain.slice().sort((a, b) => {
+      if (mode === 'common_candy') {
+        const ka = koNeedOf(a.mon), kb = koNeedOf(b.mon);
+        return (ka - kb) || ((b.mon.level || 0) - (a.mon.level || 0)) || ((b.mon.rank || 0) - (a.mon.rank || 0));
+      }
+      if (mode === 'high_rank') {
+        return ((b.mon.rank || 0) - (a.mon.rank || 0)) || ((a.mon.level || 0) - (b.mon.level || 0)) || ((a.mon.xp || 0) - (b.mon.xp || 0));
+      }
+      return (a.mon.level || 0) - (b.mon.level || 0) || (a.mon.xp || 0) - (b.mon.xp || 0);
+    });
+    const best = sorted[0];
     const curUid = save.buddy?.uid ? String(save.buddy.uid) : '';
     const curBuddy = curUid ? byUid.get(curUid) : null;
     const curInTeam = !!(curBuddy && teamMons.some(x => String(x.mon.uid) === curUid));
     if (!curBuddy || !curInTeam || (curBuddy.level || 0) >= cap) {
-      return { target: lowest, why: !curBuddy ? '未设伙伴' : (curBuddy.level >= cap ? '原伙伴已满级' : '原伙伴离队') };
+      return { target: best, why: !curBuddy ? '未设伙伴' : (curBuddy.level >= cap ? '原伙伴已满级' : '原伙伴离队') };
     }
-    if (String(lowest.mon.uid) === curUid) return null;
-    const gap = (curBuddy.level || 0) - (lowest.mon.level || 0);
+    if (String(best.mon.uid) === curUid) return null;
+    const gap = (curBuddy.level || 0) - (best.mon.level || 0);
     const ko = +(save.buddy?.ko || 0);
-    const mode = state.tbBuddyMode || 'smart';
-    if (mode === 'lowest' && gap >= 1) return { target: lowest, why: '落后' + gap + '级(最低级模式)' };
-    if (mode === 'smart' && gap >= 2 && ko <= 5) return { target: lowest, why: '落后' + gap + '级且ko=' + ko + '(不亏糖均衡)' };
+    if (mode === 'common_candy') {
+      const kCur = koNeedOf(curBuddy), kBest = koNeedOf(best.mon);
+      if (kBest < kCur && ko <= Math.min(5, Math.floor(kCur / 3))) {
+        return { target: best, why: '低稀有度伙伴糖优先(' + kBest + 'KO/糖)' };
+      }
+      return null;
+    }
+    if (mode === 'high_rank') {
+      if ((best.mon.rank || 0) > (curBuddy.rank || 0) && ko <= 5) {
+        return { target: best, why: '高阶R' + (best.mon.rank || 0) + '主力优先吃1.3×' };
+      }
+      return null;
+    }
+    if (mode === 'lowest' && gap >= 1) return { target: best, why: '落后' + gap + '级(最低级模式)' };
+    if (mode === 'smart' && gap >= 2 && ko <= 5) return { target: best, why: '落后' + gap + '级且ko=' + ko + '(不亏糖均衡)' };
     return null;
   }
 
@@ -15172,6 +15250,9 @@
         document.title = '[超级石 ' + displayItem(state.tbMegaStoneCur).replace(/进化石$/, '石') + '] ' + base;
       } else if (state.tbLegRunning && state.tbLegQueue.length) {
         document.title = '[传说 ' + displayName(state.tbLegQueue[0]) + '] ' + base;
+      } else if (state.tbFarmRunning) {
+        const mLbl = state.tbFarmMode === '2v4' ? '2带4刷钱' : (state.tbFarmMode === '6all' ? '6全练' : '1带5练级');
+        document.title = '[' + mLbl + ' · Ch' + tbFarmTargetCh(save) + '] ' + base;
       } else if (document.title !== base) {
         document.title = base;
       }
@@ -15375,45 +15456,289 @@
     return true;
   }
 
-  // 5. 1 带 5 练级替补队列（保留 1 号位主力，2–6 号位谁满 Lv.100 自动换上下一只排队胚子）
+  // 5. 刷经验 · 刷钱 · 买糖一体化托管引擎（v37 重做：Ch101 最优 / 1带5·2带4·6全练 / 保底留存买特大糖 / 启动·停止·重置·释放）
+  const tbSaveFarmSession = () => {
+    try {
+      if (state.tbFarmSession) localStorage.setItem('pcopt-farm-session', JSON.stringify(state.tbFarmSession));
+      else localStorage.removeItem('pcopt-farm-session');
+    } catch {}
+  };
+  const tbSaveFarmBackup = () => {
+    try {
+      if (state.tbFarmLastBackup) localStorage.setItem('pcopt-farm-backup', JSON.stringify(state.tbFarmLastBackup));
+      else localStorage.removeItem('pcopt-farm-backup');
+    } catch {}
+  };
+  function tbFarmTargetCh(save = readSave()) {
+    const unlocked = save?.adv?.unlocked ?? 0;
+    const want = Number.isFinite(+state.tbFarmCh) && +state.tbFarmCh >= 0 ? +state.tbFarmCh : 101;
+    if (want <= unlocked && state.data?.chapters?.[want]) return want;
+    for (const fb of [101, 83, 30, 9, 0]) {
+      if (fb <= unlocked && state.data?.chapters?.[fb]) return fb;
+    }
+    return Math.max(0, unlocked);
+  }
+  function tbFarmCandyPrice(data = state.data) {
+    return +(data?.cfg?.EXP_CANDIES?.['exp-candy-big']?.price) || 96000;
+  }
+  function tbFarmCarryCount(mode = state.tbFarmMode) {
+    return mode === '6all' ? 0 : (mode === '2v4' ? 2 : 1);
+  }
+  function tbFarmMonDone(mon, cap) {
+    if (!mon) return true;
+    if ((mon.level || 0) >= cap) return true;
+    if (state.tbFarmStopHighRank && (mon.rank || 0) >= 3 && (mon.level || 0) >= (state.tbFarmStopHighLv || 95)) return true;
+    return false;
+  }
+  // 高阶宠（R3-R5 Lv.90-99）神奇糖果省钱雷达
+  function tbHighRankRareCandyTips(save = readSave()) {
+    if (!save || !state.data) return [];
+    const cap = state.data.cfg?.MAX_LEVEL ?? 100;
+    const bigXp = Math.max(1, candyXpFor(state.data, save, 'exp-candy-big'));
+    const price = tbFarmCandyPrice(state.data);
+    const byUid = new Map((save.mons || []).map(m => [String(m.uid), m]));
+    const inTeam = new Set((save.team || []).map(String));
+    const list = [];
+    for (const m of save.mons || []) {
+      if ((m.rank || 0) < 3 || (m.level || 0) < 90 || (m.level || 0) >= cap) continue;
+      const remXp = xpToCap(state.data, save, m, cap);
+      const eqBig = Math.ceil(remXp / bigXp);
+      const rareNeed = cap - (m.level || 0);
+      list.push({
+        uid: String(m.uid), id: m.id, name: displayName(m.id),
+        rank: m.rank || 0, level: m.level || 0, shiny: !!m.shiny,
+        inTeam: inTeam.has(String(m.uid)),
+        rareNeed, remXp, eqBig, eqMoney: eqBig * price
+      });
+    }
+    list.sort((a, b) => (b.inTeam - a.inTeam) || (b.remXp / b.rareNeed - a.remXp / a.rareNeed));
+    return list;
+  }
+  // 自动优选最稳 Lv.100 带队单核/双核（综合真实六维、等阶、耐久与速度，适配 Ch101 对战屋 8 连战，同时优先尊重用户手动锁定）
+  function tbPickFarmCarries(save, count = 1, excludeUids = []) {
+    if (!save || !state.data || count <= 0) return [];
+    const data = state.data, eng = state.engine;
+    const cap = data.cfg?.MAX_LEVEL ?? 100;
+    const away = awayUids(save);
+    const ex = new Set((excludeUids || []).map(String));
+    const byUid = new Map((save.mons || []).map(m => [String(m.uid), m]));
+    const scoreCarry = m => {
+      const sp = data.species?.[m.id];
+      if (!sp) return -1;
+      const st = eng ? eng.statsOf({ ...m, owned: true, level: m.level }) : (sp.stats || {});
+      const hp = st.hp || sp.stats?.hp || 80;
+      const atk = st.atk || sp.stats?.atk || 80;
+      const def = st.def || sp.stats?.def || 80;
+      const spa = st.spa || sp.stats?.spa || 80;
+      const spd = st.spd || sp.stats?.spd || 80;
+      const spe = st.spe || sp.stats?.spe || 80;
+      const off = Math.max(atk, spa);
+      const bulk = Math.sqrt(Math.max(1, hp * (def + spd) / 2));
+      const rank = m.rank || 0;
+      // 对战屋连续 8 战核心指标：高爆发秒杀 + 高速抢先手少挨打 + 高耐久不断档
+      let s = (off * 1.15 + bulk * 0.9 + spe * 0.95) * (1 + rank * 0.1) * (m.shiny ? 1.05 : 1);
+      if ((sp.stats?.hp || 80) < 75 || Math.min(sp.stats?.def || 80, sp.stats?.spd || 80) < 65) s *= 0.85;
+      return s;
+    };
+    const pool = (save.mons || [])
+      .filter(m => !m.lent && (m.level || 0) >= cap && data.species?.[m.id] && !away.has(String(m.uid)) && !ex.has(String(m.uid)) && canJoinTeam(save, m))
+      .map(m => ({ mon: m, species: data.species[m.id], score: scoreCarry(m) }))
+      .sort((a, b) => b.score - a.score);
+    const chosen = [];
+    const tryAdd = m => {
+      if (!m || chosen.length >= count) return false;
+      const uid = String(m.uid);
+      if (away.has(uid) || ex.has(uid) || chosen.some(c => String(c.mon.uid) === uid)) return false;
+      if (!data.species?.[m.id] || !canJoinTeam(save, m)) return false;
+      const trial = [...chosen, { mon: m, species: data.species[m.id] }];
+      if (!isTeamLegal(trial, data, { species: false, maxLegends: Infinity, maxMegas: 1 })) return false;
+      chosen.push({ mon: m, species: data.species[m.id], score: scoreCarry(m) });
+      return true;
+    };
+    if (state.tbFarmCarry1) tryAdd(byUid.get(String(state.tbFarmCarry1)));
+    if (count >= 2 && state.tbFarmCarry2) tryAdd(byUid.get(String(state.tbFarmCarry2)));
+    for (const c of pool) {
+      if (chosen.length >= count) break;
+      tryAdd(c.mon);
+    }
+    return chosen;
+  }
+  // 按当前模式构建合法 6 人刷级/刷钱队（优先保留队里正在练的未满级宠，再吃替补队列，最后补箱内未满级）
+  function tbBuildFarmTeam(save, mode = state.tbFarmMode) {
+    if (!save || !state.data) return [];
+    const data = state.data;
+    const cap = data.cfg?.MAX_LEVEL ?? 100;
+    const away = awayUids(save);
+    const byUid = new Map((save.mons || []).map(m => [String(m.uid), m]));
+    const carryN = tbFarmCarryCount(mode);
+    const carries = tbPickFarmCarries(save, carryN);
+    const team = carries.map(c => ({ mon: c.mon, species: c.species }));
+    const used = new Set(team.map(c => String(c.mon.uid)));
+    const pushTrainee = m => {
+      if (!m || team.length >= 6) return false;
+      const uid = String(m.uid);
+      if (m.lent || used.has(uid) || away.has(uid) || !data.species?.[m.id] || !canJoinTeam(save, m)) return false;
+      if (tbFarmMonDone(m, cap)) return false;
+      const trial = [...team, { mon: m, species: data.species[m.id] }];
+      if (!isTeamLegal(trial, data, { species: false, maxLegends: Infinity, maxMegas: 1 })) return false;
+      team.push({ mon: m, species: data.species[m.id] });
+      used.add(uid);
+      return true;
+    };
+    // 1. 优先保留当前队中仍在练的未满级成员
+    for (const u of save.team || []) pushTrainee(byUid.get(String(u)));
+    // 2. 接着从用户排好的替补队列顺序补位
+    for (const u of state.tbTrainQueue || []) pushTrainee(byUid.get(String(u)));
+    // 3. 仍有空位时，从箱内按 高阶优先 → 等级降序 自动补足未满级宠
+    if (team.length < 6) {
+      const rest = (save.mons || [])
+        .filter(m => !tbFarmMonDone(m, cap) && !used.has(String(m.uid)) && !away.has(String(m.uid)) && !m.lent && data.species?.[m.id])
+        .sort((a, b) => ((b.rank || 0) - (a.rank || 0)) || ((b.level || 0) - (a.level || 0)) || a.id - b.id);
+      for (const m of rest) { if (!pushTrainee(m) && team.length >= 6) break; }
+    }
+    // 4. 若箱内未满级不足 6 只，用其他满级宠补齐，确保合法上阵
+    if (team.length < 6) {
+      for (const u of save.team || []) {
+        const m = byUid.get(String(u));
+        if (!m || used.has(String(u)) || !data.species?.[m.id]) continue;
+        const trial = [...team, { mon: m, species: data.species[m.id] }];
+        if (isTeamLegal(trial, data, { species: false, maxLegends: Infinity, maxMegas: 1 })) {
+          team.push({ mon: m, species: data.species[m.id] }); used.add(String(u));
+        }
+        if (team.length >= 6) break;
+      }
+    }
+    return team;
+  }
+  // 商店安全余钱购买「特大经验糖果（exp-candy-big）」（严格守住保底留存现金线，每点一次校验实时余额）
+  async function tbBuyBigCandies(manual = false) {
+    if (state.tbFarmBusy) return { ok: false, bought: 0, why: 'busy' };
+    const save0 = readSave();
+    if (!save0 || !state.data) return { ok: false, bought: 0, why: 'no-data' };
+    const price = tbFarmCandyPrice(state.data);
+    const reserve = Math.max(0, +state.tbFarmBuyReserve || 0);
+    const avail0 = Math.max(0, (+save0.money || 0) - reserve);
+    const want0 = Math.floor(avail0 / price);
+    const minBatch = manual ? 1 : 10;
+    if (want0 < minBatch) {
+      if (manual) {
+        state.tbFarmNote = `余钱不足（需留存 ${Math.round(reserve / 1e4)}万₽，当前可买 ${want0} 颗特大糖）`;
+        tbAddLog('🍬 ' + state.tbFarmNote);
+        refreshUi();
+      }
+      return { ok: false, bought: 0, why: 'low-money' };
+    }
+    state.tbFarmBusy = true;
+    state.tbFarmLastBuyAt = Date.now();
+    let bought = 0, spent = 0, failWhy = '';
+    try {
+      await tbWithLock('商店余钱买特大经验糖', async () => {
+        const shopTab = document.querySelector('#tabs button[data-screen="shop"], .side-nav [data-screen="shop"]');
+        if (!shopTab || !tbClickable(shopTab)) { failWhy = '未找到商店入口'; return; }
+        shopTab.click();
+        const grid = await tbWaitFor(() => document.querySelector('#screen-shop.active #shop-grid'), 2800, 100);
+        if (!grid) { failWhy = '商店界面未就绪'; await tbGoAdventure(); return; }
+        const buyTab = document.querySelector('#shop-grid button[data-sh-mode="buy"]');
+        if (buyTab && !buyTab.classList.contains('on')) { buyTab.click(); await sleep(220); }
+        const card = await tbWaitFor(() => document.querySelector('#shop-grid .sh-item[data-id="exp-candy-big"]'), 2200, 100);
+        if (!card || card.classList.contains('locked')) {
+          failWhy = '特大经验糖果尚未解锁（需 8 枚徽章）';
+          await tbGoAdventure();
+          return;
+        }
+        const beforeSave = readSave();
+        const beforeBig = +(beforeSave?.items?.['exp-candy-big'] || 0);
+        const beforeMoney = +(beforeSave?.money || 0);
+        if (reserve === 0) {
+          const maxBtn = card.querySelector('.seg button[data-n="max"]');
+          if (maxBtn && !maxBtn.classList.contains('on')) { maxBtn.click(); await sleep(120); }
+          const buyBtn = card.querySelector('button.buy:not([disabled])');
+          if (buyBtn) { buyBtn.click(); await sleep(260); }
+        } else {
+          const segBtns = [...card.querySelectorAll('.seg button[data-n]')]
+            .map(b => ({ n: +b.dataset.n, el: b }))
+            .filter(x => Number.isFinite(x.n) && x.n > 0)
+            .sort((a, b) => b.n - a.n);
+          let guard = 0;
+          while (guard++ < 40) {
+            const curMoney = +(readSave()?.money || 0);
+            const rem = Math.floor((curMoney - reserve) / price);
+            if (rem <= 0) break;
+            const liveCard = document.querySelector('#shop-grid .sh-item[data-id="exp-candy-big"]');
+            if (!liveCard) break;
+            const pickSeg = segBtns.find(x => x.n <= rem);
+            const segEl = pickSeg ? liveCard.querySelector(`.seg button[data-n="${pickSeg.n}"]`) : null;
+            if (segEl && !segEl.classList.contains('on')) { segEl.click(); await sleep(90); }
+            const buyBtn = liveCard.querySelector('button.buy:not([disabled])');
+            if (!buyBtn) break;
+            buyBtn.click();
+            await sleep(170);
+          }
+        }
+        const afterSave = readSave();
+        const afterBig = +(afterSave?.items?.['exp-candy-big'] || 0);
+        const afterMoney = +(afterSave?.money || 0);
+        bought = Math.max(0, afterBig - beforeBig);
+        spent = Math.max(0, beforeMoney - afterMoney);
+        if (bought > 0) {
+          if (state.tbFarmSession) {
+            state.tbFarmSession.boughtBig = (state.tbFarmSession.boughtBig || 0) + bought;
+            state.tbFarmSession.spentMoney = (state.tbFarmSession.spentMoney || 0) + spent;
+            tbSaveFarmSession();
+          }
+          const bigXp = candyXpFor(state.data, afterSave, 'exp-candy-big');
+          state.tbFarmNote = `刚购入特大经验糖 ×${bought}（+${(bought * bigXp / 1e6).toFixed(1)}M XP，余 ${Math.round(afterMoney / 1e4)}万₽）`;
+          tbAddLog('🍬 商店购入特大经验糖 ×' + bought + '（花 ' + Math.round(spent / 1e4) + '万₽，余 ' + Math.round(afterMoney / 1e4) + '万₽）');
+        } else if (!failWhy) {
+          failWhy = '本次未购入（余额不足或按钮不可点）';
+        }
+        await tbGoAdventure();
+      }, 28000);
+    } finally {
+      state.tbFarmBusy = false;
+      if (failWhy && manual) { state.tbFarmNote = failWhy; tbAddLog('🍬 买糖中止：' + failWhy); }
+      refreshUi();
+    }
+    return { ok: bought > 0, bought, spent, why: failWhy };
+  }
+  // 升级版多模式满级自动换替补（1带5换2–6号位 / 2带4换3–6号位 / 6全练换1–6号位 + 可选高阶R3-R5尾段停练保护）
   async function tbRunTrainSwap() {
     const save = readSave();
     if (!save || !state.data || !state.tbTrainQueue.length) return;
     const cap = state.data.cfg?.MAX_LEVEL ?? 100;
     const byUid = new Map((save.mons || []).map(m => [String(m.uid), m]));
     const away = awayUids(save);
-    // 清理队列中已满级或已不存在的项
     const cleanQ = state.tbTrainQueue.filter(u => {
       const m = byUid.get(String(u));
-      return m && (m.level || 0) < cap;
+      return m && !tbFarmMonDone(m, cap);
     });
     if (cleanQ.length !== state.tbTrainQueue.length) {
       state.tbTrainQueue = cleanQ;
       tbSaveTrainQueue();
     }
     const teamUids = (save.team || []).map(String);
-    if (teamUids.length < 2) return;
+    if (!teamUids.length) return;
+    const startIdx = tbFarmCarryCount(state.tbFarmMode);
+    if (startIdx >= teamUids.length) return;
     const inTeam = new Set(teamUids);
     const waiting = state.tbTrainQueue.filter(u => !inTeam.has(u) && !away.has(u));
     if (!waiting.length) {
-      // 检查是否队内 2–6 号位也都满级了
-      const anyLow = teamUids.slice(1).some(u => (byUid.get(u)?.level || 0) < cap);
-      if (!anyLow && state.tbAutoTrainSwap) {
+      const anyActive = teamUids.slice(startIdx).some(u => !tbFarmMonDone(byUid.get(u), cap));
+      if (!anyActive && state.tbAutoTrainSwap) {
         state.tbAutoTrainSwap = false;
         try { localStorage.setItem('pcopt-auto-train-swap', '0'); } catch {}
         tbPlayBeep();
-        tbAddLog('🎓 练级队列与队内徒弟已全部满 Lv.' + cap + '！');
+        tbAddLog('🎓 练级队列与队内老板已全部达标！');
         refreshUi();
       }
       return;
     }
-    // 查找 2–6 号位（idx 1..5）中已满级的槽位
     const nextTeamUids = teamUids.slice();
     let swapped = 0;
     const swappedNames = [];
-    for (let i = 1; i < nextTeamUids.length && waiting.length; i++) {
+    for (let i = startIdx; i < nextTeamUids.length && waiting.length; i++) {
       const m = byUid.get(nextTeamUids[i]);
-      if (!m || (m.level || 0) >= cap) {
+      if (!m || tbFarmMonDone(m, cap)) {
         const pickIdx = waiting.findIndex(u => {
           const candMon = byUid.get(u);
           if (!candMon || !canJoinTeam(save, candMon)) return false;
@@ -15425,9 +15750,10 @@
         if (pickIdx >= 0) {
           const subUid = waiting.splice(pickIdx, 1)[0];
           const subMon = byUid.get(subUid);
+          const outTag = (m && (m.level || 0) < cap) ? `(${displayName(m.id)} Lv.${m.level}留神奇糖)` : '';
           nextTeamUids[i] = subUid;
           swapped++;
-          swappedNames.push(displayName(subMon.id) + '(Lv.' + subMon.level + ')');
+          swappedNames.push(displayName(subMon.id) + '(Lv.' + subMon.level + ')' + outTag);
         }
       }
     }
@@ -15436,14 +15762,242 @@
       const m = byUid.get(u);
       return m ? { mon: m, species: state.data.species[m.id] || { id: m.id } } : null;
     }).filter(Boolean);
-    if (desired.length < 2) return;
+    if (!desired.length) return;
     state.tbLastTrainSwapAt = Date.now();
     await tbWithLock('练级满级自动换替补', async () => {
       const res = await applyTeam(desired);
-      if (res?.ok) tbAddLog('🔄 1带5替补换入：' + swappedNames.join('、'));
+      if (res?.ok) {
+        const modeLbl = state.tbFarmMode === '2v4' ? '2带4' : (state.tbFarmMode === '6all' ? '6全练' : '1带5');
+        tbAddLog('🔄 ' + modeLbl + '替补换入：' + swappedNames.join('、'));
+        if (state.tbFarmSession) {
+          state.tbFarmSession.swapped = (state.tbFarmSession.swapped || 0) + swapped;
+          tbSaveFarmSession();
+        }
+      }
       await tbGoAdventure();
     }, 30000);
     if (state.tbAutoBuddy) { state.tbLastBuddyAt = 0; }
+  }
+  // 一键启动刷经验/刷钱/买糖一体化托管
+  async function tbStartFarmHub() {
+    if (state.tbFarmBusy) return false;
+    const save0 = readSave();
+    if (!save0?.adv || !state.data) { state.tbFarmNote = '游戏数据尚未就绪'; refreshUi(); return false; }
+    // 先平滑停掉冲突的捕捉/道具循环，不粗暴打断总控
+    for (const r of [state.hunt, state.loop, state.poke]) {
+      if (r?.running) r.stop('切换至刷经验/刷钱托管');
+    }
+    const targetCh = tbFarmTargetCh(save0);
+    const mode = state.tbFarmMode || '1v5';
+    const modeLbl = mode === '2v4' ? '2带4极速刷钱' : (mode === '6all' ? '6全练冲级' : '1带5综合练级');
+    // 仅首次启动或释放后新建会话快照（保留启动前原队与原章供「还原/释放」使用）
+    if (!state.tbFarmSession) {
+      state.tbFarmSession = {
+        startedAt: Date.now(),
+        startMoney: +(save0.money || 0),
+        startBig: +(save0.items?.['exp-candy-big'] || 0),
+        startCh: save0.adv.chapter ?? 0,
+        startTeam: (save0.team || []).map(String),
+        wasLoop: hasLoop(save0, targetCh),
+        boughtBig: 0, spentMoney: 0, swapped: 0,
+        targetCh, mode
+      };
+      state.tbFarmLastBackup = { startCh: save0.adv.chapter ?? 0, startTeam: (save0.team || []).map(String), at: Date.now() };
+      tbSaveFarmSession();
+      tbSaveFarmBackup();
+    } else {
+      state.tbFarmSession.targetCh = targetCh;
+      state.tbFarmSession.mode = mode;
+      tbSaveFarmSession();
+    }
+    state.tbFarmRunning = true;
+    state.tbAutoTrainSwap = true;
+    try {
+      localStorage.setItem('pcopt-farm-on', '1');
+      localStorage.setItem('pcopt-auto-train-swap', '1');
+    } catch {}
+    if (state.tbFarmAutoBerries) {
+      state.tbAutoBerryPinap = true;
+      state.tbAutoBerryLansat = true;
+      try {
+        localStorage.setItem('pcopt-berry-pinap', '1');
+        localStorage.setItem('pcopt-berry-lansat', '1');
+      } catch {}
+    }
+    state.tbFarmBusy = true;
+    state.tbFarmNote = `正在启动 ${modeLbl} @ 第 ${targetCh + 1} 章…`;
+    refreshUi();
+    let ok = false;
+    try {
+      await tbWithLock('启动刷经验/刷钱托管', async () => {
+        // 1. 如勾选「启动自动整队」，先按当前模式把最优大哥 + 老板一次性排好
+        if (state.tbFarmAutoTeam) {
+          const curSave = readSave();
+          const desired = tbBuildFarmTeam(curSave, mode);
+          const curUids = (curSave?.team || []).map(String);
+          const wantUids = desired.map(c => String(c.mon.uid));
+          const sameTeam = curUids.length === wantUids.length && curUids.every((u, idx) => u === wantUids[idx]);
+          if (desired.length >= 2 && !sameTeam) {
+            const res = await applyTeam(desired);
+            if (res?.ok) tbAddLog('🧩 已按「' + modeLbl + '」自动整队：' + desired.map(c => displayName(c.mon.id) + '(Lv.' + c.mon.level + ')').join(' / '));
+          }
+        }
+        // 2. 切入目标章并确保 🔁 循环开启（若人已在目标章则原地补开循环，不丢当前进度）
+        const curSave2 = readSave();
+        const inNormTarget = curSave2?.adv && !curSave2.adv.zone && !curSave2.adv.event && !curSave2.adv.league && !curSave2.adv.tower && onChapter(curSave2, targetCh);
+        if (inNormTarget) {
+          if (!hasLoop(curSave2, targetCh)) {
+            if (await gotoMapScreen(12)) {
+              const row = await openChapterRow(targetCh);
+              if (row) await ensureChapterLoop(targetCh, row);
+            }
+          }
+          await tbGoAdventure();
+          ok = true;
+        } else {
+          const res = await restartChapterViaMap(targetCh);
+          ok = !!res?.ok;
+          await tbGoAdventure();
+        }
+      }, 32000);
+      state.tbLastTrainSwapAt = 0;
+      if (state.tbAutoBuddy) state.tbLastBuddyAt = 0;
+      state.tbFarmNote = ok
+        ? `运行中：${modeLbl} · ${chapLabelAt(targetCh)}（循环已开）`
+        : `托管已启动，但未能自动切入 ${chapLabelAt(targetCh)}（可手动点入或重试）`;
+      tbAddLog('▶ 已启动「' + modeLbl + '」@ ' + chapLabelAt(targetCh) + '（Ch' + targetCh + '）');
+    } catch (e) {
+      logError('farmHub: start', e);
+      state.tbFarmNote = '启动异常：' + e.message;
+    } finally {
+      state.tbFarmBusy = false;
+      tbUpdateTabTitle(readSave());
+      refreshUi();
+    }
+    return ok;
+  }
+  // 停止托管（保留统计、队列与配置，随时可继续）
+  function tbStopFarmHub(reason = '已停止刷级/刷钱托管（保留统计与队列）') {
+    state.tbFarmRunning = false;
+    state.tbFarmBusy = false;
+    try { localStorage.setItem('pcopt-farm-on', '0'); } catch {}
+    state.tbFarmNote = reason;
+    tbAddLog('⏹ ' + reason);
+    tbUpdateTabTitle(readSave());
+    refreshUi();
+  }
+  // 重置统计与默认参数（clearQueue=true 时同时清空替补队列）
+  function tbResetFarmHub(clearQueue = false) {
+    const save = readSave();
+    state.tbFarmMode = '1v5';
+    state.tbFarmCh = 101;
+    state.tbFarmCarry1 = '';
+    state.tbFarmCarry2 = '';
+    state.tbFarmBuyReserve = 2000000;
+    state.tbFarmStopHighRank = false;
+    state.tbFarmStopHighLv = 95;
+    state.tbLastTrainSwapAt = 0;
+    state.tbFarmLastBuyAt = 0;
+    try {
+      localStorage.setItem('pcopt-farm-mode', '1v5');
+      localStorage.setItem('pcopt-farm-ch', '101');
+      localStorage.setItem('pcopt-farm-c1', '');
+      localStorage.setItem('pcopt-farm-c2', '');
+      localStorage.setItem('pcopt-farm-reserve', '2000000');
+      localStorage.setItem('pcopt-farm-stophigh', '0');
+      localStorage.setItem('pcopt-farm-stophigh-lv', '95');
+    } catch {}
+    if (clearQueue) {
+      state.tbTrainQueue = [];
+      tbSaveTrainQueue();
+    }
+    if (save && state.tbFarmRunning) {
+      state.tbFarmSession = {
+        startedAt: Date.now(),
+        startMoney: +(save.money || 0),
+        startBig: +(save.items?.['exp-candy-big'] || 0),
+        startCh: save.adv?.chapter ?? 0,
+        startTeam: (save.team || []).map(String),
+        wasLoop: hasLoop(save, tbFarmTargetCh(save)),
+        boughtBig: 0, spentMoney: 0, swapped: 0,
+        targetCh: tbFarmTargetCh(save), mode: '1v5'
+      };
+    } else {
+      state.tbFarmSession = null;
+    }
+    tbSaveFarmSession();
+    state.tbFarmNote = clearQueue ? '已重置统计、恢复 Ch101 1带5 默认配置并清空队列' : '已重置本轮统计与默认配置（Ch101 · 1带5）';
+    tbAddLog('🔄 ' + state.tbFarmNote);
+    refreshUi();
+  }
+  // 彻底释放：停机 + 关闭自动换人/买糖 + 强解所有挂机锁 + 关掉本章 🔁 循环（保留原队备份供手动一键还原）
+  async function tbReleaseFarmHub() {
+    const save0 = readSave();
+    const releaseCh = state.tbFarmSession?.targetCh ?? tbFarmTargetCh(save0);
+    if (state.tbFarmSession?.startTeam?.length) {
+      state.tbFarmLastBackup = { startCh: state.tbFarmSession.startCh, startTeam: state.tbFarmSession.startTeam.slice(), at: Date.now() };
+      tbSaveFarmBackup();
+    }
+    state.tbFarmRunning = false;
+    state.tbAutoTrainSwap = false;
+    state.tbFarmAutoBuyBig = false;
+    state.tbFarmBusy = false;
+    state.farmBusy = false;
+    state.busy = false; state.busySince = 0;
+    state.tbLock = ''; state.tbLockSince = 0;
+    state.tbFarmSession = null;
+    tbSaveFarmSession();
+    try {
+      localStorage.setItem('pcopt-farm-on', '0');
+      localStorage.setItem('pcopt-auto-train-swap', '0');
+      localStorage.setItem('pcopt-farm-autobuy', '0');
+    } catch {}
+    let dropped = false;
+    if (save0?.adv && hasLoop(save0, releaseCh)) {
+      try {
+        await tbWithLock('释放刷级章节循环', async () => {
+          dropped = await dropChapterLoop(releaseCh);
+          await tbGoAdventure();
+        }, 20000);
+      } catch (e) { logError('farmHub: release dropLoop', e); }
+    }
+    state.tbFarmNote = '已彻底释放控制权、清空忙锁' + (dropped ? `并关闭 ${chapLabelAt(releaseCh)} 循环` : '');
+    tbAddLog('🔓 ' + state.tbFarmNote);
+    tbUpdateTabTitle(readSave());
+    refreshUi();
+    return true;
+  }
+  // 还原启动刷级前备份的原队伍
+  async function tbRestoreFarmTeam() {
+    const bk = state.tbFarmSession?.startTeam?.length ? state.tbFarmSession : state.tbFarmLastBackup;
+    const save = readSave();
+    if (!bk?.startTeam?.length || !save || !state.data) {
+      state.tbFarmNote = '暂无可还原的启动前队伍备份';
+      refreshUi();
+      return false;
+    }
+    const byUid = new Map((save.mons || []).map(m => [String(m.uid), m]));
+    const desired = bk.startTeam.map(u => {
+      const m = byUid.get(String(u));
+      return m ? { mon: m, species: state.data.species[m.id] || { id: m.id } } : null;
+    }).filter(Boolean);
+    if (!desired.length) { state.tbFarmNote = '原队伍成员已不在盒中'; refreshUi(); return false; }
+    state.tbFarmBusy = true;
+    refreshUi();
+    let ok = false;
+    try {
+      await tbWithLock('还原启动前队伍', async () => {
+        const res = await applyTeam(desired);
+        ok = !!res?.ok;
+        await tbGoAdventure();
+      }, 28000);
+      state.tbFarmNote = ok ? '已还原启动前队伍（' + desired.map(c => displayName(c.mon.id)).join(' / ') + '）' : '还原队伍未完成，请重试';
+      tbAddLog('↩ ' + state.tbFarmNote);
+    } finally {
+      state.tbFarmBusy = false;
+      refreshUi();
+    }
+    return ok;
   }
 
   // 6. 超级石全自动巡逻：判断掉落达标 + 安全切回章节 + 天气超级团战自动进场 + 野生/定点多目标接力
@@ -16160,9 +16714,10 @@
     }
     // home fallback（若正开启愤怒之湖红暴鲤龙且尚未捕获，兜底优先刷愤怒之湖 ch=20；抓到后自动恢复原兜底章）
     const huntingRedG = !!(state.tbRedGyaraAuto && !save.adv?.gifts?.['red-gyarados']);
-    const homeCh = huntingRedG ? 20 : (state.tbSchedHomeCh >= 0 ? state.tbSchedHomeCh : (save.adv?.chapter ?? 9));
+    const homeCh = huntingRedG ? 20 : (state.tbSchedHomeCh >= 0 ? Math.min(state.tbSchedHomeCh, save.adv?.unlocked ?? state.tbSchedHomeCh) : (save.adv?.chapter ?? 101));
     const onHome = !save.adv?.zone && !save.adv?.event && !save.adv?.league && !save.adv?.tower && onChapter(save, homeCh) && (!huntingRedG || hasLoop(save, 20));
-    return { ok: true, active: onHome, uninterruptible: false, badge: huntingRedG ? '🔴 兜底刷红暴鲤龙：愤怒之湖(循环)' : ('🟢 兜底挂机：' + chapLabelAt(homeCh)) };
+    const farmTag = state.tbFarmRunning ? (' · ' + (state.tbFarmMode === '2v4' ? '2带4刷钱' : state.tbFarmMode === '6all' ? '6全练' : '1带5')) : '';
+    return { ok: true, active: onHome, uninterruptible: false, badge: huntingRedG ? '🔴 兜底刷红暴鲤龙：愤怒之湖(循环)' : ('🟢 兜底挂机：' + chapLabelAt(homeCh) + farmTag) };
   }
 
   // 愤怒之湖必闪红色暴鲤龙（once: "red-gyarados"）自动开刷 + 捕获瞬间自动关循环并切回关都联盟/兜底章
@@ -16210,7 +16765,7 @@
   async function tbFinishRedGyarados() {
     state.tbRedGyaraBusy = true;
     try {
-      const targetCh = state.tbSchedHomeCh >= 0 ? state.tbSchedHomeCh : 9;
+      const targetCh = state.tbSchedHomeCh >= 0 ? Math.min(state.tbSchedHomeCh, readSave()?.adv?.unlocked ?? state.tbSchedHomeCh) : 101;
       await tbWithLock('关闭愤怒之湖循环', async () => {
         if (hasLoop(readSave(), 20)) await dropChapterLoop(20);
       }, 22000);
@@ -16290,7 +16845,7 @@
     }
 
     // 4. 分发执行胜出任务
-    const homeCh = state.tbSchedHomeCh >= 0 ? state.tbSchedHomeCh : 9;
+    const homeCh = state.tbSchedHomeCh >= 0 ? Math.min(state.tbSchedHomeCh, save.adv?.unlocked ?? state.tbSchedHomeCh) : 101;
     const inNormalZone = !!(save.adv?.zone && !save.adv.zone.elite && !save.adv.zone.chroma && !save.adv.zone.mch);
     switch (winner.id) {
       case 'mraid':
@@ -16338,7 +16893,7 @@
   // 🛡️ 温和拟人节流 & 自动作息暂停核心时钟
   function tbAnyAutomationRunning() {
     return !!(state.tbSchedRunning || state.hunt?.running || state.loop?.running || state.poke?.running
-      || state.tbLegRunning || state.tbEliteRunning || state.tbMegaStoneRunning
+      || state.tbLegRunning || state.tbEliteRunning || state.tbMegaStoneRunning || state.tbFarmRunning
       || state.tbMegaRaidAuto || state.tbRoamAuto || state.tbDailyAuto || state.tbRedGyaraAuto
       || state.tbAutoUnder || state.tbAutoHatch || state.tbAutoBuddy || state.tbAutoTrainSwap);
   }
@@ -16425,7 +16980,7 @@
     if (state.tbLock) {
       if (!state.tbLockSince) state.tbLockSince = now;
       else if (now - state.tbLockSince > 35000) {
-        state.tbLock = ''; state.tbLockSince = 0; state.tbLegBusy = false; state.tbEliteBusy = false; state.tbMegaRaidBusy = false; state.tbDailyBusy = false; state.tbRedGyaraBusy = false;
+        state.tbLock = ''; state.tbLockSince = 0; state.tbLegBusy = false; state.tbEliteBusy = false; state.tbMegaRaidBusy = false; state.tbDailyBusy = false; state.tbRedGyaraBusy = false; state.tbFarmBusy = false;
         tbAddLog('🛡️ 看门狗：检测到挂机锁超时(35s)，已自动释放');
         refreshUi();
       }
@@ -16467,7 +17022,7 @@
       } catch {}
       return false;
     })();
-    const hasActiveAutomation = !!(state.tbSchedRunning || state.tbLegRunning || state.tbEliteRunning
+    const hasActiveAutomation = !!(state.tbSchedRunning || state.tbLegRunning || state.tbEliteRunning || state.tbFarmRunning
       || state.tbMegaRaidAuto || state.tbMegaStoneRunning || state.tbDailyAuto || state.tbRoamAuto || state.tbRedGyaraAuto
       || state.tbAutoUnder || state.tbAutoHatch || state.tbAutoBuddy || state.tbAutoTrainSwap
       || (save.adv?.loops && save.adv.loops.length) || save.adv?.zone);
@@ -16499,10 +17054,20 @@
       tbRunPensionHatch();
       return;
     }
-    if (state.tbAutoTrainSwap && canBgPatrol && now - (state.tbLastTrainSwapAt || 0) >= 90000 + bgJitter) {
+    if ((state.tbAutoTrainSwap || state.tbFarmRunning) && canBgPatrol && now - (state.tbLastTrainSwapAt || 0) >= 90000 + bgJitter) {
       state.tbSafeBgJitterMs = Math.round(Math.random() * 28000);
       tbRunTrainSwap();
       return;
+    }
+    if (state.tbFarmRunning && state.tbFarmAutoBuyBig && canBgPatrol && (!state.tbSchedRunning || state.tbSchedCur === 'home')
+      && now - (state.tbFarmLastBuyAt || 0) >= 600000 + bgJitter) {
+      const price = tbFarmCandyPrice(state.data);
+      const surplus = Math.max(0, (+save.money || 0) - Math.max(0, +state.tbFarmBuyReserve || 0));
+      if (Math.floor(surplus / price) >= 10) {
+        state.tbSafeBgJitterMs = Math.round(Math.random() * 28000);
+        tbBuyBigCandies(false);
+        return;
+      }
     }
     if (state.tbAutoBuddy && !inCriticalMode && !save.adv?.zone && tbIdleMs() >= (state.tbSafeHuman ? 18000 : 15000) && now - (state.tbLastBuddyAt || 0) >= 60000 + bgJitter) {
       state.tbSafeBgJitterMs = Math.round(Math.random() * 28000);
@@ -17210,7 +17775,8 @@
       : loopRunningGem ? '超级石循环 · ' + displayItem(state.loop.target.item)
         : loopRunningItem ? '道具循环 · ' + displayItem(state.loop.target.item)
           : state.poke?.running ? '特殊宠捕捉 · ' + pokeName(state.data, state.poke.target?.id)
-            : activeFarm.length ? '快捷刷取 · ' + activeFarm.map(p => p.label).join('/') : '';
+            : state.tbFarmRunning ? ((state.tbFarmMode === '2v4' ? '2带4极速刷钱' : state.tbFarmMode === '6all' ? '6全练冲级' : '1带5综合练级') + ' · ' + chapLabelAt(tbFarmTargetCh(save)))
+              : activeFarm.length ? '快捷刷取 · ' + activeFarm.map(p => p.label).join('/') : '';
 
     // 标题栏运行状态摘要芯片
     const safeBreaking = tbSafeIsBreaking(nowMs);
@@ -17218,6 +17784,7 @@
     if (safeBreaking) activePills.push('🛡️休眠 ' + mmss(state.tbSafeBreakUntil - nowMs));
     else if (state.tbSafeHuman) activePills.push('🛡️拟人');
     if (state.tbSchedRunning) activePills.push('🎛️总控:' + (TB_SCHED_META[state.tbSchedCur]?.name || '待机'));
+    if (state.tbFarmRunning) activePills.push((state.tbFarmMode === '2v4' ? '💰2带4' : state.tbFarmMode === '6all' ? '🎓6全练' : '🎓1带5') + '·Ch' + tbFarmTargetCh(save));
     if (!state.tbSchedRunning && state.tbDailyAuto) activePills.push('日常排班');
     if (state.tbAutoUnder) activePills.push('地下');
     if (state.tbAutoHatch) activePills.push('孵蛋');
@@ -17234,7 +17801,7 @@
 
     // 统一 6 页签（彻底整合原「进阶仪表盘」所有能力！）
     const schedRows = state.tbSchedItems.map((it, idx) => ({ ...it, rank: idx + 1, meta: TB_SCHED_META[it.id] || { icon: '•', name: it.id, cfgTab: 'daily', tip: '' }, st: tbSchedStatusOf(it.id, save, nowMs) }));
-    const tabDailyOn = !!(state.tbDailyAuto || state.tbAutoUnder || state.tbAutoHatch || state.tbAutoBuddy || state.tbAutoTrainSwap || state.tbAutoBerryPinap || state.tbAutoBerryRazz || activeFarm.length);
+    const tabDailyOn = !!(state.tbDailyAuto || state.tbFarmRunning || state.tbAutoUnder || state.tbAutoHatch || state.tbAutoBuddy || state.tbAutoTrainSwap || state.tbAutoBerryPinap || state.tbAutoBerryRazz || activeFarm.length);
     const tabEliteOn = !!(state.tbEliteRunning || state.tbLegRunning || state.tbRoamAuto || state.hunt?.running);
     const tabFarmOn = !!(loopRunningItem || state.poke?.running);
     const tabMegaOn = !!(state.tbMegaRaidAuto || state.tbMegaStoneRunning || loopRunningGem || save.adv?.zone?.mch);
@@ -17252,10 +17819,12 @@
     ).join('') + '</div>';
 
     const homeChoices = [
-      [9, '关都联盟 (练级最快)'],
-      [83, '合众·巨大洞穴 (综合刷钱/糖)'],
-      [96, '卡洛斯联盟'],
-      [77, '合众联盟'],
+      [101, '卡洛斯·打败联盟后 (刷钱/经验双料第1)'],
+      [83, '合众·巨人洞窟 (合众过渡 · 钱0.75×)'],
+      [30, '城都·白银山 (钱0.5×)'],
+      [9, '关都联盟 (旧版 · 钱0.5×无城镇糖)'],
+      [96, '卡洛斯联盟 (钱0.5×无城镇糖)'],
+      [77, '合众联盟 (钱0.5×无城镇糖)'],
       [60, '神奥联盟'],
       [43, '丰缘联盟'],
       [25, '城都联盟'],
@@ -17265,7 +17834,7 @@
 
     const statusBanner = `<div class="pcopt-banner" style="margin-bottom:6px">
       <span class="pcopt-mut">${state.events ? esc(zhChapterName(state.events.name)) + ' · 步骤 ' + (adv?.node ?? '-') + '/' + (adv?.nodes || []).length : '数据加载中'} · 等级上限 <b>${state.events?.cap ?? cap}</b> · ${state.eligible || 0} 只可上阵${state.roamer ? ` · 游走 <b>${esc(displayName(state.roamer.id))}</b> ${(state.roamer.catch * 100).toFixed(1)}%` : ''}</span>
-      ${runLine || state.tbSchedRunning || state.tbLegRunning || state.tbEliteRunning || state.tbMegaStoneRunning ? `<span style="display:inline-flex;align-items:center;gap:6px"><span style="color:#4ade80;font-size:11.5px;font-weight:600">▶ ${esc(runLine || (state.tbSchedRunning ? '总控排程中' : state.tbLegRunning ? '传说队列中' : state.tbEliteRunning ? '精英接力中' : '超级石接力中'))}</span><button class="btn small" data-act="stopall" ${state.farmBusy ? 'disabled' : ''}>${state.farmBusy ? '⏳ 停止中…' : '⏹ 停止'}</button></span>` : ''}
+      ${runLine || state.tbSchedRunning || state.tbLegRunning || state.tbEliteRunning || state.tbMegaStoneRunning || state.tbFarmRunning ? `<span style="display:inline-flex;align-items:center;gap:6px"><span style="color:#4ade80;font-size:11.5px;font-weight:600">▶ ${esc(runLine || (state.tbSchedRunning ? '总控排程中' : state.tbFarmRunning ? '刷级/刷钱托管中' : state.tbLegRunning ? '传说队列中' : state.tbEliteRunning ? '精英接力中' : '超级石接力中'))}</span><button class="btn small" data-act="stopall" ${state.farmBusy ? 'disabled' : ''}>${state.farmBusy ? '⏳ 停止中…' : '⏹ 停止'}</button></span>` : ''}
     </div>`;
 
     let tabContent = '';
@@ -17316,7 +17885,116 @@
         </div>`;
     } else if (curTab === 'daily') {
       const hunterRunning = !!(state.hunt?.running || state.loop?.running || state.poke?.running);
+      const farmTargetCh = hasData ? tbFarmTargetCh(save) : (state.tbFarmCh || 101);
+      const farmPrice = hasData ? tbFarmCandyPrice(state.data) : 96000;
+      const farmReserve = Math.max(0, +state.tbFarmBuyReserve || 0);
+      const farmSurplus = Math.max(0, (+save.money || 0) - farmReserve);
+      const farmCanBuy = Math.floor(farmSurplus / farmPrice);
+      const farmBigStock = +(save.items?.['exp-candy-big'] || 0);
+      const farmRareStock = +(save.items?.['rare-candy'] || 0);
+      const autoCarries = hasData ? tbPickFarmCarries(save, 2) : [];
+      const carryPool = hasData ? tbPickFarmCarries(save, 18) : [];
+      const carryOpts = (selUid, autoIdx) => {
+        const autoName = autoCarries[autoIdx]
+          ? (displayName(autoCarries[autoIdx].mon.id) + (autoCarries[autoIdx].mon.shiny ? '✦' : '') + ' R' + (autoCarries[autoIdx].mon.rank || 0))
+          : '自动优选';
+        return '<option value="">自动优选(' + esc(autoName) + ')</option>'
+          + carryPool.map(c => '<option value="' + esc(c.mon.uid) + '"' + (String(selUid) === String(c.mon.uid) ? ' selected' : '') + '>'
+            + esc(displayName(c.mon.id)) + (c.mon.shiny ? '✦' : '') + ' R' + (c.mon.rank || 0) + '</option>').join('');
+      };
+      const farmChOpts = [
+        [101, 'Ch101 卡洛斯·打败联盟后 (刷钱/经验双料第1)'],
+        [83, 'Ch83 合众·巨人洞窟 (合众过渡·钱0.75×)'],
+        [30, 'Ch30 城都·白银山 (钱0.5×)'],
+        [9, 'Ch9 关都联盟 (旧版·无城镇糖)']
+      ].map(([ch, lbl]) => {
+        const locked = ch > (save.adv?.unlocked ?? 0);
+        return '<option value="' + ch + '"' + (+state.tbFarmCh === ch ? ' selected' : '') + (locked ? ' disabled' : '') + '>' + esc(lbl) + (locked ? ' [未解锁]' : '') + '</option>';
+      }).join('');
+      const hasBackup = !!((state.tbFarmSession?.startTeam?.length) || (state.tbFarmLastBackup?.startTeam?.length));
+      const farmStatBar = (() => {
+        const sess = state.tbFarmSession;
+        if (!sess) {
+          return `<div class="pcopt-mut" style="font-size:11.5px">现金 <b>${Math.round((+save.money || 0) / 1e4)}万₽</b> · 特大糖 <b>${farmBigStock}</b> · 神奇糖 <b>${farmRareStock}</b> · 按当前留存线(${Math.round(farmReserve / 1e4)}万₽)可买 <b>${farmCanBuy} 颗特大糖</b>（每颗 81万 XP · 8.44 XP/₽，性价比是 XL 的 2 倍）</div>`;
+        }
+        const elapsedMs = Math.max(1000, nowMs - (sess.startedAt || nowMs));
+        const elapsedMin = Math.max(1, Math.round(elapsedMs / 60000));
+        const earned = Math.max(0, (+save.money || 0) - (sess.startMoney || 0) + (sess.spentMoney || 0));
+        const moneyHr = elapsedMs >= 60000 ? Math.round(earned / (elapsedMs / 3600000) / 1e4) : null;
+        return `<div style="font-size:11.5px;padding:4px 7px;border-radius:5px;background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.25)">
+          📊 本轮已挂 <b>${elapsedMin} 分</b> · 净赚 <b>+${Math.round(earned / 1e4)}万₽</b>${moneyHr != null ? `（约 <b>${moneyHr}万₽/h</b>）` : ''} · 购特大糖 <b>+${sess.boughtBig || 0}</b>（存 ${farmBigStock}） · 满级换入 <b>${sess.swapped || 0}</b> 只 · 余钱可买 <b>${farmCanBuy}</b> 颗
+        </div>`;
+      })();
+      const rareRadarHtml = (() => {
+        const tips = hasData ? tbHighRankRareCandyTips(save).slice(0, 3) : [];
+        if (!tips.length) return '';
+        const items = tips.map(t => `${t.inTeam ? '【队内】' : ''}${t.name}(R${t.rank} Lv.${t.level}) 差${t.rareNeed}级→喂${t.rareNeed}神奇糖省 <b>${(t.remXp / 1e8).toFixed(2)}亿XP</b>(≈${t.eqBig}特大糖/${Math.round(t.eqMoney / 1e4)}万₽)`).join('；');
+        return `<div style="font-size:11.5px;padding:4px 7px;border-radius:5px;background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.35);color:#fde047">⚡ 高阶省糖雷达（神奇糖库存 ${farmRareStock}）：${items}</div>`;
+      })();
+      const farmStatusPill = state.tbFarmBusy
+        ? '<span class="pcopt-tag wait">⏳ 执行中…</span>'
+        : state.tbFarmRunning
+          ? `<span class="pcopt-tag ok">▶ 托管中 · ${state.tbFarmMode === '2v4' ? '2带4刷钱' : state.tbFarmMode === '6all' ? '6全练' : '1带5'} · Ch${farmTargetCh}</span>`
+          : '<span class="pcopt-tag">待机 · 推荐 Ch101 1带5</span>';
       tabContent = `
+        <div class="pcopt-tb-card" style="margin-bottom:8px;border-color:${state.tbFarmRunning ? '#22c55e' : 'var(--line)'}">
+          <div class="pcopt-tb-h">
+            <span>🎓 刷经验 · 刷钱 · 买糖一体化工作台 <small class="pcopt-mut" style="font-weight:400">v0.6.35 实盘最优</small></span>
+            ${farmStatusPill}
+          </div>
+          <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
+            <button class="btn small" data-tb="farm-toggle" ${state.tbFarmBusy ? 'disabled' : ''}>${state.tbFarmRunning ? '⏹ 停止托管' : '▶ 启动托管'}</button>
+            <button class="btn small ghost" data-tb="farm-reset" ${state.tbFarmBusy ? 'disabled' : ''} title="重置本轮收益统计与推荐默认参数(Ch101·1带5)；按住 Shift 点击同时清空替补队列">🔄 重置</button>
+            <button class="btn small ghost" data-tb="farm-release" ${state.tbFarmBusy ? 'disabled' : ''} title="彻底停机 + 关闭本章 🔁 循环 + 清空所有挂机忙锁，将控制权完全交还手动">🔓 释放</button>
+            <button class="btn small ghost" data-tb="farm-restore" ${!hasBackup || state.tbFarmBusy ? 'disabled' : ''} title="将当前冒险队伍一键还原为启动刷级托管前的原队伍">↩ 还原原队</button>
+            <button class="btn small ghost" data-tb="farm-buy-now" ${farmCanBuy < 1 || state.tbFarmBusy ? 'disabled' : ''} title="按留存现金底线立即切去商店买特大经验糖果（绝不花穿底线）">🍬 立即买特大糖(${farmCanBuy})</button>
+          </div>
+          <div class="pcopt-tb-opts" style="margin-top:2px">
+            <label>模式
+              <select data-tb="farm-mode" style="padding:1px 4px;border-radius:4px;font-size:11.5px">
+                <option value="1v5"${state.tbFarmMode === '1v5' ? ' selected' : ''}>1带5 综合练级 (7,823万XP/h · 129万₽/h)</option>
+                <option value="2v4"${state.tbFarmMode === '2v4' ? ' selected' : ''}>2带4 极速刷钱 (144.2万₽/h · 7,332万XP/h)</option>
+                <option value="6all"${state.tbFarmMode === '6all' ? ' selected' : ''}>6全练 冲级天花板 (9,200万~1亿XP/h)</option>
+              </select>
+            </label>
+            <label>章节
+              <select data-tb="farm-ch" style="padding:1px 4px;border-radius:4px;font-size:11.5px">${farmChOpts}</select>
+            </label>
+            ${state.tbFarmMode !== '6all' ? `<label>1号核<select data-tb="farm-c1" style="padding:1px 4px;border-radius:4px;font-size:11.5px;max-width:170px">${carryOpts(state.tbFarmCarry1, 0)}</select></label>` : ''}
+            ${state.tbFarmMode === '2v4' ? `<label>2号核<select data-tb="farm-c2" style="padding:1px 4px;border-radius:4px;font-size:11.5px;max-width:170px">${carryOpts(state.tbFarmCarry2, 1)}</select></label>` : ''}
+            <label>买糖留存
+              <select data-tb="farm-reserve" style="padding:1px 4px;border-radius:4px;font-size:11.5px">
+                ${[[0, '不留(全买Max)'], [1000000, '留100万₽'], [2000000, '留200万₽(推荐)'], [5000000, '留500万₽'], [10000000, '留1000万₽']].map(([v, l]) => '<option value="' + v + '"' + (farmReserve === v ? ' selected' : '') + '>' + l + '</option>').join('')}
+              </select>
+            </label>
+          </div>
+          <div class="pcopt-tb-opts">
+            <label title="点击「启动托管」时自动按当前模式排好带队核 + 未满级老板 + 替补队列"><input type="checkbox" data-tb="farm-autoteam" ${state.tbFarmAutoTeam ? 'checked' : ''}> 启动自动整队</label>
+            <label title="启动托管时自动开启凰梨果(XP×1.25)与兰萨果(₽×1.25)原地续吃"><input type="checkbox" data-tb="farm-autoberries" ${state.tbFarmAutoBerries ? 'checked' : ''}> 启动续双果</label>
+            <label title="按模式(1带5换2-6/2带4换3-6/6全练换1-6)满级自动换入队列下一只"><input type="checkbox" data-tb="auto-train-swap" ${state.tbAutoTrainSwap ? 'checked' : ''}> 满级自动换替补</label>
+            <label title="托管期间空闲且余钱够买 ≥10 颗特大糖(96万₽+)时，自动去商店买特大糖并秒回冒险（每10分钟最多1次，绝不低于留存线）"><input type="checkbox" data-tb="farm-autobuy" ${state.tbFarmAutoBuyBig ? 'checked' : ''}> 余钱自动买特大糖</label>
+            <label title="高阶 R3–R5 练到设定等级即自动换下，把最后几级高倍率经验留给神奇糖果">
+              <input type="checkbox" data-tb="farm-stophigh" ${state.tbFarmStopHighRank ? 'checked' : ''}> R3+到
+              <select data-tb="farm-stophigh-lv" style="padding:1px 3px;border-radius:4px;font-size:11px" ${state.tbFarmStopHighRank ? '' : 'disabled'}>
+                ${[90, 92, 95, 97].map(lv => '<option value="' + lv + '"' + (+state.tbFarmStopHighLv === lv ? ' selected' : '') + '>Lv.' + lv + '</option>').join('')}
+              </select>停练留神奇糖
+            </label>
+          </div>
+          ${farmStatBar}
+          ${rareRadarHtml}
+          ${state.tbFarmNote ? '<div class="pcopt-mut" style="font-size:11.5px">ℹ️ ' + esc(state.tbFarmNote) + '</div>' : ''}
+          <div style="border-top:1px dashed rgba(148,163,184,.22);padding-top:6px;margin-top:2px;display:flex;flex-direction:column;gap:5px">
+            <div class="pcopt-row" style="gap:6px;flex-wrap:wrap;align-items:center">
+              <span style="font-size:12px;font-weight:600">📋 练级替补队列(${state.tbTrainQueue.length})</span>
+              <select data-tb="trsel" style="padding:2px 6px;border-radius:4px;max-width:200px">${trOpts || '<option value="">箱内无未满级候选</option>'}</select>
+              <button class="btn small ghost" data-tb="tradd">+ 排替补</button>
+              <button class="btn small ghost" data-tb="trfill-high" title="一键追加箱内所有 R2–R5 未满级主力进队列">⚡ 填高阶</button>
+              <button class="btn small ghost" data-tb="trfill-low" title="按等级从低到高一键追加 20 只未满级白板（适合冲对战塔全盒100级）">📦 填低级20只</button>
+              <button class="btn small ghost" data-tb="trclear" ${state.tbTrainQueue.length ? '' : 'disabled'}>🧹 清空</button>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap">${trQHtml}</div>
+          </div>
+        </div>
         <div class="pcopt-tb-grid">
           <div class="pcopt-tb-card">
             <div class="pcopt-tb-h"><span>🛡️ 稳定护盾 & 后台零打扰</span><span class="pcopt-mut" style="font-weight:400;font-size:11px">空闲 ≥15s 才切屏</span></div>
@@ -17342,18 +18020,20 @@
             </div>
             <div class="pcopt-tb-opts">
               <label title="进场主动优化10人队，~2.5分钟演出防打断"><input type="checkbox" data-tb="daily-bloc" ${state.tbDailyBloc ? 'checked' : ''}> ① 方块Boss(${blocQ.done}/${blocQ.perDay})</label>
-              <label title="进场主动优化6人克制队，全自动推塔"><input type="checkbox" data-tb="daily-candy" ${state.tbDailyCandy ? 'checked' : ''}> ② 糖果工厂(${candyQ.done}/${candyQ.perDay})</label>
+              <label title="每日经验第1！进场主动优化6人克制队，全自动推塔"><input type="checkbox" data-tb="daily-candy" ${state.tbDailyCandy ? 'checked' : ''}> ② 糖果工厂(${candyQ.done}/${candyQ.perDay})</label>
               <label title="绝不代抽签！只打已手动确认的地区，进场自动「最快通关」配队与队友"><input type="checkbox" data-tb="daily-raid" ${state.tbDailyRaid ? 'checked' : ''}> ③ 已抽签团战(${raidSt.done ? '✓' : (raidSt.drawn ? capText(raidSt.reg) + ' ' + raidSt.pity + '/150' : '待手动抽签')})</label>
             </div>
-            ${state.tbDailyActive ? '<div style="font-size:11.5px;color:#fde047">▶ 当前执行中：' + esc(state.tbDailyActive.kind) + '（打完自动推进并回原挂机章）</div>' : '<div class="pcopt-mut" style="font-size:11px">每项进场主动优化阵容，打完自动切回原挂机章</div>'}
+            ${state.tbDailyActive ? '<div style="font-size:11.5px;color:#fde047">▶ 当前执行中：' + esc(state.tbDailyActive.kind) + '（打完自动推进并回原挂机章）</div>' : '<div class="pcopt-mut" style="font-size:11px">每天先打 2 次糖果工厂（≈1.7亿XP/h + 神奇糖），打完自动回 Ch101 挂机</div>'}
           </div>
-          <div class="pcopt-tb-card">
+          <div class="pcopt-tb-card" style="grid-column:1 / -1">
             <div class="pcopt-tb-h"><span>❤️ 练级伙伴 & 🍓 原地续树果</span><span class="pcopt-mut" style="font-weight:400;font-size:11px">零切屏 · &lt;10分补</span></div>
             <div class="pcopt-tb-opts">
               <label>
                 <input type="checkbox" data-tb="auto-buddy" ${state.tbAutoBuddy ? 'checked' : ''}> 切伙伴
                 <select data-tb="buddy-mode" style="padding:1px 4px;border-radius:4px;font-size:11px">
                   <option value="smart" ${(state.tbBuddyMode||'smart')==='smart'?'selected':''}>不亏糖均衡(≥2级&amp;ko≤5)</option>
+                  <option value="common_candy" ${state.tbBuddyMode==='common_candy'?'selected':''}>低稀有度伙伴糖最大化(常见5KO)</option>
+                  <option value="high_rank" ${state.tbBuddyMode==='high_rank'?'selected':''}>高阶R3-R5主力优先(吃1.3×)</option>
                   <option value="max" ${state.tbBuddyMode==='max'?'selected':''}>满100级再切</option>
                   <option value="lowest" ${state.tbBuddyMode==='lowest'?'selected':''}>始终最低级</option>
                 </select>
@@ -17372,20 +18052,6 @@
               <label title="v0.6.33：正在打未出货的章节超级团战时自动吃 1 颗雾莲果，将窗口从 1h 延至 2h"><input type="checkbox" data-tb="berry-rowap" ${state.tbAutoBerryRowap ? 'checked' : ''}> 🍇雾莲果(${save.items?.['rowap-berry'] || 0})</label>
               <label title="v0.6.33：循环刷野生超级石时自动续吃榴石果，群战 5 只全部独立判定超级石(效率×5)"><input type="checkbox" data-tb="berry-pomeg" ${state.tbAutoBerryPomeg ? 'checked' : ''}> 🍒榴石果(${save.items?.['pomeg-berry'] || 0})</label>
             </div>
-          </div>
-          <div class="pcopt-tb-card">
-            <div class="pcopt-tb-h">
-              <span>🎓 1 带 5 练级替补队列</span>
-              <label style="font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:4px">
-                <input type="checkbox" data-tb="auto-train-swap" ${state.tbAutoTrainSwap ? 'checked' : ''}> 满级自动换人
-              </label>
-            </div>
-            <div class="pcopt-row" style="gap:6px;flex-wrap:wrap">
-              <select data-tb="trsel" style="padding:2px 6px;border-radius:4px;max-width:200px">${trOpts || '<option value="">箱内无未满级候选</option>'}</select>
-              <button class="btn small ghost" data-tb="tradd">+ 排替补</button>
-              <button class="btn small ghost" data-tb="trclear" ${state.tbTrainQueue.length ? '' : 'disabled'}>🧹 清空</button>
-            </div>
-            <div style="display:flex;gap:5px;flex-wrap:wrap">${trQHtml}</div>
           </div>
         </div>
         ${(() => {
@@ -17641,6 +18307,12 @@
       (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key,
       state.tbEliteMinesBusy, state.tbEliteMinesProg, state.tbEliteMines?.at, state.tbEliteMinesFilter, state.tbEliteMinesType,
       state.tbAutoTrainSwap, state.tbTrainQueue.join(','),
+      state.tbFarmRunning, state.tbFarmBusy, state.tbFarmMode, state.tbFarmCh, state.tbFarmCarry1, state.tbFarmCarry2,
+      state.tbFarmAutoTeam, state.tbFarmAutoBerries, state.tbFarmStopHighRank, state.tbFarmStopHighLv,
+      state.tbFarmAutoBuyBig, state.tbFarmBuyReserve, state.tbFarmNote,
+      state.tbFarmSession ? [state.tbFarmSession.startedAt, state.tbFarmSession.boughtBig, state.tbFarmSession.swapped, Math.floor(nowMs / 30000)] : 0,
+      state.tbFarmLastBackup ? state.tbFarmLastBackup.at : 0,
+      curTab === 'daily' ? [Math.floor((+save.money || 0) / 10000), +(save.items?.['exp-candy-big'] || 0), +(save.items?.['rare-candy'] || 0), (save.team || []).join(',')] : 0,
       state.tbMegaStopMode, state.tbMegaRaidAuto, (state.tbMegaRaidFilter || []).join(','), state.tbMegaStoneRunning, state.tbMegaStoneQueue.join(','), state.tbMegaStoneCur,
       state.tbLegAutoOpt, state.tbLegBeep, state.tbOnlyNow, state.tbNote, state.tbLock, state.busy,
       state.tbLegRunning, state.tbLegQueue.join(','), state.tbLegLastOpt?.id, state.tbLegLastOpt?.win,
@@ -17664,6 +18336,7 @@
       el.querySelector('[data-act="stopall"]')?.addEventListener('click', () => {
         let stoppedAny = false;
         if (state.tbSchedRunning) { state.tbSchedRunning = false; state.tbSchedCur = ''; try { localStorage.setItem('pcopt-sched-on', '0'); } catch {} stoppedAny = true; }
+        if (state.tbFarmRunning) { state.tbFarmRunning = false; state.tbFarmBusy = false; try { localStorage.setItem('pcopt-farm-on', '0'); } catch {} stoppedAny = true; }
         if (state.tbLegRunning) { state.tbLegRunning = false; try { tbSaveLegRunning(); } catch {} stoppedAny = true; }
         if (state.tbEliteRunning) { state.tbEliteRunning = false; state.tbEliteActive = null; stoppedAny = true; }
         if (state.tbMegaStoneRunning) { state.tbMegaStoneRunning = false; state.tbMegaStoneCur = ''; stoppedAny = true; }
@@ -17872,14 +18545,70 @@
         state.tbBuddyMode = selBuddyMode.value || 'smart';
         state.tbLastBuddyAt = 0;
         try { localStorage.setItem('pcopt-buddy-mode', state.tbBuddyMode); } catch {}
-        tbAddLog('伙伴策略已切为：' + (state.tbBuddyMode === 'smart' ? '不亏糖智能均衡' : state.tbBuddyMode === 'lowest' ? '始终跟最低级' : '满100级再切'));
+        const bLbl = { smart: '不亏糖智能均衡', common_candy: '低稀有度伙伴糖最大化', high_rank: '高阶R3-R5主力优先', lowest: '始终跟最低级', max: '满100级再切' }[state.tbBuddyMode] || state.tbBuddyMode;
+        tbAddLog('伙伴策略已切为：' + bLbl);
         refreshUi();
       };
       bindCb('daily-auto', 'tbDailyAuto', 'pcopt-daily-auto', v => { if (v) { state.tbDailySkipUntil = {}; tbAddLog('📅 已启用每日全自动一条龙排班'); } else { state.tbDailyActive = null; } });
       bindCb('daily-bloc', 'tbDailyBloc', 'pcopt-daily-bloc');
       bindCb('daily-candy', 'tbDailyCandy', 'pcopt-daily-candy');
       bindCb('daily-raid', 'tbDailyRaid', 'pcopt-daily-raid');
-      bindCb('auto-train-swap', 'tbAutoTrainSwap', 'pcopt-auto-train-swap', v => { state.tbLastTrainSwapAt = 0; if (v) tbAddLog('已开启1带5满级自动换替补'); });
+      bindCb('auto-train-swap', 'tbAutoTrainSwap', 'pcopt-auto-train-swap', v => { state.tbLastTrainSwapAt = 0; if (v) tbAddLog('已开启满级自动换替补'); });
+      // 🎓 刷经验 · 刷钱 · 买糖一体化工作台事件绑定（启动 / 停止 / 重置 / 释放 / 还原 / 立即买糖）
+      const bFarmTog = el.querySelector('[data-tb="farm-toggle"]');
+      if (bFarmTog) bFarmTog.onclick = () => {
+        if (state.tbFarmRunning) tbStopFarmHub();
+        else tbStartFarmHub().catch(e => logError('farmHub: start click', e));
+      };
+      const bFarmReset = el.querySelector('[data-tb="farm-reset"]');
+      if (bFarmReset) bFarmReset.onclick = e => tbResetFarmHub(!!e.shiftKey);
+      const bFarmRel = el.querySelector('[data-tb="farm-release"]');
+      if (bFarmRel) bFarmRel.onclick = () => tbReleaseFarmHub().catch(e => logError('farmHub: release click', e));
+      const bFarmRes = el.querySelector('[data-tb="farm-restore"]');
+      if (bFarmRes) bFarmRes.onclick = () => tbRestoreFarmTeam().catch(e => logError('farmHub: restore click', e));
+      const bFarmBuy = el.querySelector('[data-tb="farm-buy-now"]');
+      if (bFarmBuy) bFarmBuy.onclick = () => tbBuyBigCandies(true).catch(e => logError('farmHub: buy click', e));
+      const selFMode = el.querySelector('[data-tb="farm-mode"]');
+      if (selFMode) selFMode.onchange = () => {
+        state.tbFarmMode = ['1v5', '2v4', '6all'].includes(selFMode.value) ? selFMode.value : '1v5';
+        try { localStorage.setItem('pcopt-farm-mode', state.tbFarmMode); } catch {}
+        tbAddLog('🎓 刷级模式已切为：' + (state.tbFarmMode === '2v4' ? '2带4极速刷钱' : state.tbFarmMode === '6all' ? '6全练冲级' : '1带5综合练级'));
+        refreshUi();
+      };
+      const selFCh = el.querySelector('[data-tb="farm-ch"]');
+      if (selFCh) selFCh.onchange = () => {
+        state.tbFarmCh = +selFCh.value;
+        try { localStorage.setItem('pcopt-farm-ch', String(state.tbFarmCh)); } catch {}
+        refreshUi();
+      };
+      const selFC1 = el.querySelector('[data-tb="farm-c1"]');
+      if (selFC1) selFC1.onchange = () => {
+        state.tbFarmCarry1 = selFC1.value || '';
+        try { localStorage.setItem('pcopt-farm-c1', state.tbFarmCarry1); } catch {}
+        refreshUi();
+      };
+      const selFC2 = el.querySelector('[data-tb="farm-c2"]');
+      if (selFC2) selFC2.onchange = () => {
+        state.tbFarmCarry2 = selFC2.value || '';
+        try { localStorage.setItem('pcopt-farm-c2', state.tbFarmCarry2); } catch {}
+        refreshUi();
+      };
+      const selFRes = el.querySelector('[data-tb="farm-reserve"]');
+      if (selFRes) selFRes.onchange = () => {
+        state.tbFarmBuyReserve = Math.max(0, +selFRes.value || 0);
+        try { localStorage.setItem('pcopt-farm-reserve', String(state.tbFarmBuyReserve)); } catch {}
+        refreshUi();
+      };
+      bindCb('farm-autoteam', 'tbFarmAutoTeam', 'pcopt-farm-autoteam');
+      bindCb('farm-autoberries', 'tbFarmAutoBerries', 'pcopt-farm-autoberries');
+      bindCb('farm-autobuy', 'tbFarmAutoBuyBig', 'pcopt-farm-autobuy', v => { state.tbFarmLastBuyAt = 0; tbAddLog(v ? '🍬 已开启余钱自动购特大经验糖（严格守住留存底线）' : '已关闭余钱自动购特大经验糖'); });
+      bindCb('farm-stophigh', 'tbFarmStopHighRank', 'pcopt-farm-stophigh', v => { state.tbLastTrainSwapAt = 0; tbAddLog(v ? `⚡ 已开启高阶 R3–R5 到 Lv.${state.tbFarmStopHighLv} 自动换下留神奇糖` : '已关闭高阶尾段停练保护'); });
+      const selFStopLv = el.querySelector('[data-tb="farm-stophigh-lv"]');
+      if (selFStopLv) selFStopLv.onchange = () => {
+        state.tbFarmStopHighLv = +selFStopLv.value || 95;
+        try { localStorage.setItem('pcopt-farm-stophigh-lv', String(state.tbFarmStopHighLv)); } catch {}
+        refreshUi();
+      };
       bindCb('berry-razz', 'tbAutoBerryRazz', 'pcopt-berry-razz');
       bindCb('berry-pinap', 'tbAutoBerryPinap', 'pcopt-berry-pinap');
       bindCb('berry-lansat', 'tbAutoBerryLansat', 'pcopt-berry-lansat');
@@ -17963,7 +18692,7 @@
       };
       const bUnlock = el.querySelector('[data-tb="unlock"]');
       if (bUnlock) bUnlock.onclick = () => {
-        state.busy = false; state.busySince = 0; state.tbLock = ''; state.tbLockSince = 0; state.tbLegBusy = false; state.tbEliteBusy = false; state.tbMegaRaidBusy = false; state.tbDailyBusy = false; state.tbDailyActive = null; state.tbRedGyaraBusy = false;
+        state.busy = false; state.busySince = 0; state.tbLock = ''; state.tbLockSince = 0; state.tbLegBusy = false; state.tbEliteBusy = false; state.tbMegaRaidBusy = false; state.tbDailyBusy = false; state.tbDailyActive = null; state.tbRedGyaraBusy = false; state.tbFarmBusy = false; state.farmBusy = false;
         tbAddLog('已手动强制解锁');
         refreshUi();
       };
@@ -18125,6 +18854,35 @@
       if (bTrClear) bTrClear.onclick = () => {
         state.tbTrainQueue = []; tbSaveTrainQueue();
         tbAddLog('🧹 已清空练级替补队列');
+        refreshUi();
+      };
+      const bTrFillHigh = el.querySelector('[data-tb="trfill-high"]');
+      if (bTrFillHigh) bTrFillHigh.onclick = () => {
+        const curSave = readSave();
+        const capNow = state.data?.cfg?.MAX_LEVEL ?? 100;
+        const inTeamSet = new Set((curSave?.team || []).map(String));
+        const awaySet = awayUids(curSave);
+        const picks = (curSave?.mons || [])
+          .filter(m => (m.rank || 0) >= 2 && !tbFarmMonDone(m, capNow) && !inTeamSet.has(String(m.uid)) && !awaySet.has(String(m.uid)) && !state.tbTrainQueue.includes(String(m.uid)))
+          .sort((a, b) => (b.rank || 0) - (a.rank || 0) || (b.level || 0) - (a.level || 0));
+        for (const m of picks) state.tbTrainQueue.push(String(m.uid));
+        tbSaveTrainQueue();
+        tbAddLog('⚡ 已追加 ' + picks.length + ' 只高阶(R2–R5)未满级主力入练级队列');
+        refreshUi();
+      };
+      const bTrFillLow = el.querySelector('[data-tb="trfill-low"]');
+      if (bTrFillLow) bTrFillLow.onclick = () => {
+        const curSave = readSave();
+        const capNow = state.data?.cfg?.MAX_LEVEL ?? 100;
+        const inTeamSet = new Set((curSave?.team || []).map(String));
+        const awaySet = awayUids(curSave);
+        const picks = (curSave?.mons || [])
+          .filter(m => !m.lent && !tbFarmMonDone(m, capNow) && !inTeamSet.has(String(m.uid)) && !awaySet.has(String(m.uid)) && !state.tbTrainQueue.includes(String(m.uid)) && state.data?.species?.[m.id])
+          .sort((a, b) => (a.level || 0) - (b.level || 0) || (b.rank || 0) - (a.rank || 0))
+          .slice(0, 20);
+        for (const m of picks) state.tbTrainQueue.push(String(m.uid));
+        tbSaveTrainQueue();
+        tbAddLog('📦 已按低级优先追加 ' + picks.length + ' 只未满级白板入练级队列');
         refreshUi();
       };
       el.querySelectorAll('[data-tb-trdel]').forEach(a => a.onclick = e => {
@@ -18304,7 +19062,7 @@
     eliteLeaguePlan, eliteLeagueFoes, summarizeEliteLeagueSim, runEliteLeagueOptimizer,
     buildFullBoxSnapshot, computeMissingDexPlan, tbGemReadable, tbGemLabel, tbCheckUnderShop, tbAutoEatBerries,
     tbTryDismissPopups, tbWithLock, tbBestUndergroundStart, tbPickUndergroundTeam, tbRunUndergroundPatrol, tbRunPensionHatch,
-    tbRunAutoBuddy, tbPickBuddyTarget, tbRunTrainSwap, tbEnterEliteTarget, tbTickEliteQueue, tbEliteCleared, tbEliteTargetLabel,
+    tbRunAutoBuddy, tbPickBuddyTarget, tbRunTrainSwap, tbFarmTargetCh, tbFarmCandyPrice, tbPickFarmCarries, tbHighRankRareCandyTips, tbBuildFarmTeam, tbBuyBigCandies, tbStartFarmHub, tbStopFarmHub, tbResetFarmHub, tbReleaseFarmHub, tbRestoreFarmTeam, tbEnterEliteTarget, tbTickEliteQueue, tbEliteCleared, tbEliteTargetLabel,
     tbEventTeamNeedsFill, tbLegendTeamNeedsFill, tbPickEliteLeagueTeam,
     tbMegaStoneDone, tbEnterChapterSafe, tbEnterMegaRaid, tbTickMegaRaid, tbPickMegaStoneWork, tbTickMegaStoneQueue,
     tbBlocQuota, tbCandyQuota, tbDailyRaidStatus, tbOptimizeEventPicker, tbStartDailyBloc, tbStartDailyCandy, tbStartDailyRaid, tbTickDailyQueue,
