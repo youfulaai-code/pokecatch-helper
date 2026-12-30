@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.36",
-  "updatedAt": "2026-12-29T14:12:16.098Z",
-  "note": "v36：修复精英矿脉雷达与选队弹窗胜率不一致（移除legendBoss全局state.legBoss跨首领污染、过滤noElite与wb伪精英关、接入代欧奇希斯周轮换形态与120场无偏复验、对齐eliteGem主副属性掉落）",
+  "version": "1.20.9-lite.37",
+  "updatedAt": "2026-12-30T09:13:34.371Z",
+  "note": "v37：重做刷经验/刷钱/买糖一体化工作台（Ch101最优、1带5/2带4/6全练、留存现金自动/一键买特大糖、高阶神奇糖雷达、5档伙伴策略，完整启动/停止/重置/释放/还原原队）",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
