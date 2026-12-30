@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.38",
-  "updatedAt": "2026-12-30T09:47:12.296Z",
-  "note": "v38：重构日常与练级页签紧凑布局（缩小按钮与下拉文案、手机端2×2网格、次级区块改单行带状态摘要折叠抽屉，手机一屏看完）",
+  "version": "1.20.9-lite.39",
+  "updatedAt": "2026-12-30T10:23:51.642Z",
+  "note": "v39：全插件6大页签+日常雷达统一紧凑化与手机端宜人度重做（全局缩小按钮/横幅/下拉、总控队列瘦身并补释放键、精英/超级石/道具/诊断统一折叠抽屉）",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
