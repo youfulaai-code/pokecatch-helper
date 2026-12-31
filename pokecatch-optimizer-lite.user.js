@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.42
-// @description  精简稳定全能版 v42：修复一条龙刷精英联盟时被「通关自选传说宝石」弹窗（.lgp-modal）卡住不继续推进的问题——冒险页或自动切图期自动安全点击「以后再说」将宝石无损暂存至进度页联盟栏（手动在进度页选宝石时绝不误关），并在顶部日常雷达新增「💎 联盟待选×N」提醒防遗忘领取。
+// @version      1.20.9-lite.43
+// @description  精简稳定全能版 v43：根治 position:fixed 元素（#modal-root.open / .rc-fx / 窄屏侧栏）因 offsetParent===null 导致 tbVisible 恒为 false、自选宝石弹窗(.lgp-modal)与进化过场无法自动点掉的底层缺陷；新增手动选宝石防误关识别（仅保护手点 [data-lg-pick]）、修复跨地区连打精英联盟切地区判据、精英接力期间后台巡检让路不打断并缩短瞬时重试与更新缓存。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.42';
+  const SCRIPT_VER = '1.20.9-lite.43';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -5830,7 +5830,16 @@
   async function gotoMapScreen(tries = 30, alive = null) {
     const ready = () => !!document.querySelector('#screen-map.active')
       && (!!document.querySelector('#screen-map .map-body') || !!document.querySelector('#screen-map #map-root button.mp-row'));
-    const isBtnVis = el => !!el && !el.disabled && el.offsetParent !== null;
+    const isBtnVis = el => {
+      if (!el || el.disabled || el.hidden || el.isConnected === false) return false;
+      const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      if (r && !(r.width > 0 && r.height > 0)) return false;
+      try {
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse')) return false;
+      } catch {}
+      return true;
+    };
     const navBtn = () => {
       const cands = [
         document.querySelector('#tabs button[data-screen="map"]'),
@@ -8349,6 +8358,7 @@
     tbLock: '',
     tbLockSince: 0,
     tbLastUserAt: Date.now(),
+    tbManualLgpAt: 0,
     tbAutoReturnAdv: (() => { try { const v = localStorage.getItem('pcopt-auto-ret-adv'); return v == null ? true : v === '1'; } catch { return true; } })(),
     tbIdleReturnSec: (() => {
       try {
@@ -13668,7 +13678,17 @@
   };
   const tbSaveQueue = () => { try { localStorage.setItem('pcopt-leg-queue', JSON.stringify(state.tbLegQueue)); } catch {} };
   const tbSaveLegRunning = () => { try { localStorage.setItem('pcopt-leg-running', state.tbLegRunning ? '1' : '0'); } catch {} };
-  const tbVisible = el => !!(el && el.offsetParent !== null && el.getBoundingClientRect().width > 0);
+  // v1.20.9-lite.43：严禁用 offsetParent!==null 判可见（position:fixed 的 #modal-root / .rc-fx / 手机侧栏 offsetParent 恒为 null！）
+  const tbVisible = el => {
+    if (!el || el.hidden || el.isConnected === false) return false;
+    const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+    if (!r || !(r.width > 0 && r.height > 0)) return false;
+    try {
+      const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || parseFloat(cs.opacity) === 0)) return false;
+    } catch {}
+    return true;
+  };
   const tbClickable = el => tbVisible(el) && !el.disabled;
   const tbOnAdv = () => !!document.querySelector('#screen-adventure.active');
   const tbIdleMs = () => Date.now() - (state.tbLastUserAt || 0);
@@ -13760,7 +13780,26 @@
 
   // 全场景安全弹窗 + 过场动画 + 战斗页 15s 残留资料卡自愈
   function tbTryDismissPopups(allowInLock = false) {
-    if (!state.tbAutoDismiss || state.busy || (!allowInLock && state.tbLock)) return false;
+    if (state.busy || (!allowInLock && state.tbLock)) return false;
+    const modalRoot = document.querySelector('#modal-root.open');
+    if (modalRoot && tbVisible(modalRoot)) {
+      // v1.20.9-lite.43：精英联盟/世界首领通关「自选宝石」弹窗（.lgp-modal）——修复 fixed 模态框可见性，并精准区分手动点 [data-lg-pick] 选宝石与通关自动弹出！
+      const lgp = modalRoot.querySelector('.lgp-modal');
+      const manualPicking = !tbOnAdv() && (Date.now() - (state.tbManualLgpAt || 0) < 180000);
+      const eliteAutoOn = !!(state.tbEliteRunning || (state.tbSchedRunning && state.tbSchedCur === 'elite'));
+      const canDeferLgp = !manualPicking && (allowInLock || tbOnAdv() || eliteAutoOn || (state.tbSchedRunning && tbIdleMs() >= 10000));
+      if (lgp && (state.tbAutoDismiss || allowInLock || eliteAutoOn || state.tbSchedRunning) && canDeferLgp) {
+        const laterBtn = lgp.classList.contains('wbp-modal')
+          ? lgp.querySelector('button.wbp-x, button.dc-x')
+          : ([...lgp.querySelectorAll('.modal-actions button')].find(b => tbClickable(b) && (b.classList.contains('ghost') || /^(以后再说|稍后|plus tard|later)$/i.test((b.textContent || '').trim()))) || null);
+        if (laterBtn && tbClickable(laterBtn)) {
+          laterBtn.click();
+          tbAddLog('💎 自选宝石弹窗已点「以后再说」暂存（保留在进度页待手选），继续推进');
+          return true;
+        }
+      }
+    }
+    if (!state.tbAutoDismiss) return false;
     const fx = document.querySelector('.rc-fx');
     if (fx && tbVisible(fx)) {
       const tap = fx.querySelector('.rc-tap');
@@ -13771,20 +13810,7 @@
         return true;
       }
     }
-    const modalRoot = document.querySelector('#modal-root.open');
     if (modalRoot && tbVisible(modalRoot)) {
-      // v1.20.9-lite.42：精英联盟/世界首领通关「自选宝石」弹窗（.lgp-modal）——冒险页或切图期自动点「以后再说」无损暂存，手动在进度页挑宝石时不打扰！
-      const lgp = modalRoot.querySelector('.lgp-modal');
-      if (lgp && (allowInLock || tbOnAdv() || ((state.tbEliteRunning || state.tbSchedRunning) && tbIdleMs() >= 15000))) {
-        const laterBtn = lgp.classList.contains('wbp-modal')
-          ? lgp.querySelector('button.wbp-x, button.dc-x')
-          : ([...lgp.querySelectorAll('.modal-actions button')].find(b => tbClickable(b) && (b.classList.contains('ghost') || /^(以后再说|稍后|plus tard|later)$/i.test((b.textContent || '').trim()))) || null);
-        if (laterBtn && tbClickable(laterBtn)) {
-          laterBtn.click();
-          tbAddLog('💎 自选宝石弹窗已点「以后再说」暂存（保留在进度页待手选），继续推进');
-          return true;
-        }
-      }
       const txt = (modalRoot.textContent || '').trim();
       const SAFE_RE = /^(继续|明白了|知道了|收到|领取|收下|太棒了[!！]?|太好了[!！]?|好耶[!！]?|确定|关闭|continue|continuer|super\s*!?|awesome!?|great!?|claim|ok|close)$/i;
       const DANGER_RE = /删除|移除|放生|取回|收回|放弃|退出|停止|重抽|解绑|进化|evolve|évoluer|remove|delete|release|quit|abandon|reroll|reprendre|supprimer/i;
@@ -15591,7 +15617,11 @@
           }
           if (rBtn && !rBtn.classList.contains('active')) {
             rBtn.click();
-            await tbWaitFor(() => rBtn.classList.contains('active') || !!document.querySelector('#screen-map button.mp-row[data-ch="' + (item.kind === 'Z' ? 'Z' + item.id : 'L') + '"]'), 1600, 80);
+            await tbWaitFor(() => {
+              const actReg = document.querySelector('#map-root .pg-regions button[data-rg="' + regionKey + '"].active, #screen-map [data-rg="' + regionKey + '"].active');
+              if (actReg) return true;
+              return item.kind === 'Z' && !!document.querySelector('#screen-map button.mp-row[data-ch="Z' + item.id + '"]');
+            }, 1800, 80);
             await sleep(140);
           }
         }
@@ -15615,10 +15645,11 @@
             const editBtn = document.querySelector('#screen-map button[data-lz-team="' + item.id + '"]');
             await applyElitePicker(editBtn);
           }
+          try { tbTryDismissPopups(true); } catch {}
           const goBtn = await tbWaitFor(() => document.querySelector('#screen-map button.mp-go[data-zone="' + item.id + '"][data-tier="' + wantTier + '"]:not([disabled])'), 1800, 100);
           if (!goBtn || !tbClickable(goBtn)) {
-            state.tbEliteSkipUntil[key] = Date.now() + 90e3;
-            tbAddLog('跳过「' + label + '」（精英挑战按钮不可用，90s后重试）');
+            state.tbEliteSkipUntil[key] = Date.now() + 20e3;
+            tbAddLog('跳过「' + label + '」（精英挑战按钮暂不可用，20s后重试）');
             return;
           }
           goBtn.click();
@@ -15640,15 +15671,17 @@
             const editBtn = document.querySelector('#screen-map button[data-lg-team="' + item.id + '"]');
             await applyElitePicker(editBtn);
           }
+          try { tbTryDismissPopups(true); } catch {}
           const goBtn = await tbWaitFor(() => document.querySelector('#screen-map button.mp-go[data-league="' + item.id + '"][data-tier="' + wantTier + '"]:not([disabled])'), 1800, 100);
           if (!goBtn || !tbClickable(goBtn)) {
-            state.tbEliteSkipUntil[key] = Date.now() + 90e3;
-            tbAddLog('跳过「' + label + '」（精英联盟按钮不可用，90s后重试）');
+            state.tbEliteSkipUntil[key] = Date.now() + 20e3;
+            tbAddLog('跳过「' + label + '」（精英联盟按钮暂不可用，20s后重试）');
             return;
           }
           goBtn.click();
         }
         const okIn = await tbWaitFor(() => {
+          try { tbTryDismissPopups(true); } catch {}
           if (!tbOnAdv()) return false;
           const s = readSave();
           return item.kind === 'Z'
@@ -15656,8 +15689,8 @@
             : (s?.adv?.league && s.adv.league.reg === item.id && +(s.adv.league.tier || 0) >= wantTier);
         }, 3200, 120);
         if (!okIn) {
-          state.tbEliteSkipUntil[key] = Date.now() + 90e3;
-          tbAddLog('⚠️ 点击挑战「' + label + '」后未成功进入，90s 后重试');
+          state.tbEliteSkipUntil[key] = Date.now() + 15e3;
+          tbAddLog('⚠️ 点击挑战「' + label + '」后未成功进入，15s 后重试');
           return;
         }
         const prevTries = state.tbEliteActive?.key === key ? (state.tbEliteActive.tries || 0) : 0;
@@ -17327,9 +17360,10 @@
     // 2.5 愤怒之湖必闪红色暴鲤龙自动监控（抓到瞬间自动关循环 + 切回关都联盟/兜底章）
     if (tbTickRedGyarados(save)) return;
 
-    // 3. 后台零打扰穿插服务层（温和拟人模式额外叠加随机冷却抖动，避免机械整点周期触发）
+    // 3. 后台零打扰穿插服务层（温和拟人模式额外叠加随机冷却抖动；精英接力队列仍有待打目标时让路不插队切回普通章）
     const bgJitter = state.tbSafeHuman ? (state.tbSafeBgJitterMs || (state.tbSafeBgJitterMs = Math.round(Math.random() * 28000))) : 0;
-    const canBgPatrol = !inCriticalMode && !save.adv?.zone && !state.hunt?.running && !state.loop?.running && !state.poke?.running && tbIdleMs() >= (state.tbSafeHuman ? 18000 : 15000);
+    const eliteRelayPending = !!((state.tbEliteRunning || (state.tbSchedRunning && state.tbSchedCur === 'elite')) && state.tbEliteQueue.length);
+    const canBgPatrol = !inCriticalMode && !eliteRelayPending && !save.adv?.zone && !state.hunt?.running && !state.loop?.running && !state.poke?.running && tbIdleMs() >= (state.tbSafeHuman ? 18000 : 15000);
     if (state.tbAutoUnder && canBgPatrol && now - (state.tbLastUnderAt || 0) >= 120000 + bgJitter) {
       state.tbSafeBgJitterMs = Math.round(Math.random() * 28000);
       tbRunUndergroundPatrol();
@@ -17355,7 +17389,7 @@
         return;
       }
     }
-    if (state.tbAutoBuddy && !inCriticalMode && !save.adv?.zone && tbIdleMs() >= (state.tbSafeHuman ? 18000 : 15000) && now - (state.tbLastBuddyAt || 0) >= 60000 + bgJitter) {
+    if (state.tbAutoBuddy && !inCriticalMode && !eliteRelayPending && !save.adv?.zone && tbIdleMs() >= (state.tbSafeHuman ? 18000 : 15000) && now - (state.tbLastBuddyAt || 0) >= 60000 + bgJitter) {
       state.tbSafeBgJitterMs = Math.round(Math.random() * 28000);
       tbRunAutoBuddy();
       return;
@@ -17363,7 +17397,7 @@
 
     // 4. 【统一优先级总控调度器】启用时全权按用户排列的 #1~#7 顺序统一调度与抢占！
     if (state.tbSchedRunning) {
-      if (tbIdleMs() >= 10000 || state.tbDailyActive || state.tbEliteActive || save.adv?.zone || save.adv?.league || save.adv?.tower || save.adv?.event) {
+      if (tbIdleMs() >= 10000 || state.tbDailyActive || state.tbEliteActive || (state.tbSchedCur === 'elite' && state.tbEliteQueue.length > 0) || save.adv?.zone || save.adv?.league || save.adv?.tower || save.adv?.event) {
         tbTickScheduler(save, now);
       }
       return;
@@ -17918,7 +17952,7 @@
     if (!force) {
       try {
         const cached = JSON.parse(localStorage.getItem('pcopt-upd-cache') || 'null');
-        if (cached && cached.at && now - cached.at < 30 * 60 * 1000) {
+        if (cached && cached.at && now - cached.at < 5 * 60 * 1000) {
           if (cached.info) state.tbUpdInfo = cached.info;
           return cached.info || null;
         }
@@ -19365,6 +19399,9 @@
       state.manual = { idx: segmentIndex(readSave()), slot: +b.dataset.set, at: Date.now() };
     }, true);
     document.addEventListener('click', e => {
+      if (e.isTrusted !== false && e.target.closest?.('[data-lg-pick], [data-wb-pick]')) {
+        state.tbManualLgpAt = Date.now();
+      }
       const t = e.target.closest?.('[data-uid], [data-pc]');
       const uid = t?.dataset?.uid ?? t?.dataset?.pc;
       if (uid != null) {
