@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.41
-// @description  精简稳定全能版 v41：新增无冗余「神奇糖果按阶起吃线」自动集成（随库存自动分省糖/甜点/富裕三档，每升1阶提前6级，直接融入宝可梦糖果弹窗、日常省糖1行雷达与高阶停练保护「按阶智能」）；彻底修复一条龙刷宝石（精英接力/总控/传说/回章）偶发卡在冒险页不切进度页的问题——gotoMapScreen 优先点击可见的 #tabs button[data-screen="map"]、锁屏切换期支持清理安全遮罩、修复精英通关 zone.won 状态与切区等待超时。
+// @version      1.20.9-lite.42
+// @description  精简稳定全能版 v42：修复一条龙刷精英联盟时被「通关自选传说宝石」弹窗（.lgp-modal）卡住不继续推进的问题——冒险页或自动切图期自动安全点击「以后再说」将宝石无损暂存至进度页联盟栏（手动在进度页选宝石时绝不误关），并在顶部日常雷达新增「💎 联盟待选×N」提醒防遗忘领取。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.41';
+  const SCRIPT_VER = '1.20.9-lite.42';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -13773,6 +13773,18 @@
     }
     const modalRoot = document.querySelector('#modal-root.open');
     if (modalRoot && tbVisible(modalRoot)) {
+      // v1.20.9-lite.42：精英联盟/世界首领通关「自选宝石」弹窗（.lgp-modal）——冒险页或切图期自动点「以后再说」无损暂存，手动在进度页挑宝石时不打扰！
+      const lgp = modalRoot.querySelector('.lgp-modal');
+      if (lgp && (allowInLock || tbOnAdv() || ((state.tbEliteRunning || state.tbSchedRunning) && tbIdleMs() >= 15000))) {
+        const laterBtn = lgp.classList.contains('wbp-modal')
+          ? lgp.querySelector('button.wbp-x, button.dc-x')
+          : ([...lgp.querySelectorAll('.modal-actions button')].find(b => tbClickable(b) && (b.classList.contains('ghost') || /^(以后再说|稍后|plus tard|later)$/i.test((b.textContent || '').trim()))) || null);
+        if (laterBtn && tbClickable(laterBtn)) {
+          laterBtn.click();
+          tbAddLog('💎 自选宝石弹窗已点「以后再说」暂存（保留在进度页待手选），继续推进');
+          return true;
+        }
+      }
       const txt = (modalRoot.textContent || '').trim();
       const SAFE_RE = /^(继续|明白了|知道了|收到|领取|收下|太棒了[!！]?|太好了[!！]?|好耶[!！]?|确定|关闭|continue|continuer|super\s*!?|awesome!?|great!?|claim|ok|close)$/i;
       const DANGER_RE = /删除|移除|放生|取回|收回|放弃|退出|停止|重抽|解绑|进化|evolve|évoluer|remove|delete|release|quit|abandon|reroll|reprendre|supprimer/i;
@@ -14541,6 +14553,10 @@
       const shopTail = afford ? '·够买!' : affordBreak ? '·拆石够买!' : `(${shards}/${minP})`;
       parts.push(chip('underground', '💎 商店: ' + esc(shopHits.map(tbGemLabel).join('/')) + shopTail, afford || affordBreak ? 'gold' : 'mut', afford ? '当前碎片充足，点此直达地下商店购买！' : `需 ${minP} 碎片，当前 ${shards} 碎片`));
     }
+    const lgPendingN = Object.values(save.eliteLeague || {}).reduce((acc, rec) => acc + Object.values(rec?.gems || {}).filter(v => v === null).length, 0);
+    if (lgPendingN > 0) {
+      parts.push(chip('map', '💎 联盟待选×' + lgPendingN, 'gold', '精英联盟通关自选传说宝石已安全暂存，点击去进度页联盟栏手动挑属性领取'));
+    }
     if (liveMraids.length) {
       parts.push(chip('map', '🔥 超级团战: ' + esc(liveMraids.map(r => displayItem(r.key).replace(/进化石$/, '石')).slice(0, 2).join('/')), 'gold', '当前天气窗口正在开放未齐超级石的超级团战'));
     }
@@ -14573,7 +14589,7 @@
         + '</div>'
       : '';
     const html = '<div class="pcopt-radar-box"><span style="font-size:11px;font-weight:600;opacity:.8;flex:0 0 auto">📋 雷达</span>' + parts.join('') + '</div>' + sprintHtml;
-    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
+    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
     mountBlock(host, 'dailybar', sig, html, el => {
       el.querySelectorAll('[data-daily-go]').forEach(b => b.onclick = () => {
         const [scr, tab] = String(b.dataset.dailyGo || '').split('|');
