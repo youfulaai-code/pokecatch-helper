@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.41",
-  "updatedAt": "2026-12-31T10:16:40.014Z",
-  "note": "v41 新增无冗余神奇糖按阶起吃线（省糖/甜点/富裕自适应，融入糖果弹窗/日常雷达/按阶停练）+ 修复一条龙刷宝石偶发卡冒险页不切进度页",
+  "version": "1.20.9-lite.42",
+  "updatedAt": "2026-12-31T12:03:48.203Z",
+  "note": "v42 修复精英联盟通关自选宝石弹窗(.lgp-modal)卡住一条龙问题：冒险页/切图期自动点「以后再说」无损暂存，并在日常雷达提示联盟待选宝石数",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
