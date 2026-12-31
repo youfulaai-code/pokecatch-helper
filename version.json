@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.39",
-  "updatedAt": "2026-12-30T10:23:51.642Z",
-  "note": "v39：全插件6大页签+日常雷达统一紧凑化与手机端宜人度重做（全局缩小按钮/横幅/下拉、总控队列瘦身并补释放键、精英/超级石/道具/诊断统一折叠抽屉）",
+  "version": "1.20.9-lite.40",
+  "updatedAt": "2026-12-31T01:29:09.021Z",
+  "note": "v40 全面适配游戏 v0.6.40：种族/招式补丁与动态倍率、周二多首领分组、阿尔宙斯至尊档位、新版培育屋槽位与自动孵蛋",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
