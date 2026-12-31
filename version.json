@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.40",
-  "updatedAt": "2026-12-31T01:29:09.021Z",
-  "note": "v40 全面适配游戏 v0.6.40：种族/招式补丁与动态倍率、周二多首领分组、阿尔宙斯至尊档位、新版培育屋槽位与自动孵蛋",
+  "version": "1.20.9-lite.41",
+  "updatedAt": "2026-12-31T10:16:40.014Z",
+  "note": "v41 新增无冗余神奇糖按阶起吃线（省糖/甜点/富裕自适应，融入糖果弹窗/日常雷达/按阶停练）+ 修复一条龙刷宝石偶发卡冒险页不切进度页",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
