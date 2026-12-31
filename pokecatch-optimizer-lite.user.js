@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.40
-// @description  精简稳定全能版 v40：全面适配游戏 v0.6.40 大更新——战斗引擎同步接入 BASE_STATS 种族补丁（请假王削弱/恰雷姆·玛力露丽·掘地兔加强）、MOVE_DATA（哲尔尼亚斯 130 威力大地掌控）、14 宠+原始固拉多新增进化/升级招式表及 POWER_IF/POWER_HP 实时动态倍率（祸不单行/毒液冲击/盐水/硬撑/喷火/喷水/捏碎）；周二传说超级团战升级支持同组多首领双开/三开识别与展示；阿尔宙斯升格至尊稀有度对齐宝石估算；新版动画公园培育屋适配辅助位/寄放位分离计数与新版 .pen-nest.ready 自动孵蛋点击。
+// @version      1.20.9-lite.41
+// @description  精简稳定全能版 v41：新增无冗余「神奇糖果按阶起吃线」自动集成（随库存自动分省糖/甜点/富裕三档，每升1阶提前6级，直接融入宝可梦糖果弹窗、日常省糖1行雷达与高阶停练保护「按阶智能」）；彻底修复一条龙刷宝石（精英接力/总控/传说/回章）偶发卡在冒险页不切进度页的问题——gotoMapScreen 优先点击可见的 #tabs button[data-screen="map"]、锁屏切换期支持清理安全遮罩、修复精英通关 zone.won 状态与切区等待超时。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.40';
+  const SCRIPT_VER = '1.20.9-lite.41';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -5828,14 +5828,28 @@
     return { save, guard: guards ? guards(save, ch) : null, timedOut: true };
   }
   async function gotoMapScreen(tries = 30, alive = null) {
-    const ready = () => !!document.querySelector('#screen-map.active') && !!document.querySelector('#screen-map .map-body');
-    const navBtn = () => document.querySelector('.side-nav [data-screen="map"], #side [data-screen="map"]') || document.querySelector('#chapter-btn');
+    const ready = () => !!document.querySelector('#screen-map.active')
+      && (!!document.querySelector('#screen-map .map-body') || !!document.querySelector('#screen-map #map-root button.mp-row'));
+    const isBtnVis = el => !!el && !el.disabled && el.offsetParent !== null;
+    const navBtn = () => {
+      const cands = [
+        document.querySelector('#tabs button[data-screen="map"]'),
+        document.querySelector('#tabs [data-screen="map"]'),
+        document.querySelector('.side-nav [data-screen="map"]'),
+        document.querySelector('#side [data-screen="map"]'),
+        document.querySelector('#side-chapter'),
+        document.querySelector('#chapter-btn'),
+      ].filter(Boolean);
+      return cands.find(isBtnVis) || cands[0] || null;
+    };
     const dead = () => !!alive && !alive();
     log('debug', 'hunt: opening the map screen');
     for (let i = 0; i < tries; i++) {
       if (dead()) return false;
       if (ready()) { state.waiting = null; return true; }
       if (state.busy) { await sleep(500); continue; }
+      // 锁屏切换期也可清理安全过场/胜利确认遮罩，防止卡死在冒险页无法切进度页
+      if (typeof tbTryDismissPopups === 'function' && tbTryDismissPopups(true)) { await sleep(220); continue; }
       const cont = findContinueBtn();
       const btn = cont ? null : navBtn();
       const step = navStep({ cont: !!cont, nav: !!btn, battling: !btn && !!readSave()?.adv?.battle });
@@ -5844,7 +5858,7 @@
       if (dead()) return false;
       (step === 'continue' ? cont : btn).click();
       if (ready()) { state.waiting = null; return true; }
-      await sleep(500);
+      await sleep(450);
     }
     if (dead()) return false;
     state.waiting = null;
@@ -5939,7 +5953,7 @@
     if (!/^[a-z-]+$/.test(from)) return;
     const at = screenKey();
     if (at !== 'map' && at !== 'adventure') return;
-    const tab = document.querySelector(`.side-nav [data-screen="${from}"], #side [data-screen="${from}"]`);
+    const tab = document.querySelector(`#tabs button[data-screen="${from}"], #tabs [data-screen="${from}"], .side-nav [data-screen="${from}"], #side [data-screen="${from}"]`);
     if (!tab || tab.classList.contains('locked')) return;
     tab.click();
     log('debug', 'hunt: back to the ' + from + ' screen', { at: screenKey() });
@@ -7312,7 +7326,7 @@
   }
   async function gotoTeamScreen(tries = 60) {
     const ready = () => !!document.querySelector('#screen-team.active') && document.querySelectorAll('#team-slots .slot').length > 0;
-    const navBtn = () => document.querySelector('.side-nav [data-screen="team"], #side [data-screen="team"]')
+    const navBtn = () => document.querySelector('#tabs button[data-screen="team"], #tabs [data-screen="team"], .side-nav [data-screen="team"], #side [data-screen="team"]')
       || [...document.querySelectorAll('button')].find(b => /^(team\/pc|队伍\/电脑)$/i.test(b.textContent.trim()));
     log('debug', 'team screen: opening');
     for (let i = 0; i < tries; i++) {
@@ -8393,7 +8407,7 @@
     tbFarmAutoTeam: (() => { try { const v = localStorage.getItem('pcopt-farm-autoteam'); return v == null ? true : v === '1'; } catch { return true; } })(),
     tbFarmAutoBerries: (() => { try { const v = localStorage.getItem('pcopt-farm-autoberries'); return v == null ? true : v === '1'; } catch { return true; } })(),
     tbFarmStopHighRank: (() => { try { return localStorage.getItem('pcopt-farm-stophigh') === '1'; } catch { return false; } })(),
-    tbFarmStopHighLv: (() => { try { const n = +localStorage.getItem('pcopt-farm-stophigh-lv'); return [90, 92, 95, 97].includes(n) ? n : 95; } catch { return 95; } })(),
+    tbFarmStopHighLv: (() => { try { const v = localStorage.getItem('pcopt-farm-stophigh-lv'); if (v === '0' || v === 'auto') return 0; const n = +v; return [90, 92, 95, 97].includes(n) ? n : 0; } catch { return 0; } })(),
     tbFarmAutoBuyBig: (() => { try { return localStorage.getItem('pcopt-farm-autobuy') === '1'; } catch { return false; } })(),
     tbFarmBuyReserve: (() => { try { const v = localStorage.getItem('pcopt-farm-reserve'); const n = v == null ? 2000000 : +v; return Number.isFinite(n) && n >= 0 ? n : 2000000; } catch { return 2000000; } })(),
     tbFarmLastBuyAt: 0,
@@ -11422,13 +11436,23 @@
         ? `<button class="btn small ghost" data-act="cancel">关闭</button>`
         : `<button class="btn small" data-act="plan" ${!live || !mon || capped || state.busy ? 'disabled' : ''} title="${esc(why)}">优化糖果</button>`;
     const rareTipHtml = (() => {
-      if (!live || !mon || !data || capped || (mon.rank || 0) < 3 || (mon.level || 0) < 90) return '';
-      const needNow = candyNeedFor(data, save, mon);
-      const bigXp = Math.max(1, candyXpFor(data, save, 'exp-candy-big'));
-      const price = +(data.cfg?.EXP_CANDIES?.['exp-candy-big']?.price) || 96000;
-      const eqBig = Math.ceil(needNow / bigXp);
-      const eqMoney = Math.round(eqBig * price / 1e4);
-      return `<div class="pcopt-mut" style="font-size:11px;color:#fde047;margin-top:2px">💡 R${mon.rank} Lv.${mon.level} 升 1 级需 ${(needNow / 1e6).toFixed(1)}M XP：1 颗神奇糖果等价 <b>${eqBig} 颗特大糖（≈${eqMoney}万₽）</b>，建议尾段优先用神奇糖果！</div>`;
+      if (!live || !mon || !data || capped) return '';
+      const rk = mon.rank || 0, lv = mon.level || 0;
+      const pol = tbRareCandyPolicy(save);
+      const startLv = pol.lvByRank[rk] ?? null;
+      if (startLv == null) return '';
+      if (lv >= startLv) {
+        const needNow = candyNeedFor(data, save, mon);
+        const bigXp = Math.max(1, candyXpFor(data, save, 'exp-candy-big'));
+        const price = +(data.cfg?.EXP_CANDIES?.['exp-candy-big']?.price) || 96000;
+        const eqBig = Math.ceil(needNow / bigXp);
+        const eqMoney = Math.round(eqBig * price / 1e4);
+        return `<div class="pcopt-mut" style="font-size:11px;color:#fde047;margin-top:2px">💡 已达神奇糖${pol.label}线(R${rk}≥Lv.${startLv})：升1级需 ${(needNow / 1e6).toFixed(1)}M XP ≈ <b>${eqBig}颗特大糖(${eqMoney}万₽)</b>，建议直接喂神奇糖！</div>`;
+      }
+      if (rk >= 3) {
+        return `<div class="pcopt-mut" style="font-size:11px;margin-top:2px">💡 神奇糖起吃线(${pol.label}·存${pol.stock})：R${rk} 建议先练到 <b>Lv.${startLv}</b> 再喂神奇糖</div>`;
+      }
+      return '';
     })();
     const html = `
       <div class="pcopt-candyrow"><span class="pcopt-title"><span>🍬 糖果</span><small>${esc(summary)}</small>${modeSegs}</span>
@@ -11908,7 +11932,7 @@
       logError('template: apply', e);
       state.tplMsg = '错误：' + e.message;
     }
-    if (prev && prev !== 'team') document.querySelector(`.side-nav [data-screen="${prev}"], #side [data-screen="${prev}"]`)?.click();
+    if (prev && prev !== 'team') document.querySelector(`#tabs button[data-screen="${prev}"], #tabs [data-screen="${prev}"], .side-nav [data-screen="${prev}"], #side [data-screen="${prev}"]`)?.click();
     state.busy = false;
     refreshUi();
   }
@@ -13735,8 +13759,8 @@
   };
 
   // 全场景安全弹窗 + 过场动画 + 战斗页 15s 残留资料卡自愈
-  function tbTryDismissPopups() {
-    if (!state.tbAutoDismiss || state.busy || state.tbLock) return false;
+  function tbTryDismissPopups(allowInLock = false) {
+    if (!state.tbAutoDismiss || state.busy || (!allowInLock && state.tbLock)) return false;
     const fx = document.querySelector('.rc-fx');
     if (fx && tbVisible(fx)) {
       const tap = fx.querySelector('.rc-tap');
@@ -15536,8 +15560,11 @@
     let entered = false;
     try {
       await tbWithLock('进入' + label, async () => {
-        if (!await gotoMapScreen(12)) return;
-        await tbWaitFor(() => document.querySelector('#screen-map button.mp-row, #map-root .pg-regions'), 2500, 100);
+        if (!await gotoMapScreen(18)) {
+          tbAddLog('⚠️ 切往进度页准备「' + label + '」失败，稍后自动重试');
+          return;
+        }
+        await tbWaitFor(() => document.querySelector('#screen-map button.mp-row, #map-root .pg-regions'), 2800, 100);
         const regionKey = item.kind === 'L' ? item.id : (state.legends?.zones?.find(z => +z.id === item.id)?.region || '');
         if (regionKey) {
           const regZh = capText(regionKey);
@@ -15546,10 +15573,14 @@
             const regBtns = $$('#map-root .pg-regions button, #screen-map [data-region]').filter(b => !b.closest('[data-pcopt], .pcopt-det, .pcopt-card'));
             rBtn = regBtns.find(b => b.dataset?.region === regionKey || (b.textContent || '').includes(regZh)) || null;
           }
-          if (rBtn && !rBtn.classList.contains('active')) { rBtn.click(); await sleep(280); }
+          if (rBtn && !rBtn.classList.contains('active')) {
+            rBtn.click();
+            await tbWaitFor(() => rBtn.classList.contains('active') || !!document.querySelector('#screen-map button.mp-row[data-ch="' + (item.kind === 'Z' ? 'Z' + item.id : 'L') + '"]'), 1600, 80);
+            await sleep(140);
+          }
         }
         if (item.kind === 'Z') {
-          const row = await tbWaitFor(() => document.querySelector('#screen-map button.mp-row[data-ch="Z' + item.id + '"]'), 1800, 100);
+          const row = await tbWaitFor(() => document.querySelector('#screen-map button.mp-row[data-ch="Z' + item.id + '"]'), 2400, 100);
           if (!row || !tbVisible(row)) {
             state.tbEliteSkipUntil[key] = Date.now() + 90e3;
             tbAddLog('跳过「' + label + '」（未捕获或未解锁精英，90s后重试）');
@@ -15627,11 +15658,12 @@
   }
   function tbTickEliteQueue(save, now, force = false) {
     if ((!state.tbEliteRunning && !force) || state.tbEliteBusy) return false;
-    // 1. 检测当前目标是否已首通拿宝石！
+    // 1. 检测当前目标是否已首通拿宝石（兼容 zone.won 胜利横幅期立即推进！）
     if (state.tbEliteActive) {
       const act = state.tbEliteActive;
       const curTier = tbEliteCleared(save, act);
-      if (curTier >= act.wantTier) {
+      const zoneWon = act.kind === 'Z' && !!(save.adv?.zone && +save.adv.zone.id === act.id && save.adv.zone.won);
+      if (curTier >= act.wantTier || zoneWon) {
         tbPlayBeep();
         tbAddLog('🏆 首通达成：' + (act.kind === 'Z' ? displayName(act.id) : (capText(act.id) + '联盟')) + ' 精英' + (ELITE_ROMAN[act.wantTier] || act.wantTier) + '（已拿传说宝石！）');
         state.tbEliteQueue = state.tbEliteQueue.filter(k => k !== act.key);
@@ -15705,29 +15737,46 @@
   function tbFarmCarryCount(mode = state.tbFarmMode) {
     return mode === '6all' ? 0 : (mode === '2v4' ? 2 : 1);
   }
-  function tbFarmMonDone(mon, cap) {
+  // 神奇糖果按阶等值起吃线（每升 1 阶经验 ×1.5 ≈ 提前 6 级；随当前神奇糖库存自动切换 省糖/甜点/富裕 三档）
+  function tbRareCandyPolicy(save = readSave()) {
+    const stock = Math.max(0, Math.floor(+(save?.items?.['rare-candy'] || 0)));
+    if (stock < 30) return { tier: 'save', label: '省糖', stock, minXp: 15e6, lvByRank: { 5: 85, 4: 92, 3: 95 }, short: 'R5≥85/R4≥92/R3≥95' };
+    if (stock < 100) return { tier: 'sweet', label: '甜点', stock, minXp: 10e6, lvByRank: { 5: 79, 4: 85, 3: 92, 2: 99 }, short: 'R5≥79/R4≥85/R3≥92' };
+    return { tier: 'rich', label: '富裕', stock, minXp: 6e6, lvByRank: { 5: 72, 4: 78, 3: 84, 2: 90 }, short: 'R5≥72/R4≥78/R3≥84/R2≥90' };
+  }
+  function tbRareCandyStartLv(rank, save = readSave()) {
+    const rk = Math.max(0, Math.floor(+rank || 0));
+    return tbRareCandyPolicy(save).lvByRank[rk] ?? null;
+  }
+  function tbFarmMonDone(mon, cap, save = readSave()) {
     if (!mon) return true;
     if ((mon.level || 0) >= cap) return true;
-    if (state.tbFarmStopHighRank && (mon.rank || 0) >= 3 && (mon.level || 0) >= (state.tbFarmStopHighLv || 95)) return true;
+    const rk = mon.rank || 0;
+    if (state.tbFarmStopHighRank && rk >= 3) {
+      const lim = state.tbFarmStopHighLv > 0 ? state.tbFarmStopHighLv : (tbRareCandyStartLv(rk, save) ?? 95);
+      if ((mon.level || 0) >= lim) return true;
+    }
     return false;
   }
-  // 高阶宠（R3-R5 Lv.90-99）神奇糖果省钱雷达
+  // 高阶宠神奇糖果省钱雷达（按等阶等值起吃线精准触发：R5≥79 / R4≥85 / R3≥92 甜点档，随库存自适应）
   function tbHighRankRareCandyTips(save = readSave()) {
     if (!save || !state.data) return [];
     const cap = state.data.cfg?.MAX_LEVEL ?? 100;
     const bigXp = Math.max(1, candyXpFor(state.data, save, 'exp-candy-big'));
     const price = tbFarmCandyPrice(state.data);
-    const byUid = new Map((save.mons || []).map(m => [String(m.uid), m]));
+    const pol = tbRareCandyPolicy(save);
     const inTeam = new Set((save.team || []).map(String));
     const list = [];
     for (const m of save.mons || []) {
-      if ((m.rank || 0) < 3 || (m.level || 0) < 90 || (m.level || 0) >= cap) continue;
+      const rk = m.rank || 0, lv = m.level || 0;
+      const startLv = pol.lvByRank[rk];
+      if (startLv == null || lv < startLv || lv >= cap) continue;
       const remXp = xpToCap(state.data, save, m, cap);
       const eqBig = Math.ceil(remXp / bigXp);
-      const rareNeed = cap - (m.level || 0);
+      const rareNeed = cap - lv;
       list.push({
         uid: String(m.uid), id: m.id, name: displayName(m.id),
-        rank: m.rank || 0, level: m.level || 0, shiny: !!m.shiny,
+        rank: rk, level: lv, shiny: !!m.shiny, startLv, policy: pol.label,
         inTeam: inTeam.has(String(m.uid)),
         rareNeed, remXp, eqBig, eqMoney: eqBig * price
       });
@@ -16116,7 +16165,7 @@
     state.tbFarmCarry2 = '';
     state.tbFarmBuyReserve = 2000000;
     state.tbFarmStopHighRank = false;
-    state.tbFarmStopHighLv = 95;
+    state.tbFarmStopHighLv = 0;
     state.tbLastTrainSwapAt = 0;
     state.tbFarmLastBuyAt = 0;
     try {
@@ -16126,7 +16175,7 @@
       localStorage.setItem('pcopt-farm-c2', '');
       localStorage.setItem('pcopt-farm-reserve', '2000000');
       localStorage.setItem('pcopt-farm-stophigh', '0');
-      localStorage.setItem('pcopt-farm-stophigh-lv', '95');
+      localStorage.setItem('pcopt-farm-stophigh-lv', '0');
     } catch {}
     if (clearQueue) {
       state.tbTrainQueue = [];
@@ -17298,7 +17347,7 @@
 
     // 4. 【统一优先级总控调度器】启用时全权按用户排列的 #1~#7 顺序统一调度与抢占！
     if (state.tbSchedRunning) {
-      if (tbIdleMs() >= 10000 || state.tbDailyActive || save.adv?.zone || save.adv?.league || save.adv?.tower || save.adv?.event) {
+      if (tbIdleMs() >= 10000 || state.tbDailyActive || state.tbEliteActive || save.adv?.zone || save.adv?.league || save.adv?.tower || save.adv?.event) {
         tbTickScheduler(save, now);
       }
       return;
@@ -18145,11 +18194,12 @@
           📊 <b>${elapsedMin}分</b> · 赚 <b>+${Math.round(earned / 1e4)}万₽</b>${moneyHr != null ? `(${moneyHr}万/h)` : ''} · 买糖 <b>+${sess.boughtBig || 0}</b> · 换 <b>${sess.swapped || 0}只</b> · 可买 <b>${farmCanBuy}</b>
         </div>`;
       })();
+      const rarePol = tbRareCandyPolicy(save);
       const rareRadarHtml = (() => {
         const tips = hasData ? tbHighRankRareCandyTips(save).slice(0, 2) : [];
         if (!tips.length) return '';
-        const items = tips.map(t => `${t.name}(R${t.rank} Lv.${t.level}) 喂${t.rareNeed}神奇糖省<b>${(t.remXp / 1e8).toFixed(2)}亿XP</b>`).join(' · ');
-        return `<div style="font-size:11px;padding:3px 6px;border-radius:5px;background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.35);color:#fde047">⚡ 省糖提醒(存${farmRareStock})：${items}</div>`;
+        const items = tips.map(t => `${t.name}(R${t.rank} Lv.${t.level}) 喂${t.rareNeed}颗省<b>${(t.remXp / 1e8).toFixed(2)}亿</b>`).join(' · ');
+        return `<div style="font-size:11px;padding:3px 6px;border-radius:5px;background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.35);color:#fde047" title="按阶起吃线(${rarePol.label}·存${farmRareStock}颗)：${rarePol.short}（每升1阶提前6级）">⚡ 神奇糖(${rarePol.label}·${rarePol.short})：${items}</div>`;
       })();
       const farmStatusPill = state.tbFarmBusy
         ? '<span class="pcopt-tag wait">⏳ 执行中</span>'
@@ -18161,7 +18211,7 @@
         state.tbFarmAutoBerries ? '双果' : '',
         state.tbAutoTrainSwap ? '自动换人' : '',
         state.tbFarmAutoBuyBig ? '自动买糖' : '',
-        state.tbFarmStopHighRank ? ('R3+停Lv' + state.tbFarmStopHighLv) : ''
+        state.tbFarmStopHighRank ? (state.tbFarmStopHighLv > 0 ? ('R3+停Lv' + state.tbFarmStopHighLv) : ('按阶停(' + rarePol.label + ')')) : ''
       ].filter(Boolean);
       const buddyModeShort = { smart: '均衡', common_candy: '常见糖', high_rank: '高阶1.3×', lowest: '最低级', max: '满级切' }[state.tbBuddyMode || 'smart'] || '均衡';
       const activeBerryNames = [
@@ -18232,10 +18282,10 @@
                 <label title="启动时自动开启凰梨果与兰萨果续吃"><input type="checkbox" data-tb="farm-autoberries" ${state.tbFarmAutoBerries ? 'checked' : ''}> 续双果</label>
                 <label title="按模式满级自动换入替补队列下一只"><input type="checkbox" data-tb="auto-train-swap" ${state.tbAutoTrainSwap ? 'checked' : ''}> 满级换人</label>
                 <label title="托管空闲且余钱够买 ≥10 颗特大糖时自动购糖(绝不低于留存线)"><input type="checkbox" data-tb="farm-autobuy" ${state.tbFarmAutoBuyBig ? 'checked' : ''}> 自动买糖</label>
-                <label title="高阶 R3–R5 到指定级自动换下，尾段留给神奇糖果">
+                <label title="高阶 R3–R5 到起吃线自动换下，尾段留给神奇糖果（按阶智能：${rarePol.short}）">
                   <input type="checkbox" data-tb="farm-stophigh" ${state.tbFarmStopHighRank ? 'checked' : ''}> R3+停
                   <select data-tb="farm-stophigh-lv" ${state.tbFarmStopHighRank ? '' : 'disabled'}>
-                    ${[90, 92, 95, 97].map(lv => '<option value="' + lv + '"' + (+state.tbFarmStopHighLv === lv ? ' selected' : '') + '>Lv.' + lv + '</option>').join('')}
+                    ${[[0, '按阶智能'], [90, 'Lv.90'], [92, 'Lv.92'], [95, 'Lv.95'], [97, 'Lv.97']].map(([lv, lbl]) => '<option value="' + lv + '"' + (+state.tbFarmStopHighLv === lv ? ' selected' : '') + '>' + lbl + '</option>').join('')}
                   </select>
                 </label>
               </div>
@@ -18909,10 +18959,11 @@
       bindCb('farm-autoteam', 'tbFarmAutoTeam', 'pcopt-farm-autoteam');
       bindCb('farm-autoberries', 'tbFarmAutoBerries', 'pcopt-farm-autoberries');
       bindCb('farm-autobuy', 'tbFarmAutoBuyBig', 'pcopt-farm-autobuy', v => { state.tbFarmLastBuyAt = 0; tbAddLog(v ? '🍬 已开启余钱自动购特大经验糖（严格守住留存底线）' : '已关闭余钱自动购特大经验糖'); });
-      bindCb('farm-stophigh', 'tbFarmStopHighRank', 'pcopt-farm-stophigh', v => { state.tbLastTrainSwapAt = 0; tbAddLog(v ? `⚡ 已开启高阶 R3–R5 到 Lv.${state.tbFarmStopHighLv} 自动换下留神奇糖` : '已关闭高阶尾段停练保护'); });
+      bindCb('farm-stophigh', 'tbFarmStopHighRank', 'pcopt-farm-stophigh', v => { state.tbLastTrainSwapAt = 0; const pol = tbRareCandyPolicy(); tbAddLog(v ? (state.tbFarmStopHighLv > 0 ? `⚡ 已开启高阶 R3–R5 到 Lv.${state.tbFarmStopHighLv} 自动换下留神奇糖` : `⚡ 已开启高阶按阶智能停练（${pol.label}：${pol.short}）`) : '已关闭高阶尾段停练保护'); });
       const selFStopLv = el.querySelector('[data-tb="farm-stophigh-lv"]');
       if (selFStopLv) selFStopLv.onchange = () => {
-        state.tbFarmStopHighLv = +selFStopLv.value || 95;
+        const v = +selFStopLv.value;
+        state.tbFarmStopHighLv = Number.isFinite(v) && [0, 90, 92, 95, 97].includes(v) ? v : 0;
         try { localStorage.setItem('pcopt-farm-stophigh-lv', String(state.tbFarmStopHighLv)); } catch {}
         refreshUi();
       };
@@ -19369,7 +19420,7 @@
     eliteLeaguePlan, eliteLeagueFoes, summarizeEliteLeagueSim, runEliteLeagueOptimizer,
     buildFullBoxSnapshot, computeMissingDexPlan, tbGemReadable, tbGemLabel, tbCheckUnderShop, tbAutoEatBerries,
     tbTryDismissPopups, tbWithLock, tbBestUndergroundStart, tbPickUndergroundTeam, tbRunUndergroundPatrol, tbRunPensionHatch,
-    tbRunAutoBuddy, tbPickBuddyTarget, tbRunTrainSwap, tbFarmTargetCh, tbFarmCandyPrice, tbPickFarmCarries, tbHighRankRareCandyTips, tbBuildFarmTeam, tbBuyBigCandies, tbStartFarmHub, tbStopFarmHub, tbResetFarmHub, tbReleaseFarmHub, tbRestoreFarmTeam, tbEnterEliteTarget, tbTickEliteQueue, tbEliteCleared, tbEliteTargetLabel,
+    tbRunAutoBuddy, tbPickBuddyTarget, tbRunTrainSwap, tbFarmTargetCh, tbFarmCandyPrice, tbPickFarmCarries, tbRareCandyPolicy, tbRareCandyStartLv, tbHighRankRareCandyTips, tbBuildFarmTeam, tbBuyBigCandies, tbStartFarmHub, tbStopFarmHub, tbResetFarmHub, tbReleaseFarmHub, tbRestoreFarmTeam, tbEnterEliteTarget, tbTickEliteQueue, tbEliteCleared, tbEliteTargetLabel,
     tbEventTeamNeedsFill, tbLegendTeamNeedsFill, tbPickEliteLeagueTeam,
     tbMegaStoneDone, tbEnterChapterSafe, tbEnterMegaRaid, tbTickMegaRaid, tbPickMegaStoneWork, tbTickMegaStoneQueue,
     tbBlocQuota, tbCandyQuota, tbDailyRaidStatus, tbOptimizeEventPicker, tbStartDailyBloc, tbStartDailyCandy, tbStartDailyRaid, tbTickDailyQueue,
