@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.39
-// @description  精简稳定全能版 v39：全插件 6 大页签 + 顶部日常雷达统一紧凑化与手机端宜人度重做——全局压紧工具箱按钮/下拉/横幅高度；「🎛️ 总控队列」大幅瘦身并新增「🔓 释放」键与紧凑优先级行；「⚔️ 精英与神兽」「💎 超级石」「🎒 道具与特殊宠」「📖 缺宠与诊断」全面统一为高频置顶 + 带实时状态摘要的单行折叠抽屉，电脑和手机各页签均能一屏掌握全貌。
+// @version      1.20.9-lite.40
+// @description  精简稳定全能版 v40：全面适配游戏 v0.6.40 大更新——战斗引擎同步接入 BASE_STATS 种族补丁（请假王削弱/恰雷姆·玛力露丽·掘地兔加强）、MOVE_DATA（哲尔尼亚斯 130 威力大地掌控）、14 宠+原始固拉多新增进化/升级招式表及 POWER_IF/POWER_HP 实时动态倍率（祸不单行/毒液冲击/盐水/硬撑/喷火/喷水/捏碎）；周二传说超级团战升级支持同组多首领双开/三开识别与展示；阿尔宙斯升格至尊稀有度对齐宝石估算；新版动画公园培育屋适配辅助位/寄放位分离计数与新版 .pen-nest.ready 自动孵蛋点击。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.39';
+  const SCRIPT_VER = '1.20.9-lite.40';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -759,10 +759,18 @@
     if (!bosses) throw new Error('未找到传说超级团体战的首领轮换表');
     const A = evalLit(bosses[1]);
     if (!Array.isArray(A) || A.length < 2 || !A.every(id => Number.isInteger(id))) throw new Error('首领轮换表形状不符');
+    let groups = null;
+    try {
+      const gm = /"Raid M.ga l.gendaire",[\w$]+=\[[\d,]+\],[\w$]+=(\[\[\d[\d,\[\]]+\]\])/.exec(src);
+      if (gm) {
+        const g = evalLit(gm[1]);
+        if (Array.isArray(g) && g.length && g.every(arr => Array.isArray(arr) && arr.length && arr.every(id => Number.isInteger(id)))) groups = g;
+      }
+    } catch {}
     const wd = /[\w$]+=(\d),[\w$]+=new Intl\.DateTimeFormat\("en-CA",\{timeZone:"Europe\/Paris"/.exec(src);
     if (!wd || !Number.isInteger(+wd[1]) || +wd[1] < 0 || +wd[1] > 6) throw new Error('未找到传说超级团体战是每周哪天');
     const anchor = /Date\.parse\("(\d{4}-\d{2}-\d{2})"\)\)\s*\/\s*\(7\*864e5\)/.exec(src);
-    return { bosses: A, weekday: +wd[1], anchor: anchor ? anchor[1] : null };
+    return { bosses: A, groups: groups || A.map(id => [id]), weekday: +wd[1], anchor: anchor ? anchor[1] : null };
   }
   function parseFormHours(src) {
     const ex = /\bhourOf:([\w$]+)/.exec(src);
@@ -996,18 +1004,38 @@
         const protectedMoves = evalLit(literalAt(src, first));
         const setAt = src.indexOf('new Set([', first);
         const borrowParent = evalLit(literalAt(src, setAt + 8));
-        const ownMoves = evalLit(literalAt(src, src.indexOf('{', src.indexOf(')', setAt))));
-        return { protectedMoves, borrowParent, ownMoves };
+        const ownStart = src.indexOf('{', src.indexOf(')', setAt));
+        const ownLit = literalAt(src, ownStart);
+        const ownMoves = evalLit(ownLit);
+        let extraMoves = null;
+        try {
+          const ownEnd = ownStart + ownLit.length;
+          const tail = src.slice(ownEnd, ownEnd + 40);
+          const em = /^,[A-Za-z_$][\w$]*=\{(?=\d+:\{)/.exec(tail);
+          if (em) extraMoves = evalLit(literalAt(src, ownEnd + em[0].length - 1));
+        } catch (e2) { log('debug', 'bundle: extraMoves skipped', e2.message); }
+        return { protectedMoves, borrowParent, ownMoves, extraMoves };
       } catch (e) { logError('bundle: learn exceptions', e); return null; }
     })();
+    // v0.6.40：同步合并 CONFIG.MOVE_DATA（如哲尔尼亚斯 geomancy 改为 100/spec）与 CONFIG.BASE_STATS（如请假王削弱/恰雷姆·玛力露丽·掘地兔加强）
+    for (const [mKey, patch] of Object.entries(cfg.MOVE_DATA || {})) {
+      if (moves[mKey] && patch && typeof patch === 'object') moves[mKey] = { ...moves[mKey], ...patch };
+    }
+    const baseStatOv = cfg.BASE_STATS || {};
     const species = {};
-    for (const s of dex) species[s.id] = { id: s.id, name: s.name, types: s.types, stats: s.stats, learn: s.learn, captureRate: s.captureRate, legendary: s.legendary, mythical: s.mythical, baby: s.baby, unique: s.unique };
+    for (const s of dex) {
+      const ov = baseStatOv[s.id];
+      const stats = ov ? { ...s.stats, ...ov } : s.stats;
+      species[s.id] = { id: s.id, name: s.name, types: s.types, stats, learn: s.learn, captureRate: s.captureRate, legendary: s.legendary, mythical: s.mythical, baby: s.baby, unique: s.unique };
+    }
     for (const [id, f] of Object.entries(forms)) {
       const base = species[f.base];
       if (!base) continue;
+      const ov = baseStatOv[id];
+      const fStats = f.stats || base.stats;
       species[id] = {
         id: +id, name: (base.name || '') + (f.form ? ' ' + f.form : ''), key: base.key,
-        types: f.types || base.types, stats: f.stats || base.stats,
+        types: f.types || base.types, stats: ov ? { ...fStats, ...ov } : fStats,
         learn: [...(base.learn || []), ...(f.mega ? formLearn[id] || [] : [])],
         captureRate: base.captureRate, legendary: base.legendary, mythical: base.mythical,
         baby: base.baby, unique: base.unique, form: f.form, baseId: f.base,
@@ -1056,6 +1084,8 @@
         SHINY_STAT_BONUS: cfg.SHINY_STAT_BONUS, TYPE_EFF_MAX: cfg.TYPE_EFF_MAX, TYPE_EFF_MIN: cfg.TYPE_EFF_MIN,
         MOVE_BLACKLIST: cfg.MOVE_BLACKLIST || [], MOVE_RECHARGE: cfg.MOVE_RECHARGE || [],
         MOVE_POWER_OVERRIDES: cfg.MOVE_POWER_OVERRIDES || {}, SIGNATURE_POWER: cfg.SIGNATURE_POWER || {},
+        BASE_STATS: cfg.BASE_STATS || {}, MOVE_DATA: cfg.MOVE_DATA || {},
+        POWER_IF: cfg.POWER_IF || {}, POWER_HP: cfg.POWER_HP || {}, POWER_HP_MEAN: cfg.POWER_HP_MEAN ?? .6,
         MULTI_HIT: cfg.MULTI_HIT || {}, MULTI_HIT_ODDS: cfg.MULTI_HIT_ODDS || [],
         TEAM_APART: cfg.TEAM_APART || [],
         TASTES: cfg.TASTES || null, NIGHT_DAMAGE: cfg.NIGHT_DAMAGE || null,
@@ -1120,6 +1150,7 @@
         WORLDBOSS: cfg.WORLDBOSS || null,
         BLOC_BOSS: cfg.BLOC_BOSS || null,
         CANDY_RUN: cfg.CANDY_RUN || null,
+        PENSION: cfg.PENSION ? { SLOTS: cfg.PENSION.SLOTS, SUPPORT: cfg.PENSION.SUPPORT, INCUBATOR: cfg.PENSION.INCUBATOR, LEVELS: cfg.PENSION.LEVELS || null } : null,
         BUFF_TOPUP: cfg.BUFF_TOPUP ?? 5
       }
     };
@@ -1260,8 +1291,22 @@
       if (borrowed) {
         const have = new Set(merged.map(l => l[1]));
         for (const l of borrowed) if (!have.has(l[1])) merged.push([l[0], l[1]]);
-        merged.sort((a, b) => a[0] - b[0]);
       }
+      // v0.6.40：同步合并游戏内置进化/升级追加招式表（如恰雷姆三色拳、班基拉斯/大钢蛇三色牙、原始固拉多高温重压等）
+      const EXTRA = EXC.extraMoves || {};
+      const extraFor = EXTRA[sp.id] || (sp.mega ? EXTRA[formBase(sp)] : null);
+      if (extraFor) {
+        for (const [mKey, mLv] of Object.entries(extraFor)) {
+          if (!moves[mKey]) continue;
+          const hit = merged.find(l => l[1] === mKey);
+          if (hit) {
+            if (!sp.mega || EXTRA[sp.id]) hit[0] = mLv;
+          } else if (!sp.mega || EXTRA[sp.id] || !merged.some(l => l[0] <= mLv && isRealMove(l[1]) && moves[l[1]].type === moves[mKey].type && weight(l[1]) >= weight(mKey))) {
+            merged.push([mLv, mKey]);
+          }
+        }
+      }
+      merged.sort((a, b) => a[0] - b[0]);
       learnAll[sp.id] = merged.map(l => [l[0], l[1]]);
     }
     return { learnAll, movePower, moveAcc, PREVO };
@@ -1649,11 +1694,35 @@
       const fx = mon?.status ? cfg.STATUS_FX?.STAT?.[mon.status] : null;
       return fx && fx[0] === stat ? fx[1] : 1;
     };
+    const dynPowerMult = (key, att, def, forPick = false) => {
+      const hpRule = cfg.POWER_HP?.[key];
+      if (hpRule) {
+        const bp = movePower(key, att) || 1;
+        if (hpRule.low) {
+          const frac = (att?.hpCur != null && att?.hpMax > 0) ? clamp(att.hpCur / att.hpMax, 0, 1) : (cfg.POWER_HP_MEAN ?? .6);
+          const step = Math.floor(48 * frac);
+          const row = hpRule.low.find(([t]) => step <= t) || hpRule.low[hpRule.low.length - 1];
+          return (row ? row[1] : bp) / bp;
+        }
+        const who = hpRule.foe ? def : att;
+        const frac = (who?.hpCur != null && who?.hpMax > 0) ? clamp(who.hpCur / who.hpMax, 0, 1) : (cfg.POWER_HP_MEAN ?? .6);
+        return Math.max(1 / bp, frac);
+      }
+      const ifRule = cfg.POWER_IF?.[key];
+      if (!ifRule || (forPick && ifRule.cure)) return 1;
+      const hit = ifRule.foe ? !!(def?.status && ifRule.foe.includes(def.status))
+        : ifRule.self ? !!(att?.status && ifRule.self.includes(att.status))
+          : !!(ifRule.half && def?.hpCur != null && def?.hpMax > 0 && def.hpCur * 2 <= def.hpMax);
+      if (!hit) return 1;
+      return ifRule.fullAtk ? (2 / statFx(att, 'atk')) : 2;
+    };
     const bestMove = (mon, defTypes, foe, wxOf = null, wxKey = '') => {
       const banSig = mon.ban?.length ? '|' + mon.ban.join(',') : '';
+      const hpSig = (mon?.hpCur != null ? '|ah:' + Math.round(mon.hpCur * 20 / Math.max(1, mon.hpMax || 1)) : '')
+        + (foe?.hpCur != null ? '|dh:' + Math.round(foe.hpCur * 20 / Math.max(1, foe.hpMax || 1)) : '');
       const cacheKey = mon.id + '|' + mon.level + '|' + (mon.shiny ? 1 : 0) + '|' + (mon.status || '') + '|' + defTypes.join(',') + '|' + statSig(mon) + banSig
         + (foe ? '|' + foe.id + '|' + foe.level + '|' + (foe.status || '') + '|' + statSig(foe) : '')
-        + (wxKey ? '|wx:' + wxKey : '');
+        + hpSig + (wxKey ? '|wx:' + wxKey : '');
       const cached = moveCache.get(cacheKey);
       if (cached !== undefined) return cached;
       if (moveCache.size > 40000) moveCache.clear();
@@ -1672,9 +1741,10 @@
         const atkStat = m.phys ? atkP : atkS;
         const eff = typeEff(m.type, defTypes);
         const wx = wxOf ? wxOf(m.type) : 1;
+        const pow = m.power * dynPowerMult(m.key, mon, foe, true);
         const val = ds
-          ? (lvFactor * m.power * atkStat / (m.phys ? defP : defS) / 50 + 2) * m.accFrac * m.stab * wx * eff
-          : m.power * m.accFrac * m.stab * wx * eff * atkStat;
+          ? (lvFactor * pow * atkStat / (m.phys ? defP : defS) / 50 + 2) * m.accFrac * m.stab * wx * eff
+          : pow * m.accFrac * m.stab * wx * eff * atkStat;
         if (val > bestVal) { bestVal = val; best = m; }
       }
       const out = best ? { key: best.key, name: best.name, type: best.type, cat: best.cat, power: best.power, acc: best.acc } : null;
@@ -1689,7 +1759,8 @@
       const defStat = (phys ? D.def : D.spd) * statFx(def, phys ? 'def' : 'spd');
       const sp = species[att.id];
       const stab = stabOf(sp?.types, mv.type);
-      const x = (2 * att.level / 5 + 2) * mv.power * atkStat / Math.max(1, defStat) / 50 + 2;
+      const pow = mv.power * (mv.key ? dynPowerMult(mv.key, att, def, false) : 1);
+      const x = (2 * att.level / 5 + 2) * pow * atkStat / Math.max(1, defStat) / 50 + 2;
       const gap = Math.pow(cfg.LEVEL_GAP, att.level - def.level);
       return Math.max(1, Math.floor(x * stab * eff * gap * 0.925));
     };
@@ -1701,7 +1772,8 @@
       const defStat = (phys ? D.def : D.spd) * statFx(def, phys ? 'def' : 'spd');
       const sp = species[att.id];
       const stab = stabOf(sp?.types, mv.type);
-      const x = (2 * att.level / 5 + 2) * mv.power * atkStat / Math.max(1, defStat) / 50 + 2;
+      const pow = mv.power * (mv.key ? dynPowerMult(mv.key, att, def, false) : 1);
+      const x = (2 * att.level / 5 + 2) * pow * atkStat / Math.max(1, defStat) / 50 + 2;
       const gap = Math.pow(cfg.LEVEL_GAP, att.level - def.level);
       return x * stab * typeEff(mv.type, def.types) * gap * (mv.acc / 100) * 0.925;
     };
@@ -1720,7 +1792,7 @@
       }
       return best;
     };
-    return { typeEff, statsOf, maxHp, bestMove, damage, movePower, moveAcc, moveDamage, bestDamage, statFx, compiledMoves };
+    return { typeEff, statsOf, maxHp, bestMove, damage, movePower, moveAcc, moveDamage, bestDamage, statFx, dynPowerMult, compiledMoves };
   }
   const regionOf = (data, ch) => data.regions.find(r => r.key === (data.chapters[ch]?.reg || 'kanto')) || null;
   const chaptersOf = (data, key) => data.chapters.map((c, i) => i).filter(i => (data.chapters[i].reg || 'kanto') === key);
@@ -2478,6 +2550,7 @@
     let o;
     const Fe = baseOfSim(data, id);
     if (Fe != null && Fe !== id && !sp.mega && data.species[Fe]) o = tradeTier(data, Fe, cache);
+    else if (Fe === 493 || id === 493) o = 5;   // v0.6.40：阿尔宙斯及其 18 形态升格为「至尊」稀有度（升阶吃至尊宝石）
     else if (sp.unique) o = 4;
     else if (sp.mega) {
       const mb = megaBaseOf(data, id);
@@ -2812,14 +2885,21 @@
       const b = +node.boss;
       return T.bosses.includes(b) ? b : null;
     };
+    const groups = Array.isArray(T.groups) && T.groups.length ? T.groups : T.bosses.map(id => [id]);
+    const groupOf = id => (id == null ? [] : (groups.find(g => g.includes(id)) || [id]));
+    const official = bossOf(file?.mega, keyAt(0));
+    const guess = pickAt(0);
+    const nextOfficial = bossOf(file?.megaNext, keyAt(1));
+    const nextGuess = pickAt(1);
     return {
       local, released, beaten, ignore, on: !!MR.ON || local, rewards: MR.REWARDS || null,
       unlocked: (!!MR.ON || local) && released && (beaten || ignore || local),
-      weekday: wd, bosses: T.bosses, anchor: T.anchor || null,
+      weekday: wd, bosses: T.bosses, groups, anchor: T.anchor || null,
       weekKey: keyAt(0), today: parisWeekday(at) === wd, ends,
-      guess: pickAt(0),
-      official: bossOf(file?.mega, keyAt(0)),
-      nextKey: keyAt(1), nextGuess: pickAt(1), nextOfficial: bossOf(file?.megaNext, keyAt(1)),
+      guess, guessGroup: groupOf(guess),
+      official, officialGroup: groupOf(official),
+      nextKey: keyAt(1), nextGuess, nextGuessGroup: groupOf(nextGuess),
+      nextOfficial, nextOfficialGroup: groupOf(nextOfficial),
     };
   }
   function freshDayFile(f, at = Date.now()) {
@@ -4470,9 +4550,32 @@
         const d = eng.damage(boss.mon, c.proj, bmv, e2) * boss.wxOf(bmv.type);
         return (d / 0.925) * aoeK;
       });
+      // v0.6.40：仅对学会 POWER_IF（祸不单行/毒液冲击/盐水/硬撑等）或 POWER_HP（喷火/喷水/捏碎/抓狂/起死回生）的宝可梦预编译动态选招列表（其余 95% 零开销）
+      const pIf = cfg.POWER_IF || {}, pHp = cfg.POWER_HP || {};
+      const dmgList = eng.compiledMoves(c.proj).dmg;
+      let dynMoves = null, fbRaw = 0, fbAcc100 = 100, fbType = null;
+      if (dmgList.some(m => pIf[m.key] || pHp[m.key])) {
+        dynMoves = [];
+        for (const m of dmgList) {
+          const ifRule = pIf[m.key] || null, hpRule = pHp[m.key] || null;
+          const e3 = eng.typeEff(m.type, boss.types);
+          if (e3 === 0) continue;
+          const w3 = boss.wxOf(m.type);
+          // 用无动态倍率的基础招式威力计算 1.0x 原始伤害，战斗中按实时倍率缩放
+          const baseNoDyn = eng.damage(c.proj, boss.mon, { type: m.type, cat: m.cat, power: m.power, acc: m.acc }, e3) * w3;
+          const raw1 = baseNoDyn / 0.925;
+          if (ifRule || hpRule) {
+            dynMoves.push({ key: m.key, type: m.type, raw1, bp: m.power || 1, acc100: m.acc, accFrac: m.accFrac, ifRule, hpRule });
+          } else if (raw1 * m.accFrac > fbRaw * (fbAcc100 / 100)) {
+            fbRaw = raw1; fbAcc100 = m.acc; fbType = m.type;
+          }
+        }
+        if (!dynMoves.length) dynMoves = null;
+      }
       return {
-        c, hp: c.hpCur != null ? c.hpCur : c.hp, spe: st?.spe ?? 100,
+        c, hp: c.hpCur != null ? c.hpCur : c.hp, maxHp: c.hp || 1, spe: st?.spe ?? 100,
         base, atkRaw: base / 0.925, atkType: mv?.type || null, multiScale, acc: mv ? mv.acc / 100 : 0, acc100: mv ? mv.acc : 0,
+        dynMoves, fbRaw, fbAcc100, fbType,
         aoeRaw: toRaw(rh.main, rh.mainAcc) * aoeK, aoeCat: rh.mainCat, aoeAcc: rh.mainAcc, aoeByMv,
         ctrRaw: toRaw(rh.c, rh.cAcc) * counterK, ctrCat: rh.cCat, ctrAcc: rh.cAcc,
         bstRaw: toRaw(rh.b, rh.bAcc) * burstK, bstCat: rh.bCat, bstAcc: rh.bAcc,
@@ -4672,6 +4775,44 @@
             : (!bStatus && !(bLockCd > 0 && (sm.status === 'sleep' || sm.status === 'freeze'))));
           if (canSm && rnd() < statusMoveChance) {
             tryInflictBoss(sm.status, sm.acc);
+          } else if (p.dynMoves) {
+            // v0.6.40 动态倍率实时择优（祸不单行/毒液冲击/盐水/硬撑/喷火/喷水/捏碎/抓狂/起死回生）
+            let bestRaw = p.fbRaw, bestAcc = p.fbAcc100, bestType = p.fbType, bestScore = p.fbRaw * (p.fbAcc100 / 100), bestCure = null;
+            for (let dm = 0; dm < p.dynMoves.length; dm++) {
+              const m = p.dynMoves[dm];
+              let mult = 1;
+              if (m.hpRule) {
+                if (m.hpRule.low) {
+                  const step = Math.floor(48 * Math.min(1, Math.max(0, hpArr[who] / p.maxHp)));
+                  const row = m.hpRule.low.find(([t]) => step <= t) || m.hpRule.low[m.hpRule.low.length - 1];
+                  mult = (row ? row[1] : m.bp) / m.bp;
+                } else {
+                  const frac = m.hpRule.foe ? (bossHp / Math.max(1, boss.hp)) : (hpArr[who] / p.maxHp);
+                  mult = Math.max(1 / m.bp, Math.min(1, Math.max(0, frac)));
+                }
+              } else if (m.ifRule) {
+                const hitIf = m.ifRule.foe ? !!(bStatus && m.ifRule.foe.includes(bStatus))
+                  : m.ifRule.half ? (bossHp * 2 <= boss.hp) : false;
+                if (hitIf) mult = 2;
+              }
+              const pickMult = (m.ifRule?.cure) ? 1 : mult;
+              const sc = m.raw1 * pickMult * m.accFrac;
+              if (sc > bestScore) {
+                bestScore = sc; bestRaw = m.raw1 * mult; bestAcc = m.acc100; bestType = m.type;
+                bestCure = (m.ifRule?.cure && mult > 1) ? bStatus : null;
+              }
+            }
+            if (bestRaw > 0) {
+              const d = rollOne(bestRaw, bestAcc, false, who);
+              if (d > 0) {
+                bossHp -= d;
+                hitBoss = true;
+                if (bestCure && bStatus === bestCure) clearLock();
+                if (bStatus === 'freeze' && bestType === 'fire') clearLock();
+                const sec = p.plan.sec;
+                if (sec && (sec.status === 'confusion' ? bConf <= 0 : !bStatus)) tryInflictBoss(sec.status, sec.chance);
+              }
+            }
           } else if (p.atkRaw > 0) {
             const d = rollAllyAtk(p, who);
             if (d > 0) {
@@ -10664,12 +10805,17 @@
     const pickKey = info.today ? info.weekKey : info.nextKey;
     const offBoss = info.today ? info.official : info.nextOfficial;
     const pickBoss = offBoss != null ? offBoss : (info.today ? info.guess : info.nextGuess);
+    const pickBosses = offBoss != null
+      ? (info.today ? info.officialGroup : info.nextOfficialGroup)
+      : (info.today ? info.guessGroup : info.nextGuessGroup);
+    const pickList = (Array.isArray(pickBosses) && pickBosses.length) ? pickBosses : (pickBoss != null ? [pickBoss] : []);
     const pickMark = offBoss != null ? '官方' : '推算';
     const pickWord = info.today ? '本周' : '下周';
+    const pickNames = pickList.map(id => displayName(id)).join(' + ');
     const windowLine = info.ends == null
       ? '周二窗口按游戏自己的巴黎日切算，这次没推出时刻。'
       : `${info.today ? `本周窗口（${info.weekKey} 起）` : `下个窗口（${info.nextKey} 起）`}到 ${clock} 巴黎日切收，还剩 ${remain}。`;
-    return { tiers, rows, rail, gemsOf, levelOf, whyOf, chipOf, needOf, pickKey, pickWord, pickBoss, pickMark,
+    return { tiers, rows, rail, gemsOf, levelOf, whyOf, chipOf, needOf, pickKey, pickWord, pickBoss, pickBosses: pickList, pickNames, pickMark,
       official: offBoss != null, gateMiss, windowLine };
   }
   function mraidTuesdayHtml(data, save, ctx, now, info) {
@@ -10685,7 +10831,7 @@
     const cards = v.rows.map(r => {
       const level = v.levelOf(r);
       const chip = v.chipOf(r, level);
-      const picked = v.pickBoss === r.id;
+      const picked = v.pickBosses.includes(r.id);
       const can = !lockWhy && (level === 'now' || level === 'done');
       const title = `${displayName(r.id)} · ${zhZoneName(r.zone?.zone || '')} · ${chip} · ${v.gemsOf(r.id)}`
         + (picked ? ` · ${v.pickMark}${v.pickWord}` : '')
@@ -10708,7 +10854,7 @@
     if (!r) return '';
     const level = v.levelOf(r);
     const chip = v.chipOf(r, level);
-    const picked = v.pickBoss === r.id;
+    const picked = v.pickBosses.includes(r.id);
     const prog = [r.best ? (r.best >= v.tiers.length ? '精英五阶已通' : `精英 ${ELITE_ROMAN[r.best]} 已通`) : '精英战未开打',
       r.caught ? '✦ 闪光本体已捕获' : ''].filter(Boolean).join(' · ');
     return `<div class="pcopt-row" style="margin-top:6px;align-items:center"><b>${esc(displayName(r.id))}</b>`
@@ -10728,8 +10874,8 @@
       + '队伍限制按游戏自己的说明：只能带一只传说的宝可梦和一只超级进化。</div>'
       + `<div class="pcopt-mut">奖励轨道（每只一致）：${esc(v.rail)}。</div>`
       + `<div class="pcopt-lock">${v.official
-        ? `本周首领由服务器下发，汉化版不联网——能读到的是游戏自己每天缓存的那份日切文件，里面官方写好的预告是 ${esc(v.pickKey)} 起那一周的 <b>${esc(displayName(v.pickBoss))}</b>，与游戏内「活动」页那条一致（轮换表 ${info.bosses.length} 只、锚点周 ${esc(info.anchor || '锚点周')} 只在读不到时用来推算）。游戏里实际是谁以服务器为准，本节只看不打。`
-        : `本周首领由服务器下发，这次没读到游戏缓存的当日日切文件（离线、或游戏今天还没抓过），只按游戏数据里的 ${info.bosses.length} 只轮换表与 ${esc(info.anchor || '锚点周')} 那一周<b>推算</b>：${esc(v.pickKey)} 起那一周推算轮到 ${esc(v.pickBoss ? displayName(v.pickBoss) : '未知')}。游戏里实际是谁以服务器为准，请以游戏内「活动」页的预告为准，本节只看不打。`}</div>`;
+        ? `本周首领由服务器下发，汉化版不联网——能读到的是游戏自己每天缓存的那份日切文件，里面官方写好的预告是 ${esc(v.pickKey)} 起那一周的 <b>${esc(v.pickNames || displayName(v.pickBoss))}</b>（v0.6.40 起同组首领全天同时开放、自由切换），与游戏内「活动」页那条一致。游戏里实际是谁以服务器为准，本节只看不打。`
+        : `本周首领由服务器下发，这次没读到游戏缓存的当日日切文件（离线、或游戏今天还没抓过），只按游戏数据里的 ${info.bosses.length} 只轮换表与 ${esc(info.anchor || '锚点周')} 那一周<b>推算</b>：${esc(v.pickKey)} 起那一周推算轮到 ${esc(v.pickNames || (v.pickBoss ? displayName(v.pickBoss) : '未知'))}。游戏里实际是谁以服务器为准，请以游戏内「活动」页的预告为准，本节只看不打。`}</div>`;
   }
   // v1.20.9-lite.16：原「进阶仪表盘」已彻底整合进「🧰 全能挂机与日常助手」统一6页签面板，这里仅清理可能残留的旧节点
   function mountDashboard(host = document.querySelector('#screen-map')) {
@@ -11792,9 +11938,28 @@
     for (const z of zones) { after.after(z); after = z; }
   }
   const DITTO_ID = 132;
+  // v0.6.40 培育屋槽位状态：严格拆分寄放位(!m.sup)与辅助位(m.sup)，并结合 PENSION.LEVELS + pts 准确算已开放上限
+  function pensionSlotsState(save, data = state.data) {
+    const pen = save?.pension || {};
+    const cfgP = data?.cfg?.PENSION || {};
+    const pts = +pen.pts || 0;
+    const levels = Array.isArray(cfgP.LEVELS) ? cfgP.LEVELS : [[60, 'slots'], [800, 'eggs'], [2500, 'support'], [6000, 'slots'], [13000, 'eggs'], [25000, 'slots'], [44000, 'eggs']];
+    const byLv = kind => 1 + levels.filter(([need, k]) => k === kind && pts >= need).length;
+    const mons = Array.isArray(pen.mons) ? pen.mons.filter(Boolean) : [];
+    const boarders = mons.filter(m => !m.sup);
+    const supports = mons.filter(m => !!m.sup);
+    const eggs = Array.isArray(pen.eggs) ? pen.eggs.filter(Boolean) : [];
+    const maxSlots = cfgP.SLOTS || 4;
+    const maxSup = cfgP.SUPPORT || 2;
+    const maxEggs = cfgP.INCUBATOR || 4;
+    const openSlots = Math.min(maxSlots, Math.max(pen.open?.slots ?? 1, byLv('slots'), boarders.length));
+    const openSupports = Math.min(maxSup, Math.max(pen.open?.support ?? 1, byLv('support'), supports.length));
+    const openEggs = Math.min(maxEggs, Math.max(pen.open?.eggs ?? 1, byLv('eggs'), eggs.length));
+    return { boarders, supports, eggs, usedSlots: boarders.length, usedSupports: supports.length, openSlots, openSupports, openEggs };
+  }
   function layingLeft(pen, now = Date.now()) {
     if (!pen || !Array.isArray(pen.mons) || !pen.mons.some(m => m?.mon?.id === DITTO_ID)
-      || !pen.mons.some(m => m?.mon && m.mon.id !== DITTO_ID)) return null;   // eggGoal outlives the last partner
+      || !pen.mons.some(m => m?.mon && !m.sup && m.mon.id !== DITTO_ID)) return null;   // eggGoal outlives the last partner
     const goal = +pen.eggGoal;
     if (!(goal > 0)) return null;
     const since = Math.max(0, now - (+pen.tick || now));
@@ -13895,13 +14060,18 @@
           });
         }
       }
-      // 4. 培育屋生蛋槽空置提醒（已开满但空着 ≥1 个槽，且盒内有百变怪）
-      const pOpenSlots = save.pension?.open?.slots || 1;
-      const pUsedSlots = save.pension?.mons?.length || 0;
-      if (pOpenSlots >= 2 && pUsedSlots > 0 && pUsedSlots < pOpenSlots) {
+      // 4. 培育屋寄放位/辅助位空置提醒（v0.6.40 严格区分寄放位与辅助位）
+      const ps = pensionSlotsState(save, data);
+      if (ps.openSlots >= 2 && ps.usedSlots < ps.openSlots) {
         tips.push({
           id: 'pension-empty-slots', tone: 'mut', screen: 'pension',
-          text: `🏠 培育屋生蛋槽仅放 ${pUsedSlots}/${pOpenSlots}（空 ${pOpenSlots - pUsedSlots} 槽，塞满高阶闪光可白嫖专属糖果与闪蛋）`
+          text: `🏠 培育屋寄放位仅放 ${ps.usedSlots}/${ps.openSlots}（空 ${ps.openSlots - ps.usedSlots} 位，塞满闪光可稳吃家族糖与经验）`
+        });
+      }
+      if (ps.openSupports >= 1 && ps.usedSupports < ps.openSupports) {
+        tips.push({
+          id: 'pension-empty-supports', tone: 'warn', screen: 'pension',
+          text: `🤝 培育屋辅助位仅放 ${ps.usedSupports}/${ps.openSupports}（可放高阶糖果/晶洞/树果辅助或幻兽离线白嫖道具）`
         });
       }
     } catch {}
@@ -14356,13 +14526,20 @@
       : raidSt.drawn ? ('⚔ 团战(' + capText(raidSt.reg) + ' ' + raidSt.pity + '/150)')
       : '🎲 团战待手动抽签';
     parts.push(chip('raid', raidLbl, raidSt.done ? 'ok' : (raidSt.drawn ? 'warn' : 'mut'), raidSt.drawn ? '已确认今日团战地区，可由日常队列自动刷到出闪' : '请先手动去活动页抽签/重抽确认今日地区'));
-    const pOpenS = save.pension?.open?.slots || 1, pUsedS = save.pension?.mons?.length || 0;
-    const pSlotNote = pOpenS >= 2 && pUsedS < pOpenS ? ` · 槽${pUsedS}/${pOpenS}` : '';
-    parts.push(chip('pension', (eggsReady ? ('🥚 ' + eggsReady + ' 蛋可孵！') : ('🥚 孵蛋 ' + eggs.length + '/' + eggsMax)) + pSlotNote, eggsReady ? 'hot' : ((eggs.length < eggsMax || pUsedS < pOpenS) ? 'warn' : 'ok'), '点击直达培育屋' + (pSlotNote ? `（生蛋槽仅放了 ${pUsedS}/${pOpenS}）` : '')));
+    const psR = pensionSlotsState(save, state.data);
+    const pOpenS = psR.openSlots, pUsedS = psR.usedSlots, pOpenSup = psR.openSupports, pUsedSup = psR.usedSupports;
+    const pSlotNote = (pOpenS >= 2 && pUsedS < pOpenS ? ` · 寄${pUsedS}/${pOpenS}` : '')
+      + (pOpenSup >= 1 && pUsedSup < pOpenSup ? ` · 辅${pUsedSup}/${pOpenSup}` : '');
+    parts.push(chip('pension', (eggsReady ? ('🥚 ' + eggsReady + ' 蛋可孵！') : ('🥚 孵蛋 ' + eggs.length + '/' + psR.openEggs)) + pSlotNote, eggsReady ? 'hot' : ((eggs.length < psR.openEggs || pUsedS < pOpenS || pUsedSup < pOpenSup) ? 'warn' : 'ok'), '点击直达培育屋' + (pSlotNote ? `（寄放 ${pUsedS}/${pOpenS} · 辅助 ${pUsedSup}/${pOpenSup}）` : '')));
     if (buddyMissing) {
       parts.push(chip('team', '❤️ 队内练级未设伙伴(+30%XP)', 'hot', '当前冒险队有未满级成员，但未设伙伴或伙伴已满100级'));
     }
-    if (isTue) parts.push(chip('raid', '⚡ 周二传说Mega团战日', 'gold', '每周二开放传说超级石团战'));
+    const tueNow = megaTuesdayInfo(state.data, save, now);
+    if (isTue) {
+      const grp = (tueNow?.officialGroup?.length ? tueNow.officialGroup : tueNow?.guessGroup) || [];
+      const grpTxt = grp.length ? grp.map(id => displayName(id).replace(/^超级/, '超').replace(/^原始/, '原')).join('/') : '传说Mega';
+      parts.push(chip('raid', '⚡ 周二:' + esc(grpTxt), 'gold', '每周二同组传说超级团战全天开放、自由切换'));
+    }
     if (wbLive || isSat) parts.push(chip('raid', wbLive ? '👑 阿尔宙斯世界首领开启中！' : '👑 周六世界首领日', wbLive ? 'gold' : 'warn', '世界首领活动'));
     parts.push('<button type="button" class="pcopt-radar-chip" data-daily-ret-tog="1" title="单击一键开启/暂停「空闲自动切回冒险页」（看图鉴/配队/交易不想被切屏时点一下即可暂停）" style="border-color:var(--line);opacity:' + (state.tbAutoReturnAdv ? '.9' : '.6') + '">' + (state.tbAutoReturnAdv ? ('🔄 ' + state.tbIdleReturnSec + 's回冒险') : '⏸ 不回冒险') + '</button>');
     const sprintTips = computeProactiveSprintTips(save, state.data, now);
@@ -14372,7 +14549,7 @@
         + '</div>'
       : '';
     const html = '<div class="pcopt-radar-box"><span style="font-size:11px;font-weight:600;opacity:.8;flex:0 0 auto">📋 雷达</span>' + parts.join('') + '</div>' + sprintHtml;
-    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, eggsMax, pUsedS, pOpenS, buddyMissing, isTue, isSat, wbLive, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
+    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
     mountBlock(host, 'dailybar', sig, html, el => {
       el.querySelectorAll('[data-daily-go]').forEach(b => b.onclick = () => {
         const [scr, tab] = String(b.dataset.dailyGo || '').split('|');
@@ -14916,11 +15093,12 @@
       if (eggTab) { eggTab.click(); await sleep(280); }
       let hatched = 0;
       for (let guard = 0; guard < 6; guard++) {
-        const eggBtn = await tbWaitFor(() => document.querySelector('#pen-eggs .pen-egg.ready[data-egg]:not([disabled])'), 1200, 100);
+        // v0.6.40：新版动画公园就绪蛋改为 button.pen-nest.ready[data-egg]，同时兼容旧版 .pen-egg.ready
+        const eggBtn = await tbWaitFor(() => document.querySelector('#pen-eggs .pen-nest.ready[data-egg]:not([disabled]), #pen-eggs .pen-egg.ready[data-egg]:not([disabled])'), 1400, 100);
         if (!eggBtn) break;
         eggBtn.click();
         hatched++;
-        await sleep(750);
+        await sleep(1350);
         // 清理孵化过场动画或弹窗
         const fx = document.querySelector('.rc-fx');
         if (fx && tbVisible(fx)) { fx.click(); await sleep(260); }
@@ -17553,11 +17731,11 @@
         bodyHtml = '<div class="pcopt-mut">未读取到周二传说超级团体战轮换表</div>';
       } else {
         const v = tuesdayView(data, save, tue, now);
-        bodyHtml = `<div class="pcopt-mut" style="font-size:11.5px;margin-bottom:4px">${esc(v.windowLine)} · 奖励：${esc(v.rail)}</div>
+        bodyHtml = `<div class="pcopt-mut" style="font-size:11.5px;margin-bottom:4px">${esc(v.windowLine)} · ${esc(v.pickMark + v.pickWord)}：<b>${esc(v.pickNames || '待定')}</b> · 奖励：${esc(v.rail)}</div>
           <div class="pcopt-ms-list">${v.rows.map(r => {
             const lv = v.levelOf(r);
             const chip = v.chipOf(r, lv);
-            const picked = v.pickBoss === r.id;
+            const picked = v.pickBosses.includes(r.id);
             const zoneZh = zhZoneName(r.zone?.zone || '对应分区');
             return `<div class="pcopt-ms-card${picked ? ' live' : ''}${lv === 'lock' ? ' lock' : ''}">
               <div class="pcopt-ms-top">
@@ -19186,7 +19364,7 @@
     gemWildRank, gemVerOf, gemHas, gemChasingShiny, gemLoopTarget, gemLoopDone, gemWhenHolds,
     startGemLoop, gemLoopClick, startGemTarget, GEM_CH_LABEL, gemCondBlock, raidChipOf,
     WILD_RANK_SLOTS, WILD_RANK_NODES, megaGemsHtml, gemChannels, gemMilestone, gemTueDetailHtml, tuesdayView,
-    megaTuesdayInfo, dayFile, freshDayFile, parisDayStr, parseFormHours,
+    megaTuesdayInfo, dayFile, freshDayFile, parisDayStr, parseFormHours, pensionSlotsState,
     templateCandidates, runTemplateTest,
     eliteLeaguePlan, eliteLeagueFoes, summarizeEliteLeagueSim, runEliteLeagueOptimizer,
     buildFullBoxSnapshot, computeMissingDexPlan, tbGemReadable, tbGemLabel, tbCheckUnderShop, tbAutoEatBerries,
