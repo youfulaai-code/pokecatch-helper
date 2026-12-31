@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.42",
-  "updatedAt": "2026-12-31T12:03:48.203Z",
-  "note": "v42 修复精英联盟通关自选宝石弹窗(.lgp-modal)卡住一条龙问题：冒险页/切图期自动点「以后再说」无损暂存，并在日常雷达提示联盟待选宝石数",
+  "version": "1.20.9-lite.43",
+  "updatedAt": "2026-12-31T12:47:05.295Z",
+  "note": "v43 根治 position:fixed 元素(#modal-root.open/.rc-fx/窄屏侧栏)因 offsetParent===null 导致 tbVisible 恒假、自选宝石弹窗(.lgp-modal)无法自动点「以后再说」的底层缺陷；新增手点 [data-lg-pick] 防误关保护、修复跨地区连打精英联盟切地区判据、精英接力期间后台巡检让路并缩短瞬时重试与更新缓存",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
