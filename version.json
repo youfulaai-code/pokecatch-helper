@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.46",
-  "updatedAt": "2027-01-01T03:58:12.356Z",
-  "note": "v1.20.9-lite.46: add bit-exact Underground local K-value deterministic Supreme Geode sniper with auto Monte Carlo fallback, Mega Stone weather/cooldown smart deferral & joint-farm prioritization, and Tuesday multi-boss dual simulator",
+  "version": "1.20.9-lite.47",
+  "updatedAt": "2027-01-01T08:00:51.837Z",
+  "note": "v1.20.9-lite.47: eliminate battle slowdown/main-thread freeze by gating refreshUi to active screens, filtering #arena animation mutations in MutationObserver, lazy-rendering underground drawer, and memoizing underKScanIdleSummary/underKVerifyServerSeed/computeProactiveSprintTips",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
