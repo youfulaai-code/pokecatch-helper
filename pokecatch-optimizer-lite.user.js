@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.47
-// @description  精简稳定全能版 v47：根治挂机刷精英/长期战斗越来越慢、动画卡顿的底层主线程阻塞缺陷——① refreshUi 按当前可见页面精准门控（战斗在冒险页时完全跳过隐藏进度页的日常雷达/工具箱/超级石渲染，主线程耗时从 290ms 降至 <0.5ms）；② MutationObserver 过滤 #arena 战斗动画/血条帧变动，彻底消除 5Hz 战斗重绘风暴；③ 为地下 K 值空槽扫描、服务端种子校验与冲刺领航雷达加缓存，且地下期望速查抽屉折叠时零演算。
+// @version      1.20.9-lite.48
+// @description  精简稳定全能版 v48：① 精英首通接力新增「连续失败 N 次自动跳过换下一关」（读取游戏底层 zone.tries / league.tries 精确计败，支持不限/3/5/10/15/20/30次上限与15分~3小时冷却，达上限自动记冷却、顺延队尾并立刻切下一关，全队冷却时自动退出精英回常规挂机，并在标签页标题与队列徽章实时显示失败计数与每轮耗时）；② 全面升级人类易读与 AI 友好诊断日志系统（120条本地持久化结构化日志、8大分类彩标、重复刷屏自动折叠×N、分类筛选、实时战斗速率监控，以及一键「🤖 复制AI诊断包」直接导出版本/实时战况/队列锁态/速率/结构化日志与内部报错）。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.47';
+  const SCRIPT_VER = '1.20.9-lite.48';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -8624,6 +8624,8 @@
     tbEliteActive: null,
     tbEliteOutSince: 0,
     tbEliteSkipUntil: {},
+    tbEliteMaxFails: (() => { try { const v = localStorage.getItem('pcopt-elite-max-fails'); if (v == null) return 10; const n = +v; return [0, 3, 5, 10, 15, 20, 30].includes(n) ? n : 10; } catch { return 10; } })(),
+    tbEliteSkipCoolMin: (() => { try { const v = localStorage.getItem('pcopt-elite-skip-cool'); if (v == null) return 60; const n = +v; return [15, 30, 60, 180].includes(n) ? n : 60; } catch { return 60; } })(),
     tbTrainQueue: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-train-queue') || '[]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : []; } catch { return []; } })(),
     tbAutoTrainSwap: (() => { try { return localStorage.getItem('pcopt-auto-train-swap') === '1'; } catch { return false; } })(),
     tbLastTrainSwapAt: 0,
@@ -8746,7 +8748,15 @@
     tbSafeBreakUntil: 0,
     tbSafeLastTick: 0,
     tbSafeBgJitterMs: 0,
-    tbLogs: []
+    tbLogFilter: 'all',
+    tbPaceSamples: [],
+    tbLogs: (() => {
+      try {
+        const raw = JSON.parse(localStorage.getItem('pcopt-tb-logs-v2') || '[]');
+        if (!Array.isArray(raw)) return [];
+        return raw.filter(x => x && typeof x === 'object' && typeof x.msg === 'string').slice(0, 120);
+      } catch { return []; }
+    })()
   };
   const startRun = () => { state.busy = true; state.busySince = Date.now(); state.errors = []; refreshUi(); };
   function requireSave() {
@@ -9487,6 +9497,12 @@
       .pcopt-tag.raid{border-color:#fb7185;color:#fda4af;background:rgba(244,63,94,.12)}
       .pcopt-tag.wild{border-color:#38bdf8;color:#7dd3fc;background:rgba(56,189,248,.12)}
       .pcopt-tag.done{border-color:#94a3b8;color:#cbd5e1}
+      .pcopt-log-list{max-height:220px;overflow:auto;display:flex;flex-direction:column;gap:3px;padding-right:2px}
+      .pcopt-log-row{display:flex;align-items:flex-start;gap:6px;padding:3px 6px;border-left:2px solid rgba(148,163,184,.35);border-radius:0 4px 4px 0;background:rgba(15,23,42,.35);font-size:11.5px;line-height:1.45}
+      .pcopt-log-t{flex:0 0 auto;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:1px}
+      .pcopt-log-cat{flex:0 0 auto;font-size:10px;line-height:1.4;padding:0 5px;border-radius:3px;font-weight:600;margin-top:1px}
+      .pcopt-log-msg{flex:1;min-width:0;word-break:break-word}
+      .pcopt-log-n{flex:0 0 auto;font-size:10px;padding:0 4px;border-radius:999px;background:rgba(148,163,184,.2);color:var(--muted);margin-left:4px}
       .pcopt-item-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:6px}
       .pcopt-prog{height:4px;border-radius:999px;background:rgba(148,163,184,.2);overflow:hidden;margin-top:3px}
       .pcopt-prog>i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#4ade80)}
@@ -14294,16 +14310,241 @@
 
   /* ===== 12. 挂机稳定中心 & 助手工具箱（精简融合版） ===== */
   const TB_GEM_TIERS = ['常见', '少见', '稀有', '传说', '至尊'];
-  const tbNowTime = () => {
-    const d = new Date(), p = n => String(n).padStart(2, '0');
+  const TB_LOG_MAX = 120;
+  const TB_LOG_CATS = {
+    elite:   { label: '精英', color: '#f59e0b', bg: 'rgba(245,158,11,.15)' },
+    under:   { label: '地下', color: '#a78bfa', bg: 'rgba(167,139,250,.15)' },
+    mega:    { label: '超级石', color: '#38bdf8', bg: 'rgba(56,189,248,.15)' },
+    daily:   { label: '日常', color: '#34d399', bg: 'rgba(52,211,153,.15)' },
+    farm:    { label: '刷级', color: '#60a5fa', bg: 'rgba(96,165,250,.15)' },
+    sched:   { label: '总控', color: '#c084fc', bg: 'rgba(192,132,252,.15)' },
+    journal: { label: '出货', color: '#fde047', bg: 'rgba(250,204,21,.15)' },
+    sys:     { label: '系统', color: '#94a3b8', bg: 'rgba(148,163,184,.15)' }
+  };
+  const TB_LOG_LVLS = {
+    ok:   { tag: '成功', color: '#4ade80', border: '#22c55e' },
+    info: { tag: '信息', color: '#e2e8f0', border: 'rgba(148,163,184,.38)' },
+    warn: { tag: '告警', color: '#fde047', border: '#f59e0b' },
+    err:  { tag: '错误', color: '#fda4af', border: '#f43f5e' }
+  };
+  const tbNowTime = (d = new Date()) => {
+    const p = n => String(n).padStart(2, '0');
     return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
   };
-  function tbAddLog(msg) {
-    const line = '[' + tbNowTime() + '] ' + msg;
-    state.tbLogs.unshift(line);
-    if (state.tbLogs.length > 16) state.tbLogs.length = 16;
-    state.tbNote = msg;
-    log('info', 'tb: ' + msg);
+  const tbNowDate = (d = new Date()) => {
+    const p = n => String(n).padStart(2, '0');
+    return p(d.getMonth() + 1) + '-' + p(d.getDate());
+  };
+  function tbInferLogMeta(msg) {
+    const s = String(msg || '');
+    let cat = 'sys';
+    if (/实录：/.test(s)) cat = 'journal';
+    else if (/精英|矿脉|首通|联盟|挑战失败|换关|失败上限/.test(s)) cat = 'elite';
+    else if (/地下|晶洞|矿洞|K值|远征/.test(s)) cat = 'under';
+    else if (/超级石|超级团战|周二|进化石/.test(s)) cat = 'mega';
+    else if (/每日|方块|糖果工厂|团战|孵蛋|培育屋|树果|伙伴|基拉祈|雾莲果|榴石果|金蔓莓/.test(s)) cat = 'daily';
+    else if (/刷级|练级|替补|经验糖|买糖|红暴鲤龙|游走|传说队列|洞窟|追猎|神奇糖/.test(s)) cat = 'farm';
+    else if (/总控|调度|作息|休眠|拟人|重启上限/.test(s)) cat = 'sched';
+
+    let lvl = 'info';
+    if (/超时|死锁|报错|异常|错误|强解|未找到存档/.test(s)) lvl = 'err';
+    else if (/⚠️|⚠|💥|⏭️|跳过|失败|逃跑|提醒|冷却|暂不可用|休眠|暂停|请先停止|未成功/.test(s)) lvl = 'warn';
+    else if (/🏆|🎉|✅|✨|首通达成|捕获|获得|已完成|已全部打完|自动配好|已购/.test(s)) lvl = 'ok';
+    return { cat, lvl };
+  }
+  function tbSaveLogs() {
+    try { localStorage.setItem('pcopt-tb-logs-v2', JSON.stringify((state.tbLogs || []).slice(0, TB_LOG_MAX))); } catch {}
+  }
+  function tbLogText(entry, includeCtx = false) {
+    if (!entry) return '';
+    if (typeof entry === 'string') return entry;
+    const catLbl = TB_LOG_CATS[entry.cat]?.label || entry.cat || '系统';
+    const lvlTag = TB_LOG_LVLS[entry.lvl]?.tag || '信息';
+    const tm = entry.d ? (entry.d + ' ' + (entry.t || '')) : (entry.t || '');
+    const rep = entry.n > 1 ? ` (×${entry.n}${entry.lastT ? ', 末次 ' + entry.lastT : ''})` : '';
+    const ctxStr = includeCtx && entry.ctx && Object.keys(entry.ctx).length ? (' | ' + JSON.stringify(entry.ctx)) : '';
+    return `[${tm}] [${catLbl}/${lvlTag}] ${entry.msg}${rep}${ctxStr}`;
+  }
+  function tbAddLog(msg, opts = null) {
+    const text = String(msg || '').trim();
+    if (!text) return null;
+    const now = Date.now();
+    const dt = new Date(now);
+    const t = tbNowTime(dt);
+    const d = tbNowDate(dt);
+    const inferred = tbInferLogMeta(text);
+    const cat = (opts && TB_LOG_CATS[opts.cat]) ? opts.cat : inferred.cat;
+    const lvl = (opts && TB_LOG_LVLS[opts.lvl]) ? opts.lvl : inferred.lvl;
+    const ctx = (opts && opts.ctx && typeof opts.ctx === 'object') ? opts.ctx : null;
+    const prev = state.tbLogs[0];
+    if (prev && typeof prev === 'object' && prev.cat === cat && prev.lvl === lvl && prev.msg === text && now - (prev.ts || 0) < 600e3) {
+      prev.n = (prev.n || 1) + 1;
+      prev.lastT = t;
+      prev.ts = now;
+      if (ctx) prev.ctx = ctx;
+      state.tbNote = text;
+      tbSaveLogs();
+      return prev;
+    }
+    const entry = { ts: now, d, t, cat, lvl, msg: text, n: 1, lastT: '', ...(ctx ? { ctx } : {}) };
+    state.tbLogs.unshift(entry);
+    if (state.tbLogs.length > TB_LOG_MAX) state.tbLogs.length = TB_LOG_MAX;
+    state.tbNote = text;
+    tbSaveLogs();
+    log(lvl === 'err' ? 'error' : (lvl === 'warn' ? 'warn' : 'info'), `tb[${cat}]: ${text}`, ctx || undefined);
+    return entry;
+  }
+  function tbRecordBattlePace(save, now = Date.now()) {
+    if (!save?.stats) return;
+    const arr = state.tbPaceSamples || (state.tbPaceSamples = []);
+    const last = arr[arr.length - 1];
+    if (last && now - last.ts < 30000) return;
+    arr.push({ ts: now, battles: +(save.stats.battles || 0), wins: +(save.stats.wins || 0) });
+    if (arr.length > 12) arr.splice(0, arr.length - 12);
+  }
+  function tbBattlePaceSummary(save = readSave(), now = Date.now()) {
+    const arr = state.tbPaceSamples || [];
+    const curB = +(save?.stats?.battles || 0);
+    const curW = +(save?.stats?.wins || 0);
+    if (!arr.length) return { bpm: null, wpm: null, spanMin: 0, deltaBattles: 0, deltaWins: 0, text: '采样中（约30秒后出速率）' };
+    const oldest = arr[0];
+    const spanMs = Math.max(1000, now - oldest.ts);
+    const spanMin = spanMs / 60000;
+    const dB = Math.max(0, curB - oldest.battles);
+    const dW = Math.max(0, curW - oldest.wins);
+    if (spanMs < 20000) return { bpm: null, wpm: null, spanMin, deltaBattles: dB, deltaWins: dW, text: '采样中（不足20秒）' };
+    const bpm = +(dB / spanMin).toFixed(1);
+    const wpm = +(dW / spanMin).toFixed(1);
+    const text = dB === 0 && spanMin >= 1.5
+      ? `0 战/分（近 ${spanMin.toFixed(1)} 分钟无战斗推进！）`
+      : `${bpm} 战/分 · ${wpm} 胜/分（采样 ${spanMin.toFixed(1)} 分，+${dB}战/+${dW}胜）`;
+    return { bpm, wpm, spanMin: +spanMin.toFixed(1), deltaBattles: dB, deltaWins: dW, text };
+  }
+  function tbFilterLogs(list = state.tbLogs, filter = state.tbLogFilter) {
+    const arr = (list || []).filter(Boolean);
+    if (!filter || filter === 'all') return arr;
+    if (filter === 'warn') return arr.filter(x => typeof x === 'object' && (x.lvl === 'warn' || x.lvl === 'err'));
+    if (filter === 'daily') return arr.filter(x => typeof x === 'object' && (x.cat === 'daily' || x.cat === 'farm' || x.cat === 'sched'));
+    return arr.filter(x => typeof x === 'object' && x.cat === filter);
+  }
+  function tbFormatHumanLogs(filter = state.tbLogFilter, limit = 100) {
+    const rows = tbFilterLogs(state.tbLogs, filter).slice(0, limit);
+    if (!rows.length) return '（当前筛选下暂无运行日志）';
+    return rows.map(r => tbLogText(r, false)).join('\n');
+  }
+  function tbBuildAiDiagnosticReport(save = readSave(), now = Date.now()) {
+    const adv = save?.adv || {};
+    const dt = new Date(now);
+    const pad = n => String(n).padStart(2, '0');
+    const localIso = `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${tbNowTime(dt)}`;
+    let parisStr = parisDayStr(now);
+    try {
+      const pf = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Europe/Paris', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      parisStr = pf.format(dt);
+    } catch {}
+    const bUrl = (typeof bundleUrl === 'function' ? bundleUrl() : '') || '';
+    const bundleFile = bUrl ? bUrl.split('/').pop() : '未知';
+    let activeScreen = '未知';
+    try {
+      const scr = document.querySelector('.screen.active, [id^="screen-"].active');
+      activeScreen = scr?.id || '未检测到active页';
+    } catch {}
+    const vp = (typeof window !== 'undefined' && window.innerWidth) ? `${window.innerWidth}×${window.innerHeight}` : 'headless';
+    const pace = tbBattlePaceSummary(save, now);
+
+    // 1. 当前游戏模式与战斗状态
+    let modeText = `普通章节 · ${chapLabelAt(adv.chapter ?? 0)}`;
+    if (adv.league) {
+      const lt = +(adv.league.tries || 1);
+      modeText = `精英联盟 · ${capText(adv.league.reg)}联盟 精英${ELITE_ROMAN[adv.league.tier] || adv.league.tier}（游戏内第 ${lt} 次尝试 / 已败 ${Math.max(0, lt - 1)} 次）`;
+    } else if (adv.zone?.elite) {
+      const zt = +(adv.zone.tries || 1);
+      modeText = `精英传说 · ${displayName(adv.zone.id)} 精英${ELITE_ROMAN[adv.zone.elite] || adv.zone.elite}（游戏内第 ${zt} 次尝试 / 已败 ${Math.max(0, zt - 1)} 次${adv.zone.won ? ' · 已胜待收尾' : ''}）`;
+    } else if (adv.zone?.mch) {
+      modeText = `天气超级团战 · ${displayItem(adv.zone.mch)}（tries=${adv.zone.tries || 1}）`;
+    } else if (adv.zone) {
+      modeText = `传说洞窟 · ${displayName(adv.zone.id)}`;
+    } else if (adv.tower) {
+      modeText = `${adv.tower.kind === 'candy' ? '糖果工厂' : '对战塔'} · 第 ${adv.tower.floor || 1} 层`;
+    } else if (adv.event) {
+      modeText = `活动/团战 · ${adv.event.raid ? '每日团体战' : (adv.event.id || 'event')}`;
+    }
+    const btl = adv.battle;
+    let btlText = '无进行中战斗';
+    if (btl) {
+      const foes = (btl.enemies || []).map(e => {
+        const hpStr = e?.hp != null && e?.maxHp ? `${Math.round(e.hp / Math.max(1, e.maxHp) * 100)}%` : (e?.hp ?? '?');
+        return `${displayName(e?.id)} Lv.${e?.level || '?'}(HP:${hpStr})`;
+      });
+      btlText = `类型=${btl.kind || '?'} | 敌人=[${foes.join(', ')}]`;
+    }
+    const byUid = new Map((save?.mons || []).map(m => [String(m.uid), m]));
+    const activeTeamUids = (adv.league?.team?.length ? adv.league.team : (save?.road?.length ? save.road : (save?.team || []))).slice(0, 6);
+    const teamText = activeTeamUids.map(u => {
+      const m = byUid.get(String(u));
+      if (!m) return String(u);
+      return `${displayName(m.id)} Lv.${m.level || 1}${m.rank ? ' R' + m.rank : ''}${m.shiny ? '★' : ''}`;
+    }).join(' / ') || '无';
+    let modalText = '无';
+    try {
+      const mods = [];
+      if (document.querySelector('#evt-pick.open')) mods.push('#evt-pick(选人框)');
+      if (document.querySelector('#modal-root > *')) mods.push('#modal-root(弹窗)');
+      if (document.querySelector('.bb-recap')) mods.push('.bb-recap(方块结算)');
+      if (document.querySelector('.wish-fly')) mods.push('.wish-fly(基拉祈许愿)');
+      if (mods.length) modalText = mods.join(', ');
+    } catch {}
+
+    // 2. 自动化状态
+    const actEl = state.tbEliteActive;
+    const actElFails = actEl ? tbEliteCurFails(save, actEl) : 0;
+    const maxF = Math.max(0, +state.tbEliteMaxFails || 0);
+    const elActStr = actEl
+      ? `${tbEliteTargetLabel(save, actEl.key)} (已败 ${actElFails}/${maxF || '∞'} · 已耗 ${Math.round((now - (actEl.enteredAt || now)) / 1000)}s)`
+      : '无';
+    const coolList = Object.entries(state.tbEliteSkipUntil || {})
+      .filter(([, until]) => until > now)
+      .map(([k, until]) => `${tbEliteTargetLabel(save, k)}(剩${Math.ceil((until - now) / 60000)}分)`);
+    const ugSlots = (save?.under?.slots || []).length;
+    const ugKOk = state.data ? underKModeAvailable(save, state.data) : false;
+    const blocQ = state.data ? tbBlocQuota(save, now) : { done: 0, perDay: 2 };
+    const candyQ = state.data ? tbCandyQuota(save, now) : { done: 0, perDay: 2 };
+    const raidSt = state.data ? tbDailyRaidStatus(save, now) : { done: false, drawn: false };
+
+    const recentLogs = (state.tbLogs || []).slice(0, 60).map(r => '- ' + tbLogText(r, true));
+    const errLogs = (logs || []).filter(x => x && (x.level === 'error' || x.level === 'warn')).slice(-12)
+      .map(x => `- [${x.at}] [${x.level.toUpperCase()}] ${x.action}${x.detail !== undefined ? ' | ' + (typeof x.detail === 'string' ? x.detail : JSON.stringify(x.detail)) : ''}`);
+
+    return [
+      '# Poke\'Catch 助手诊断包',
+      `- **脚本版本**: v${SCRIPT_VER} | **游戏包**: ${bundleFile}`,
+      `- **时间**: 本地 ${localIso} | 巴黎 ${parisStr} | **页面**: ${activeScreen} | **视口**: ${vp}`,
+      `- **战斗速率**: ${pace.text} | **累计**: ${save?.stats?.battles || 0} 战 / ${save?.stats?.wins || 0} 胜`,
+      '',
+      '## 1. 当前游戏状态',
+      `- **所在模式**: ${modeText}`,
+      `- **章节与节点**: Ch${adv.chapter ?? '?'} · 节点 ${adv.node ?? '-'}/${(adv.nodes || []).length} · 速度 ${adv.speed || 1}x · 暂停=${adv.paused ? '是' : '否'} · 循环章=[${(adv.loops || []).join(',')}]`,
+      `- **当前战斗**: ${btlText}`,
+      `- **当前出战队伍(${activeTeamUids.length})**: ${teamText}`,
+      `- **页面弹窗/遮罩**: ${modalText}`,
+      '',
+      '## 2. 自动化与调度状态',
+      `- **忙锁与异常**: tbLock=${state.tbLock || '空闲'} | busy=${state.busy ? '是' : '否'} | errors=${(state.errors || []).length}${state.errors?.length ? '(' + state.errors.join('; ') + ')' : ''} | 自动休眠=${tbSafeIsBreaking(now) ? '休眠中(剩' + mmss(state.tbSafeBreakUntil - now) + ')' : '否'}`,
+      `- **总控调度**: ${state.tbSchedRunning ? '运行中' : '关闭'} (当前=${TB_SCHED_META[state.tbSchedCur]?.name || state.tbSchedCur || '待机'} | 抢占=${state.tbSchedPreempt ? '开' : '关'} | 兜底=Ch${state.tbSchedHomeCh})`,
+      `- **精英接力**: ${state.tbEliteRunning ? '独立运行中' : (state.tbSchedRunning && state.tbSchedCur === 'elite' ? '总控驱动中' : '待机')} | 失败换关=${maxF ? maxF + '次' : '不限'} | 冷却=${state.tbEliteSkipCoolMin || 60}分 | 当前=${elActStr}`,
+      `  - 队列(${state.tbEliteQueue.length}): ${state.tbEliteQueue.slice(0, 12).map(k => tbEliteTargetLabel(save, k)).join(' → ') || '空'}${state.tbEliteQueue.length > 12 ? ' …' : ''}`,
+      `  - 跳过冷却(${coolList.length}): ${coolList.join('、') || '无'}`,
+      `- **刷级托管**: ${state.tbFarmRunning ? '运行中' : '关闭'} (模式=${state.tbFarmMode} · Ch${state.tbFarmCh}) | **日常**: 方块 ${blocQ.done}/${blocQ.perDay} · 糖果 ${candyQ.done}/${candyQ.perDay} · 团战=${raidSt.done ? '已完成' : (raidSt.drawn ? '待打' : '未抽签')}`,
+      `- **地下通道**: 自动收派=${state.tbAutoUnder ? '开' : '关'} | K值模式=${ugKOk ? '本地确定性' : '蒙特卡洛'} (服务端盐=${state.ugServerSeedDetected ? '已检出' : '未检出'}) | 进行中槽位=${ugSlots}`,
+      `- **超级石与巡逻**: 天气团战=${state.tbMegaRaidAuto ? '开' : '关'} | 野生接力=${state.tbMegaStoneRunning ? '开' : '关'}(队${state.tbMegaStoneQueue.length}颗, 策略=${state.tbMegaStopMode}) | 游走=${state.tbRoamAuto ? '开' : '关'} | 传说队=${state.tbLegRunning ? '开' : '关'}(${state.tbLegQueue.length})`,
+      `- **拟人节流**: 拟人=${state.tbSafeHuman ? '开' : '关'}(上限${state.tbSafeMaxHr}/h) | 连续工作 ${Math.round((state.tbSafeWorkMs || 0) / 60000)}/${state.tbSafeWorkMin}分`,
+      '',
+      `## 3. 最近运行日志（最新在前，共 ${recentLogs.length}/${(state.tbLogs || []).length} 条）`,
+      ...(recentLogs.length ? recentLogs : ['- （暂无运行日志）']),
+      '',
+      `## 4. 内部告警与报错（最近 ${errLogs.length} 条）`,
+      ...(errLogs.length ? errLogs : ['- 无'])
+    ].join('\n');
   }
   const tbIsCaught = (save, id) => {
     const n = +id;
@@ -16947,13 +17188,23 @@
     }
     return state.tbEliteMines;
   }
+  function tbEliteCurFails(save, act) {
+    if (!save?.adv || !act) return 0;
+    const gameTries = act.kind === 'Z'
+      ? (save.adv.zone && +save.adv.zone.id === +act.id && +(save.adv.zone.elite || 0) >= act.wantTier ? Math.max(1, +(save.adv.zone.tries || 1)) : 1)
+      : (save.adv.league && save.adv.league.reg === act.id && +(save.adv.league.tier || 0) >= act.wantTier ? Math.max(1, +(save.adv.league.tries || 1)) : 1);
+    return (act.baseFails || 0) + Math.max(0, gameTries - 1);
+  }
   function tbUpdateTabTitle(save) {
     try {
       const base = state.tbOrigTitle || "Poke'Catch";
-      if (state.tbEliteRunning && state.tbEliteActive) {
+      if ((state.tbEliteRunning || (state.tbSchedRunning && state.tbSchedCur === 'elite')) && state.tbEliteActive) {
         const a = state.tbEliteActive;
         const name = a.kind === 'Z' ? displayName(a.id) : (capText(a.id) + '联盟');
-        document.title = '[精英 ' + name + (ELITE_ROMAN[a.wantTier] || a.wantTier) + ' #' + (a.tries || 1) + '] ' + base;
+        const curF = tbEliteCurFails(save, a);
+        const maxF = Math.max(0, +state.tbEliteMaxFails || 0);
+        const prog = maxF > 0 ? (' 败' + curF + '/' + maxF) : (curF > 0 ? (' 败' + curF) : (' #' + (a.tries || 1)));
+        document.title = '[精英 ' + name + (ELITE_ROMAN[a.wantTier] || a.wantTier) + prog + '] ' + base;
       } else if (state.tbDailyActive) {
         const lbl = state.tbDailyActive.kind === 'bloc' ? '方块Boss' : (state.tbDailyActive.kind === 'candy' ? '糖果工厂' : ('每日团战·' + capText(state.tbDailyActive.reg || '')));
         document.title = '[日常 ' + lbl + '] ' + base;
@@ -17119,11 +17370,20 @@
           tbAddLog('⚠️ 点击挑战「' + label + '」后未成功进入，15s 后重试');
           return;
         }
-        const prevTries = state.tbEliteActive?.key === key ? (state.tbEliteActive.tries || 0) : 0;
-        state.tbEliteActive = { ...item, wantTier, enteredAt: Date.now(), tries: prevTries + 1 };
+        const sameAct = state.tbEliteActive?.key === key;
+        const prevTries = sameAct ? (state.tbEliteActive.tries || 0) : 0;
+        const prevFails = sameAct ? (state.tbEliteActive.fails || 0) : 0;
+        const nowIn = Date.now();
+        state.tbEliteActive = {
+          ...item, wantTier, enteredAt: sameAct ? (state.tbEliteActive.enteredAt || nowIn) : nowIn,
+          lastAttemptAt: nowIn, tries: prevTries + 1,
+          baseFails: prevFails, fails: prevFails, lastSeenFails: prevFails
+        };
         state.tbEliteOutSince = 0;
         delete state.tbEliteSkipUntil[key];
-        tbAddLog('⚔️ 已进入 ' + label + (prevTries ? '（被踢后自动重进第 ' + (prevTries + 1) + ' 次）' : ''));
+        tbAddLog('⚔️ 已进入 ' + label + (prevTries ? '（被踢后自动重进第 ' + (prevTries + 1) + ' 次）' : ''), {
+          cat: 'elite', lvl: 'info', ctx: { key, tier: wantTier, tries: prevTries + 1 }
+        });
         entered = true;
       }, 32000);
       return entered;
@@ -17131,8 +17391,34 @@
       state.tbEliteBusy = false;
     }
   }
-  function tbTickEliteQueue(save, now, force = false) {
+  function tbTickEliteQueue(save, now, force = false, opts = null) {
     if ((!state.tbEliteRunning && !force) || state.tbEliteBusy) return false;
+    const dryRun = !!opts?.dryRun;
+    // 0. 若刷新页面后正在打队列内的某一精英关，自动无缝接管其失败计数，不重复重进
+    if (!state.tbEliteActive) {
+      const curInQ = state.tbEliteQueue.find(k => {
+        if ((state.tbEliteSkipUntil?.[k] || 0) > now) return false;
+        const it = tbParseEliteKey(k);
+        if (!it) return false;
+        const wt = tbEliteCleared(save, it) + 1;
+        if (wt > 5) return false;
+        return it.kind === 'Z'
+          ? (save.adv?.zone && +save.adv.zone.id === +it.id && +(save.adv.zone.elite || 0) >= wt)
+          : (save.adv?.league && save.adv.league.reg === it.id && +(save.adv.league.tier || 0) >= wt);
+      });
+      if (curInQ) {
+        const it = tbParseEliteKey(curInQ);
+        const wt = tbEliteCleared(save, it) + 1;
+        const initFails = tbEliteCurFails(save, { ...it, wantTier: wt, baseFails: 0 });
+        state.tbEliteActive = {
+          ...it, wantTier: wt, enteredAt: now, lastAttemptAt: now,
+          tries: 1, baseFails: 0, fails: initFails, lastSeenFails: initFails
+        };
+        tbAddLog('🔗 已接管进行中的「' + tbEliteTargetLabel(save, curInQ) + '」' + (initFails > 0 ? '（本局已败 ' + initFails + ' 次）' : ''), {
+          cat: 'elite', lvl: 'info', ctx: { key: curInQ, tier: wt, fails: initFails }
+        });
+      }
+    }
     // 1. 检测当前目标是否已首通拿宝石（兼容 zone.won 胜利横幅期立即推进！）
     if (state.tbEliteActive) {
       const act = state.tbEliteActive;
@@ -17140,7 +17426,10 @@
       const zoneWon = act.kind === 'Z' && !!(save.adv?.zone && +save.adv.zone.id === act.id && save.adv.zone.won);
       if (curTier >= act.wantTier || zoneWon) {
         tbPlayBeep();
-        tbAddLog('🏆 首通达成：' + (act.kind === 'Z' ? displayName(act.id) : (capText(act.id) + '联盟')) + ' 精英' + (ELITE_ROMAN[act.wantTier] || act.wantTier) + '（已拿传说宝石！）');
+        const usedSec = Math.max(1, Math.round((now - (act.enteredAt || now)) / 1000));
+        tbAddLog('🏆 首通达成：' + (act.kind === 'Z' ? displayName(act.id) : (capText(act.id) + '联盟')) + ' 精英' + (ELITE_ROMAN[act.wantTier] || act.wantTier) + '（已拿传说宝石！耗时 ' + usedSec + 's · 败 ' + (act.fails || 0) + ' 次）', {
+          cat: 'elite', lvl: 'ok', ctx: { key: act.key, tier: act.wantTier, fails: act.fails || 0, sec: usedSec }
+        });
         state.tbEliteQueue = state.tbEliteQueue.filter(k => k !== act.key);
         tbSaveEliteQueue();
         state.tbEliteActive = null;
@@ -17159,28 +17448,74 @@
       state.tbEliteRunning = false;
       state.tbEliteActive = null;
       tbPlayBeep();
-      tbAddLog('🎉 精英首通接力队列已全部打完！');
+      tbAddLog('🎉 精英首通接力队列已全部打完！', { cat: 'elite', lvl: 'ok' });
       refreshUi();
       return true;
     }
-    // 2. 若已在目标精英战斗中，清零掉线计时
+    // 2. 若已在目标精英战斗中：同步真实失败次数，达上限则自动跳过并换下一关
     if (state.tbEliteActive) {
       const act = state.tbEliteActive;
       const inTarget = act.kind === 'Z'
         ? (save.adv?.zone && +save.adv.zone.id === act.id && +(save.adv.zone.elite || 0) >= act.wantTier)
         : (save.adv?.league && save.adv.league.reg === act.id && +(save.adv.league.tier || 0) >= act.wantTier);
-      if (inTarget) { state.tbEliteOutSince = 0; return true; }
+      if (inTarget) {
+        state.tbEliteOutSince = 0;
+        const curFails = tbEliteCurFails(save, act);
+        act.fails = curFails;
+        const maxFails = Math.max(0, +state.tbEliteMaxFails || 0);
+        const stepSec = Math.max(1, Math.round((now - (act.lastAttemptAt || act.enteredAt || now)) / 1000));
+        if (maxFails > 0 && curFails >= maxFails) {
+          const actLbl = tbEliteTargetLabel(save, act.key);
+          const coolMin = Math.max(5, +state.tbEliteSkipCoolMin || 60);
+          state.tbEliteSkipUntil[act.key] = now + coolMin * 60000;
+          state.tbEliteQueue = [...state.tbEliteQueue.filter(k => k !== act.key), act.key];
+          tbSaveEliteQueue();
+          state.tbEliteActive = null;
+          state.tbEliteOutSince = 0;
+          const nextKey = state.tbEliteQueue.find(k => k !== act.key && (state.tbEliteSkipUntil?.[k] || 0) <= now);
+          if (nextKey) {
+            tbAddLog('⏭️ 「' + actLbl + '」已连续失败 ' + curFails + '/' + maxFails + ' 次（末轮 ' + stepSec + 's），跳过(' + coolMin + '分冷却)并顺延队尾，换打：' + tbEliteTargetLabel(save, nextKey), {
+              cat: 'elite', lvl: 'warn', ctx: { key: act.key, fails: curFails, limit: maxFails, coolMin, sec: stepSec, next: nextKey }
+            });
+            if (!dryRun) tbEnterEliteTarget(nextKey).catch(() => { state.tbEliteBusy = false; });
+          } else {
+            tbAddLog('⏭️ 「' + actLbl + '」已连续失败 ' + curFails + '/' + maxFails + ' 次，队列暂无其他可打目标，退出精英回常规挂机（' + coolMin + '分后重试）', {
+              cat: 'elite', lvl: 'warn', ctx: { key: act.key, fails: curFails, limit: maxFails, coolMin, sec: stepSec, next: null }
+            });
+            if (!dryRun) {
+              const backCh = state.tbSchedHomeCh >= 0
+                ? Math.min(state.tbSchedHomeCh, save.adv?.unlocked ?? state.tbSchedHomeCh)
+                : (save.adv?.league?.back ?? save.adv?.zone?.back ?? save.adv?.chapter ?? 101);
+              state.tbEliteBusy = true;
+              tbEnterChapterSafe(backCh).finally(() => { state.tbEliteBusy = false; refreshUi(); });
+            }
+          }
+          tbUpdateTabTitle(save);
+          refreshUi();
+          return true;
+        }
+        if (curFails > (act.lastSeenFails || 0)) {
+          act.lastSeenFails = curFails;
+          act.lastAttemptAt = now;
+          tbAddLog('💥 「' + tbEliteTargetLabel(save, act.key) + '」第 ' + curFails + (maxFails > 0 ? '/' + maxFails : '') + ' 次挑战失败（本轮耗时 ' + stepSec + 's）', {
+            cat: 'elite', lvl: 'warn', ctx: { key: act.key, tier: act.wantTier, fails: curFails, limit: maxFails, sec: stepSec }
+          });
+          tbUpdateTabTitle(save);
+          refreshUi();
+        }
+        return true;
+      }
       // 被踢出或异常切回普通章超过 8s，自动重进防空转！
       if (!state.tbEliteOutSince) { state.tbEliteOutSince = now; return true; }
       if (now - state.tbEliteOutSince < 8000) return true;
       state.tbEliteOutSince = 0;
-      tbEnterEliteTarget(act.key).catch(() => { state.tbEliteBusy = false; });
+      if (!dryRun) tbEnterEliteTarget(act.key).catch(() => { state.tbEliteBusy = false; });
       return true;
     }
     // 3. 启动队首可进目标
     const nextKey = state.tbEliteQueue.find(k => (state.tbEliteSkipUntil?.[k] || 0) <= now);
     if (!nextKey) return true;
-    tbEnterEliteTarget(nextKey).catch(() => { state.tbEliteBusy = false; });
+    if (!dryRun) tbEnterEliteTarget(nextKey).catch(() => { state.tbEliteBusy = false; });
     return true;
   }
 
@@ -18529,9 +18864,16 @@
       const active = !!(save.adv?.league || save.adv?.zone?.elite || save.adv?.zone?.chroma);
       const validQ = state.tbEliteQueue.filter(k => { const it = tbParseEliteKey(k); return it && tbEliteCleared(save, it) < 5; });
       const nextK = validQ.find(k => (state.tbEliteSkipUntil?.[k] || 0) <= now);
-      if (active) return { ok: true, active: true, uninterruptible: true, badge: '🟢 攻坚中（不可中途打断）' };
+      if (active) {
+        const curF = state.tbEliteActive ? tbEliteCurFails(save, state.tbEliteActive)
+          : Math.max(0, +(save.adv?.league?.tries || save.adv?.zone?.tries || 1) - 1);
+        const maxF = Math.max(0, +state.tbEliteMaxFails || 0);
+        const fTag = maxF > 0 ? ` · 败${curF}/${maxF}` : (curF > 0 ? ` · 败${curF}` : '');
+        const actNm = state.tbEliteActive ? tbEliteTargetLabel(save, state.tbEliteActive.key) : '';
+        return { ok: true, active: true, uninterruptible: true, badge: '🟢 攻坚中' + (actNm ? '：' + actNm : '') + fTag };
+      }
       if (nextK) return { ok: true, active: false, uninterruptible: false, badge: '🟢 排队中：' + tbEliteTargetLabel(save, nextK) + ' (' + validQ.length + '关)' };
-      return { ok: false, active: false, uninterruptible: false, badge: validQ.length ? '🟡 冷却重试中' : '⚪ 队列为空（点⚙配置）' };
+      return { ok: false, active: false, uninterruptible: false, badge: validQ.length ? '🟡 全队失败冷却中（自动让路）' : '⚪ 队列为空（点⚙配置）' };
     }
     if (id === 'legend') {
       const curZ = save.adv?.zone;
@@ -18842,6 +19184,7 @@
     if (!save) return;
 
     try { tbJournalTick(save, now); } catch {}
+    try { tbRecordBattlePace(save, now); } catch {}
     tbUpdateTabTitle(save);
     try { tbCheckUnderShop(save); } catch {}
 
@@ -19599,8 +19942,20 @@
       }
     }
     const elOpts = elChoices.map(c => '<option value="' + esc(c.key) + '">' + esc(c.label) + '</option>').join('');
+    const elMaxF = Math.max(0, +state.tbEliteMaxFails || 0);
+    const elActFails = state.tbEliteActive ? tbEliteCurFails(save, state.tbEliteActive) : 0;
+    const elCooledCnt = state.tbEliteQueue.filter(k => (state.tbEliteSkipUntil?.[k] || 0) > nowMs).length;
     const elQHtml = state.tbEliteQueue.length
-      ? state.tbEliteQueue.map((k, i) => '<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid ' + (state.tbEliteActive?.key === k ? '#facc15' : 'var(--line)') + ';border-radius:4px;font-size:12px">' + (i + 1) + '. ' + esc(tbEliteTargetLabel(save, k)) + ' <a href="#" data-tb-eldel="' + esc(k) + '" style="color:#f87171;text-decoration:none">×</a></span>').join(' ')
+      ? state.tbEliteQueue.map((k, i) => {
+          const isAct = state.tbEliteActive?.key === k;
+          const coolUntil = state.tbEliteSkipUntil?.[k] || 0;
+          const coolMinLeft = coolUntil > nowMs ? Math.ceil((coolUntil - nowMs) / 60000) : 0;
+          const badge = isAct
+            ? ` <b style="color:#fde047;font-size:10.5px">败${elActFails}${elMaxF > 0 ? '/' + elMaxF : ''}</b>`
+            : (coolMinLeft > 0 ? ` <span style="color:#94a3b8;font-size:10.5px">⏳${coolMinLeft}分</span>` : '');
+          const bdr = isAct ? '#facc15' : (coolMinLeft > 0 ? 'rgba(148,163,184,.3)' : 'var(--line)');
+          return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid ${bdr};border-radius:4px;font-size:12px;${coolMinLeft > 0 && !isAct ? 'opacity:.68' : ''}">${i + 1}. ${esc(tbEliteTargetLabel(save, k))}${badge} <a href="#" data-tb-eldel="${esc(k)}" style="color:#f87171;text-decoration:none">×</a></span>`;
+        }).join(' ')
       : '<span class="pcopt-mut">队列为空（可点右侧一键导入 R5 推荐单）</span>';
     // 练级替补候选下拉
     const trainCands = (save.mons || [])
@@ -19621,9 +19976,21 @@
     const addOpts = missingZones.slice(0, 40).map(z => '<option value="' + z.id + '">' + esc(capText(z.region)) + ' · ' + esc(displayName(z.id)) + '</option>').join('');
     const lastOptLine = state.tbLegLastOpt
       ? '<div class="pcopt-mut" style="margin-top:4px">最新推荐（' + esc(state.tbLegLastOpt.name) + '）：<b>' + esc(state.tbLegLastOpt.team.join(' / ')) + '</b> · 胜率 ' + Math.round(state.tbLegLastOpt.win * 100) + '%</div>' : '';
-    const logHtml = state.tbLogs.length
-      ? state.tbLogs.slice(0, 16).map(l => '<div style="font-size:11.5px;line-height:1.5;opacity:.88;border-bottom:1px dashed rgba(148,163,184,.14);padding:1px 0">' + esc(l) + '</div>').join('')
-      : '<div class="pcopt-mut" style="font-size:12px">暂无操作日志（看门狗运行中）</div>';
+    const logFiltered = tbFilterLogs(state.tbLogs, state.tbLogFilter);
+    const logHtml = logFiltered.length
+      ? logFiltered.slice(0, 60).map(l => {
+          if (typeof l === 'string') return `<div class="pcopt-log-row"><span class="pcopt-log-msg">${esc(l)}</span></div>`;
+          const cm = TB_LOG_CATS[l.cat] || TB_LOG_CATS.sys;
+          const lm = TB_LOG_LVLS[l.lvl] || TB_LOG_LVLS.info;
+          const tip = l.ctx ? JSON.stringify(l.ctx) : '';
+          const rep = l.n > 1 ? `<span class="pcopt-log-n" title="最近一次 ${esc(l.lastT || l.t)}">×${l.n}</span>` : '';
+          return `<div class="pcopt-log-row" style="border-left-color:${lm.border}"${tip ? ` title="${esc(tip)}"` : ''}>
+            <span class="pcopt-log-t">${esc(l.t || '')}</span>
+            <span class="pcopt-log-cat" style="color:${cm.color};background:${cm.bg}">${esc(cm.label)}</span>
+            <span class="pcopt-log-msg" style="color:${lm.color}">${esc(l.msg)}${rep}</span>
+          </div>`;
+        }).join('')
+      : '<div class="pcopt-mut" style="font-size:11.5px;padding:4px 2px">当前筛选下暂无日志（看门狗运行中）</div>';
     const lockTag = state.tbLock ? ' <span style="color:#38bdf8">[忙:' + esc(state.tbLock) + ']</span>' : (state.busy ? ' <span style="color:#facc15">[计算中]</span>' : '');
     const allMegaRows = hasData && state.data.megaStones ? megaStoneSources(state.data, save) : [];
     const wildSpotRows = allMegaRows.filter(r => (r.wild || r.spot) && !tbMegaStoneDone(save, r.key, state.tbMegaStopMode));
@@ -20051,9 +20418,9 @@
       const activeRoamCnt = liveRoamList.filter(r => r.until > nowMs).length;
       tabContent = `
         <div class="pcopt-tb-card" style="border-color:${state.tbEliteRunning ? '#22c55e' : 'var(--line)'}">
-          <div class="pcopt-tb-h" title="首通拿宝石自动切下关，被踢 8s 自动重进">
+          <div class="pcopt-tb-h" title="首通拿宝石自动切下关，被踢 8s 自动重进；连续失败达上限自动记冷却换下一关">
             <span>⚔️ 精英首通接力 (${state.tbEliteQueue.length})</span>
-            <span class="pcopt-tag ${state.tbEliteRunning ? 'ok' : ''}">${state.tbEliteRunning ? '▶ 接力中' : '待机'}</span>
+            <span class="pcopt-tag ${state.tbEliteRunning ? 'ok' : ''}">${state.tbEliteRunning ? ('▶ 接力中' + (state.tbEliteActive && elMaxF > 0 ? ' · 败' + elActFails + '/' + elMaxF : '')) : '待机'}</span>
           </div>
           <div class="pcopt-farm-acts">
             <button class="btn small" data-tb="eltoggle">${state.tbEliteRunning ? '⏹ 停止' : '▶ 启动'}</button>
@@ -20061,6 +20428,19 @@
             <button class="btn small ghost" data-tb="el-r5" title="用焰白 R3→R5 省宝石路线覆盖队列">🔥 R5路线</button>
             <select data-tb="elsel" style="flex:1 1 130px;max-width:210px">${elOpts || '<option value="">无未满5阶目标</option>'}</select>
             <button class="btn small ghost" data-tb="eladd">+ 入队</button>
+          </div>
+          <div class="pcopt-tb-opts" style="gap:6px 10px;align-items:center">
+            <label title="单关连续战败达到上限后自动跳过、记入冷却并顺延队尾，立刻切下一关继续打">失败换关：
+              <select data-tb="el-maxfails" style="padding:1px 4px;font-size:11.5px">
+                ${[[0, '不限'], [3, '3次'], [5, '5次'], [10, '10次(推荐)'], [15, '15次'], [20, '20次'], [30, '30次']].map(([v, t]) => `<option value="${v}"${elMaxF === v ? ' selected' : ''}>${t}</option>`).join('')}
+              </select>
+            </label>
+            <label title="失败达上限跳过后的冷却时长（期间跳过该关，其他关打完前不重复撞墙）">跳过冷却：
+              <select data-tb="el-skipcool" style="padding:1px 4px;font-size:11.5px">
+                ${[[15, '15分'], [30, '30分'], [60, '60分(推荐)'], [180, '3小时']].map(([v, t]) => `<option value="${v}"${(state.tbEliteSkipCoolMin || 60) === v ? ' selected' : ''}>${t}</option>`).join('')}
+              </select>
+            </label>
+            ${elCooledCnt ? `<button type="button" class="btn small ghost" data-tb="el-reset-cool" style="padding:1px 6px;font-size:11px">↺ 清除冷却(${elCooledCnt})</button>` : ''}
           </div>
           ${state.tbEliteQueue.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap">${elQHtml}</div>` : '<div class="pcopt-mut" style="font-size:11px">队列为空（可用下方矿脉雷达一键覆盖入队）</div>'}
         </div>
@@ -20135,7 +20515,13 @@
           ${missing ? `<button class="btn small ghost" data-act="retry" ${retryBusy || state.busy ? 'disabled' : ''}>${retryBusy || state.busy ? '重试中…' : '重试加载'}</button>` : ''}
           <span class="pcopt-mut" style="font-size:11px">${esc(state.retryNote || ('已试 ' + loadTry.data.tries + '/' + LOAD_TRY_MAX + ' 次'))}</span>
         </div>` : '';
-      const lastLogOne = state.tbLogs[0] ? state.tbLogs[0].slice(0, 38) : '看门狗运行中';
+      const lastLogObj = state.tbLogs[0];
+      const lastLogOne = lastLogObj
+        ? (typeof lastLogObj === 'string' ? lastLogObj : `[${TB_LOG_CATS[lastLogObj.cat]?.label || '系统'}] ${lastLogObj.msg}`).slice(0, 40)
+        : '看门狗运行中';
+      const paceSum = tbBattlePaceSummary(save, nowMs);
+      const logFlt = state.tbLogFilter || 'all';
+      const logFltBtn = (k, lbl) => `<button type="button" class="btn small ${logFlt === k ? '' : 'ghost'}" data-log-flt="${k}" style="padding:1px 6px;font-size:11px">${lbl}</button>`;
       const jrAll = state.tbJournal || [];
       const todayKey = parisDayStr(nowMs);
       const jrDay = jrAll.filter(r => r && r.day === todayKey);
@@ -20175,13 +20561,14 @@
             <button class="btn small ghost" data-tb="unlock" title="清空全部忙锁恢复自动化">🛡️ 强制解锁</button>
           </div>
           <div class="pcopt-farm-acts">
-            <button class="btn small" data-tb="copy-snap">📋 复制快照</button>
+            <button class="btn small" data-tb="copy-ai-diag" title="一键复制结构化诊断包（版本+实时战况+队列+速率+结构化日志+内部报错），直接贴给 AI 即可排障">🤖 复制AI诊断包</button>
+            <button class="btn small ghost" data-tb="copy-snap">📋 复制Box快照</button>
             <button class="btn small ghost" data-tb="dl-snap">💾 导出JSON</button>
             <button class="btn small ghost" data-tb="wish-edit">💎 心愿(${esc((state.tbGemWish || []).map(tbGemLabel).join('/') || '默认')})</button>
             <button class="btn small ghost" data-tb="check-upd" ${state.tbUpdBusy ? 'disabled' : ''}>${state.tbUpdBusy ? '检查中…' : '🔄 查更新'}</button>
           </div>
           ${state.tbUpdStatus ? '<div class="pcopt-mut" style="font-size:11px">' + esc(state.tbUpdStatus) + '</div>' : ''}
-          <div class="pcopt-mut" style="font-size:11px">${hasData ? Object.keys(state.data.species).length + '物种·' + (state.legends?.zones.length ?? 0) + '区' : '未加载'} · 锁:${state.tbLock ? esc(state.tbLock) : (state.busy ? '计算中' : '空闲')}${state.tbNote ? ' · ' + esc(state.tbNote) : ''}</div>
+          <div class="pcopt-mut" style="font-size:11px">${hasData ? Object.keys(state.data.species).length + '物种·' + (state.legends?.zones.length ?? 0) + '区' : '未加载'} · 锁:${state.tbLock ? esc(state.tbLock) : (state.busy ? '计算中' : '空闲')} · 速率:${esc(paceSum.text)}${state.tbNote ? ' · ' + esc(state.tbNote) : ''}</div>
           ${retryRow}${errLine()}
         </div>
         <div class="pcopt-fold-stack">
@@ -20217,7 +20604,17 @@
               <span class="pcopt-fold-t">📜 运行日志 (${state.tbLogs.length})</span>
               <span class="pcopt-fold-m" style="max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(lastLogOne)}</span>
             </summary>
-            <div class="pcopt-fold-b" style="max-height:150px;overflow:auto;font-family:monospace">${logHtml}</div>
+            <div class="pcopt-fold-b">
+              <div class="pcopt-row" style="gap:4px;flex-wrap:wrap;align-items:center">
+                ${logFltBtn('all', '全部')}${logFltBtn('elite', '⚔精英')}${logFltBtn('under', '⛏地下')}${logFltBtn('mega', '💎超级石')}${logFltBtn('daily', '📅日常刷级')}${logFltBtn('warn', '⚠告警')}
+                <span style="margin-left:auto;display:inline-flex;gap:4px">
+                  <button type="button" class="btn small" data-tb="copy-ai-diag" style="padding:1px 6px;font-size:11px">🤖 复制AI包</button>
+                  <button type="button" class="btn small ghost" data-tb="copy-logs" style="padding:1px 6px;font-size:11px">📋 复制日志</button>
+                  <button type="button" class="btn small ghost" data-tb="clear-logs" style="padding:1px 6px;font-size:11px">清空</button>
+                </span>
+              </div>
+              <div class="pcopt-log-list">${logHtml}</div>
+            </div>
           </details>
           ${hasData ? `<details class="pcopt-fold" data-det="tb-dex-under"><summary><span class="pcopt-fold-t">⛏ 地下远征期望速查</span><span class="pcopt-fold-m">展开看各层与K值收益</span></summary><div class="pcopt-fold-b">${document.querySelector('details[data-det="tb-dex-under"]')?.open ? underExpHtml(save, nowMs) : '<div class="pcopt-mut" style="font-size:11px">展开后即时加载地下收益与 K 值至尊雷达…</div>'}</div></details>` : ''}
         </div>`;
@@ -20274,7 +20671,7 @@
       inLegNoRazz, state.tbAutoDismiss, state.tbAutoReturnAdv, state.tbIdleReturnSec, state.tbAutoUnder, state.tbAutoUnderOpt, state.tbAutoHatch, state.tbAutoBuddy, state.tbBuddyMode,
       state.tbDailyAuto, state.tbDailyBloc, state.tbDailyCandy, state.tbDailyRaid, state.tbDailyActive?.kind, blocQ.done, candyQ.done, raidSt.drawn, raidSt.done, raidSt.pity,
       state.tbAutoBerryRazz, state.tbAutoBerryPinap, state.tbAutoBerryLansat, state.tbAutoBerryStarf, state.tbAutoBerryRowap, state.tbAutoBerryPomeg, state.tbBerryMinStock,
-      (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key,
+      (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key, elActFails, elMaxF, state.tbEliteSkipCoolMin, elCooledCnt,
       state.tbEliteMinesBusy, state.tbEliteMinesProg, state.tbEliteMines?.at, state.tbEliteMinesFilter, state.tbEliteMinesType,
       state.tbAutoTrainSwap, state.tbTrainQueue.join(','),
       state.tbFarmRunning, state.tbFarmBusy, state.tbFarmMode, state.tbFarmCh, state.tbFarmCarry1, state.tbFarmCarry2,
@@ -20295,8 +20692,8 @@
       Math.floor((state.tbSafeWorkMs || 0) / 60000), safeBreaking ? Math.ceil((state.tbSafeBreakUntil - nowMs) / 10000) : 0,
       curTab === 'daily' ? huntPacing.state(nowMs).restartsLastHour : 0,
       dexPlan.totalMissing, dexPlan.items.slice(0, 18).map(x => x.id).join(','),
-      curTab === 'dex' ? [state.tbJournalFilter, (state.tbJournal || []).length, state.tbJournal?.[0]?.at || 0] : 0,
-      state.tbLogs[0] || '']);
+      curTab === 'dex' ? [state.tbJournalFilter, (state.tbJournal || []).length, state.tbJournal?.[0]?.at || 0, state.tbLogFilter, Math.floor(nowMs / 30000)] : 0,
+      state.tbLogs.length, state.tbLogs[0]?.ts || 0, state.tbLogs[0]?.n || 0]);
 
     const el = mountBlock(host, 'toolbox', sig, html, el => {
       el.querySelectorAll('[data-tbtab]').forEach(b => b.onclick = () => {
@@ -20675,6 +21072,22 @@
       if (cbNow) cbNow.onchange = () => { state.tbOnlyNow = cbNow.checked; state.tbDexCache = null; refreshUi(); };
       const bCopySnap = el.querySelector('[data-tb="copy-snap"]');
       if (bCopySnap) bCopySnap.onclick = () => tbCopyText(JSON.stringify(buildFullBoxSnapshot()), '已复制完整 Box/缺口快照');
+      el.querySelectorAll('[data-tb="copy-ai-diag"]').forEach(b => b.onclick = () => {
+        tbCopyText(tbBuildAiDiagnosticReport(readSave(), Date.now()), '🤖 已复制 AI 诊断包（直接粘贴发给 AI 即可排障）');
+      });
+      const bCopyLogs = el.querySelector('[data-tb="copy-logs"]');
+      if (bCopyLogs) bCopyLogs.onclick = () => tbCopyText(tbFormatHumanLogs(state.tbLogFilter, 120), '📋 已复制当前运行日志');
+      const bClearLogs = el.querySelector('[data-tb="clear-logs"]');
+      if (bClearLogs) bClearLogs.onclick = () => {
+        state.tbLogs = [];
+        state.tbNote = '';
+        tbSaveLogs();
+        refreshUi();
+      };
+      el.querySelectorAll('[data-log-flt]').forEach(b => b.onclick = () => {
+        state.tbLogFilter = b.dataset.logFlt || 'all';
+        refreshUi();
+      });
       const bDl = el.querySelector('[data-tb="dl-snap"]');
       if (bDl) bDl.onclick = () => tbDownloadJson(buildFullBoxSnapshot(), 'pokecatch-box-full.json');
       bindCb('red-gyara', 'tbRedGyaraAuto', 'pcopt-red-gyara', v => { if (v) tbAddLog('🔴 已开启愤怒之湖必闪红暴鲤龙自动挂机（抓到自动关循环回兜底章）'); });
@@ -20793,6 +21206,28 @@
         tbSaveEliteQueue();
         tbAddLog('🧹 已清空精英首通接力队列');
         tbUpdateTabTitle(readSave());
+        refreshUi();
+      };
+      const selElMaxF = el.querySelector('[data-tb="el-maxfails"]');
+      if (selElMaxF) selElMaxF.onchange = () => {
+        const v = +selElMaxF.value;
+        state.tbEliteMaxFails = [0, 3, 5, 10, 15, 20, 30].includes(v) ? v : 10;
+        try { localStorage.setItem('pcopt-elite-max-fails', String(state.tbEliteMaxFails)); } catch {}
+        tbAddLog(state.tbEliteMaxFails > 0 ? `⚙️ 精英失败换关上限已设为：连续失败 ${state.tbEliteMaxFails} 次自动换下一关` : '⚙️ 精英失败换关已设为：不限次数（死磕到底）', { cat: 'elite', lvl: 'info' });
+        refreshUi();
+      };
+      const selElCool = el.querySelector('[data-tb="el-skipcool"]');
+      if (selElCool) selElCool.onchange = () => {
+        const v = +selElCool.value;
+        state.tbEliteSkipCoolMin = [15, 30, 60, 180].includes(v) ? v : 60;
+        try { localStorage.setItem('pcopt-elite-skip-cool', String(state.tbEliteSkipCoolMin)); } catch {}
+        tbAddLog(`⚙️ 精英跳过冷却已设为：${state.tbEliteSkipCoolMin} 分钟`, { cat: 'elite', lvl: 'info' });
+        refreshUi();
+      };
+      const bElResetCool = el.querySelector('[data-tb="el-reset-cool"]');
+      if (bElResetCool) bElResetCool.onclick = () => {
+        state.tbEliteSkipUntil = {};
+        tbAddLog('↺ 已清除全部精英关失败跳过冷却，可立即重新挑战', { cat: 'elite', lvl: 'info' });
         refreshUi();
       };
       const bElR5 = el.querySelector('[data-tb="el-r5"]');
@@ -21095,7 +21530,8 @@
     buildFullBoxSnapshot, computeMissingDexPlan, tbGemReadable, tbGemLabel, tbCheckUnderShop, tbAutoEatBerries,
     tbTryDismissPopups, tbWithLock, tbBestUndergroundStart, tbPickUndergroundTeam, tbRunUndergroundPatrol, tbRunPensionHatch,
     tbRunAutoBuddy, tbPickBuddyTarget, tbRunTrainSwap, tbFarmTargetCh, tbFarmCandyPrice, tbPickFarmCarries, tbRareCandyPolicy, tbRareCandyStartLv, tbHighRankRareCandyTips, tbBuildFarmTeam, tbBuyBigCandies, tbStartFarmHub, tbStopFarmHub, tbResetFarmHub, tbReleaseFarmHub, tbRestoreFarmTeam, tbEnterEliteTarget, tbTickEliteQueue, tbEliteCleared, tbEliteTargetLabel,
-    tbEventTeamNeedsFill, tbLegendTeamNeedsFill, tbPickEliteLeagueTeam,
+    tbEventTeamNeedsFill, tbLegendTeamNeedsFill, tbPickEliteLeagueTeam, tbEliteCurFails,
+    tbAddLog, tbInferLogMeta, tbLogText, tbFilterLogs, tbFormatHumanLogs, tbRecordBattlePace, tbBattlePaceSummary, tbBuildAiDiagnosticReport,
     tbMegaStoneDone, tbEnterChapterSafe, tbEnterMegaRaid, tbTickMegaRaid, tbPickMegaStoneWork, tbTickMegaStoneQueue,
     tbBlocQuota, tbCandyQuota, tbDailyRaidStatus, tbOptimizeEventPicker, tbStartDailyBloc, tbStartDailyCandy, tbStartDailyRaid, tbTickDailyQueue,
     tbTickLegendQueue, tbSchedStatusOf, tbHandoffStop, tbTickScheduler, tbEnsureRedGyaradosRunning, tbTickRedGyarados, tbFinishRedGyarados,
