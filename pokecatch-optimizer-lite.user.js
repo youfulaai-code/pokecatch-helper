@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.48
-// @description  精简稳定全能版 v48：① 精英首通接力新增「连续失败 N 次自动跳过换下一关」（读取游戏底层 zone.tries / league.tries 精确计败，支持不限/3/5/10/15/20/30次上限与15分~3小时冷却，达上限自动记冷却、顺延队尾并立刻切下一关，全队冷却时自动退出精英回常规挂机，并在标签页标题与队列徽章实时显示失败计数与每轮耗时）；② 全面升级人类易读与 AI 友好诊断日志系统（120条本地持久化结构化日志、8大分类彩标、重复刷屏自动折叠×N、分类筛选、实时战斗速率监控，以及一键「🤖 复制AI诊断包」直接导出版本/实时战况/队列锁态/速率/结构化日志与内部报错）。
+// @version      1.20.9-lite.49
+// @description  精简稳定全能版 v49：① 根治「出货实录」产生记录后切换到「缺宠与诊断」页签时 hhmm(r.at) 传入数字时间戳触发 TypeError、导致整个「全能挂机与日常助手」面板及更新提示消失的隐蔽缺陷；② hhmm() 兼容数字与 Date、refreshUi 修正页面门控归属(mountChapter 归队页、mountFarmArena/mountPokeTimer 归冒险页)并为每个挂载块及工具箱页签加异常隔离，杜绝单点报错牵连整块面板；③ 顶部日常雷达同步显示一键「🆕 更新」金色芯片，折叠工具箱也能一眼发现新版本。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.48';
+  const SCRIPT_VER = '1.20.9-lite.49';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -7220,7 +7220,10 @@
     }
     return poke.open ? { act: 'wait', mode } : { act: 'watch', mode };
   }
-  const hhmm = d => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  const hhmm = d => {
+    const dt = d instanceof Date ? d : new Date(d == null ? NaN : d);
+    return isNaN(dt.getTime()) ? '--:--' : String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+  };
   class PokemonHunter extends LoopRunner {
     constructor() {
       super();
@@ -12583,23 +12586,28 @@
         const teamActive = !!document.querySelector('#screen-team.active');
         const hasDexCard = !!document.querySelector('.dexcard-modal');
         const hasPicker = !!pickHead();
+        const safeMount = (tag, fn) => { try { fn(); } catch (e) { logError('ui:' + tag, e); } };
         if (mapActive) {
-          cleanupLegacy();
-          reorderLegendChapters();
-          mountFarmArena();
-          mountScrollTop();
-          mountDailyBar();
-          mountDashboard();
-          mountToolbox();
-          mountPokeTimer();
-          mountChapter();
+          safeMount('cleanup', cleanupLegacy);
+          safeMount('reorder', reorderLegendChapters);
+          safeMount('scrolltop', mountScrollTop);
+          safeMount('dailybar', mountDailyBar);
+          safeMount('dashboard', mountDashboard);
+          safeMount('toolbox', mountToolbox);
         }
-        if (advActive) mountTemplates();
-        if (penActive) mountDaycare();
-        if (teamActive) mountFreeAll();
+        if (advActive) {
+          safeMount('farmarena', mountFarmArena);
+          safeMount('templates', mountTemplates);
+          safeMount('poketimer', mountPokeTimer);
+        }
+        if (penActive) safeMount('daycare', mountDaycare);
+        if (teamActive) {
+          safeMount('freeall', mountFreeAll);
+          safeMount('chapter', mountChapter);
+        }
         if (hasDexCard) {
-          mountCandyOptimizer();
-          mountMoveBans();
+          safeMount('candy', mountCandyOptimizer);
+          safeMount('movebans', mountMoveBans);
         } else if (!state.busy && (state.candyGate || state.candy || state.candyClick)) {
           state.candyGate = null;
           state.candy = null;
@@ -15691,6 +15699,10 @@
       const jrTxt = [jrSh ? `${jrSh}闪` : '', jrSt ? `${jrSt}石` : '', jrFl ? `跑${jrFl}闪` : ''].filter(Boolean).join(' ');
       parts.push(chip('map|dex', '🏆 今日出货: ' + jrTxt, jrFl && !jrSh && !jrSt ? 'warn' : 'gold', '点击打开「缺宠与诊断 → 挂机出货实录」查看详细明细'));
     }
+    const updRadarAvail = !!(state.tbUpdInfo && tbCompareVer(state.tbUpdInfo.version, SCRIPT_VER) > 0 && state.tbUpdDismiss !== state.tbUpdInfo.version);
+    if (updRadarAvail) {
+      parts.unshift('<button type="button" class="pcopt-radar-chip" data-daily-upd="1" title="发现脚本新版本 v' + esc(state.tbUpdInfo.version) + '，点击一键安装更新" style="border-color:#facc15;color:#fde047;background:rgba(250,204,21,.16);font-weight:700">🆕 更新 v' + esc(state.tbUpdInfo.version.replace(/^1\.20\.9-/, '')) + '</button>');
+    }
     parts.push('<button type="button" class="pcopt-radar-chip" data-daily-ret-tog="1" title="单击一键开启/暂停「空闲自动切回冒险页」（看图鉴/配队/交易不想被切屏时点一下即可暂停）" style="border-color:var(--line);opacity:' + (state.tbAutoReturnAdv ? '.9' : '.6') + '">' + (state.tbAutoReturnAdv ? ('🔄 ' + state.tbIdleReturnSec + 's回冒险') : '⏸ 不回冒险') + '</button>');
     const sprintTips = computeProactiveSprintTips(save, state.data, now);
     const sprintHtml = sprintTips.length
@@ -15699,8 +15711,13 @@
         + '</div>'
       : '';
     const html = '<div class="pcopt-radar-box"><span style="font-size:11px;font-weight:600;opacity:.8;flex:0 0 auto">📋 雷达</span>' + parts.join('') + '</div>' + sprintHtml;
-    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, wishSt.has && wishSt.due, jrSh, jrFl, jrSt, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
+    const sig = JSON.stringify([updRadarAvail ? state.tbUpdInfo.version : '', q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, wishSt.has && wishSt.due, jrSh, jrFl, jrSt, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
     mountBlock(host, 'dailybar', sig, html, el => {
+      const bUpd = el.querySelector('[data-daily-upd]');
+      if (bUpd) bUpd.onclick = () => {
+        const u = (state.tbUpdInfo?.url || UPDATE_SCRIPT_URL) + '?v=' + encodeURIComponent(state.tbUpdInfo?.version || Date.now());
+        window.open(u, '_blank');
+      };
       el.querySelectorAll('[data-daily-go]').forEach(b => b.onclick = () => {
         const [scr, tab] = String(b.dataset.dailyGo || '').split('|');
         if (tab) {
@@ -20068,6 +20085,7 @@
     </div>`;
 
     let tabContent = '';
+    try {
     if (curTab === 'sched') {
       const schedListHtml = schedRows.map((r, i) => {
         const isCur = state.tbSchedRunning && state.tbSchedCur === r.id;
@@ -20535,7 +20553,7 @@
       }).slice(0, 60);
       const jrSumTxt = `今日 ${jrDay.filter(r => r.kind === 'shiny-catch').length}闪 · ${jrDay.filter(r => r.kind === 'stone').length}石 · ${jrDay.filter(r => r.kind === 'under').length}地下`;
       const fmtJrRow = r => {
-        const tm = hhmm(r.at);
+        const tm = hhmm(new Date(r.at || 0));
         if (r.kind === 'shiny-catch') {
           return `<div class="pcopt-btl" style="padding:3px 0;gap:6px"><span style="display:inline-flex;align-items:center;gap:5px">${sprOf(r.id, 24, true)}<b style="color:#fde047">✨ ${esc(displayName(r.id))}</b> <span class="pcopt-mut">Lv.${r.level}</span></span><span class="pcopt-mut">${r.day === todayKey ? tm : r.day.slice(5) + ' ' + tm}</span></div>`;
         }
@@ -20618,6 +20636,10 @@
           </details>
           ${hasData ? `<details class="pcopt-fold" data-det="tb-dex-under"><summary><span class="pcopt-fold-t">⛏ 地下远征期望速查</span><span class="pcopt-fold-m">展开看各层与K值收益</span></summary><div class="pcopt-fold-b">${document.querySelector('details[data-det="tb-dex-under"]')?.open ? underExpHtml(save, nowMs) : '<div class="pcopt-mut" style="font-size:11px">展开后即时加载地下收益与 K 值至尊雷达…</div>'}</div></details>` : ''}
         </div>`;
+    }
+    } catch (e) {
+      logError('ui:toolbox:' + curTab, e);
+      tabContent = `<div class="pcopt-err">当前页签渲染异常（已隔离保护，不影响切页签与更新）：${esc(e?.message || String(e))}</div>`;
     }
 
     const updAvail = !!(state.tbUpdInfo && tbCompareVer(state.tbUpdInfo.version, SCRIPT_VER) > 0 && state.tbUpdDismiss !== state.tbUpdInfo.version);
