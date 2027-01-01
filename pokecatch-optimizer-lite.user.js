@@ -2,7 +2,7 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.49
+// @version      1.20.9-lite.50
 // @description  精简稳定全能版 v49：① 根治「出货实录」产生记录后切换到「缺宠与诊断」页签时 hhmm(r.at) 传入数字时间戳触发 TypeError、导致整个「全能挂机与日常助手」面板及更新提示消失的隐蔽缺陷；② hhmm() 兼容数字与 Date、refreshUi 修正页面门控归属(mountChapter 归队页、mountFarmArena/mountPokeTimer 归冒险页)并为每个挂载块及工具箱页签加异常隔离，杜绝单点报错牵连整块面板；③ 顶部日常雷达同步显示一键「🆕 更新」金色芯片，折叠工具箱也能一眼发现新版本。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.49';
+  const SCRIPT_VER = '1.20.9-lite.50';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -15242,6 +15242,57 @@
     refreshUi();
   }
 
+  function tbExportRawSave(filename = 'save-latest.json') {
+    try {
+      let raw = null;
+      try { raw = localStorage.getItem(SAVE_KEY); } catch (e) {
+        const msg = '读取存档失败：' + (e?.message || String(e));
+        try { tbAddLog(msg, { lvl: 'err' }); } catch {}
+        try { refreshUi(); } catch {}
+        return { ok: false, reason: 'storage-error', message: msg };
+      }
+      if (!raw || typeof raw !== 'string' || !raw.trim()) {
+        const msg = '未找到存档 (' + SAVE_KEY + ')';
+        try { tbAddLog(msg, { lvl: 'warn' }); } catch {}
+        try { refreshUi(); } catch {}
+        return { ok: false, reason: 'missing', message: msg };
+      }
+      let parsed = null;
+      try { parsed = JSON.parse(raw); } catch (e) {
+        const msg = '存档不是有效的 JSON：' + (e?.message || String(e));
+        try { tbAddLog(msg, { lvl: 'err' }); } catch {}
+        try { refreshUi(); } catch {}
+        return { ok: false, reason: 'invalid-json', message: msg };
+      }
+      if (!parsed || typeof parsed !== 'object') {
+        const msg = '存档 JSON 内容异常（非对象）';
+        try { tbAddLog(msg, { lvl: 'err' }); } catch {}
+        try { refreshUi(); } catch {}
+        return { ok: false, reason: 'invalid-shape', message: msg };
+      }
+      const blob = new Blob([raw], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try { URL.revokeObjectURL(url); } catch {}
+        try { a.remove(); } catch {}
+      }, 1000);
+      const msg = '已导出原始存档 ' + filename + '（' + Math.round(raw.length / 1024) + ' KB）';
+      try { tbAddLog(msg); } catch {}
+      try { refreshUi(); } catch {}
+      return { ok: true, filename, bytes: raw.length, message: msg };
+    } catch (e) {
+      const msg = '导出存档失败：' + (e?.message || String(e));
+      try { tbAddLog(msg, { lvl: 'err' }); } catch {}
+      try { refreshUi(); } catch {}
+      return { ok: false, reason: 'exception', message: msg };
+    }
+  }
+
   // 与游戏本体一致的巴黎时间 8 天月相周期（full=[0,1], new=[4,5]）
   function tbMoonPhase(now = Date.now()) {
     try {
@@ -20582,6 +20633,7 @@
             <button class="btn small" data-tb="copy-ai-diag" title="一键复制结构化诊断包（版本+实时战况+队列+速率+结构化日志+内部报错），直接贴给 AI 即可排障">🤖 复制AI诊断包</button>
             <button class="btn small ghost" data-tb="copy-snap">📋 复制Box快照</button>
             <button class="btn small ghost" data-tb="dl-snap">💾 导出JSON</button>
+            <button class="btn small ghost" data-tb="export-save" title="将 localStorage 原始存档 (gachamon-save-v1) 导出为 save-latest.json">📥 导出存档 (save-latest.json)</button>
             <button class="btn small ghost" data-tb="wish-edit">💎 心愿(${esc((state.tbGemWish || []).map(tbGemLabel).join('/') || '默认')})</button>
             <button class="btn small ghost" data-tb="check-upd" ${state.tbUpdBusy ? 'disabled' : ''}>${state.tbUpdBusy ? '检查中…' : '🔄 查更新'}</button>
           </div>
@@ -21112,6 +21164,8 @@
       });
       const bDl = el.querySelector('[data-tb="dl-snap"]');
       if (bDl) bDl.onclick = () => tbDownloadJson(buildFullBoxSnapshot(), 'pokecatch-box-full.json');
+      const bExportSave = el.querySelector('[data-tb="export-save"]');
+      if (bExportSave) bExportSave.onclick = () => tbExportRawSave('save-latest.json');
       bindCb('red-gyara', 'tbRedGyaraAuto', 'pcopt-red-gyara', v => { if (v) tbAddLog('🔴 已开启愤怒之湖必闪红暴鲤龙自动挂机（抓到自动关循环回兜底章）'); });
       const bCheckUpd = el.querySelector('[data-tb="check-upd"]');
       if (bCheckUpd) bCheckUpd.onclick = () => tbCheckScriptUpdate(true);
@@ -21549,7 +21603,7 @@
     tbSelectBestMegaStone, tbSimTuesdayBoss,
     templateCandidates, runTemplateTest,
     eliteLeaguePlan, eliteLeagueFoes, summarizeEliteLeagueSim, runEliteLeagueOptimizer,
-    buildFullBoxSnapshot, computeMissingDexPlan, tbGemReadable, tbGemLabel, tbCheckUnderShop, tbAutoEatBerries,
+    buildFullBoxSnapshot, tbExportRawSave, computeMissingDexPlan, tbGemReadable, tbGemLabel, tbCheckUnderShop, tbAutoEatBerries,
     tbTryDismissPopups, tbWithLock, tbBestUndergroundStart, tbPickUndergroundTeam, tbRunUndergroundPatrol, tbRunPensionHatch,
     tbRunAutoBuddy, tbPickBuddyTarget, tbRunTrainSwap, tbFarmTargetCh, tbFarmCandyPrice, tbPickFarmCarries, tbRareCandyPolicy, tbRareCandyStartLv, tbHighRankRareCandyTips, tbBuildFarmTeam, tbBuyBigCandies, tbStartFarmHub, tbStopFarmHub, tbResetFarmHub, tbReleaseFarmHub, tbRestoreFarmTeam, tbEnterEliteTarget, tbTickEliteQueue, tbEliteCleared, tbEliteTargetLabel,
     tbEventTeamNeedsFill, tbLegendTeamNeedsFill, tbPickEliteLeagueTeam, tbEliteCurFails,
