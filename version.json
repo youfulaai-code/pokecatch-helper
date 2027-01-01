@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.47",
-  "updatedAt": "2027-01-01T08:00:51.837Z",
-  "note": "v1.20.9-lite.47: eliminate battle slowdown/main-thread freeze by gating refreshUi to active screens, filtering #arena animation mutations in MutationObserver, lazy-rendering underground drawer, and memoizing underKScanIdleSummary/underKVerifyServerSeed/computeProactiveSprintTips",
+  "version": "1.20.9-lite.48",
+  "updatedAt": "2027-01-01T08:09:47.595Z",
+  "note": "v48: 精英接力新增连败N次自动跳过换关(读zone/league.tries精准计败+冷却顺延+退回常驻) + 升级人类易读/AI可直诊日志系统与一键复制AI诊断包",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
