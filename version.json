@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.49",
-  "updatedAt": "2027-01-01T08:25:39.103Z",
-  "note": "v49: 根治出货实录hhmm(r.at)传时间戳导致切至缺宠诊断页时工具箱与更新横幅消失的Bug + refreshUi归属门控与单点异常隔离 + 顶部雷达直显一键更新芯片",
+  "version": "1.20.9-lite.50",
+  "updatedAt": "2027-01-01T08:51:17.951Z",
+  "note": "v50: 新增一键导出 save-latest.json 功能",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
