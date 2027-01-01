@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.45
-// @description  精简稳定全能版 v45：吸收超级石助手防卡经验并适配 v0.6.41——修复新版地下通道槽位内嵌结算卡(data-ug-paid)与 under.top 最高层迁移兼容；新增方块 Boss 内嵌战报(.bb-recap)、礼物动画(.hatch-fx.gift.auto)与基拉祈每日飞过许愿(.wish-fly)自动点击；天气核对兼容 sunny/harsh-sun 别名并排除百变怪(#132)污染战斗推荐；新增轻量「挂机出货与闪光实录」日志（自动记录闪光捕获/野生闪光逃跑/超级石/地下收菜/基拉祈许愿，零体积膨胀）。
+// @version      1.20.9-lite.46
+// @description  精简稳定全能版 v46：新增地下洞窟「本地 K 值确定性至尊狙击」自适应双引擎（动态提取线上 fixedRollSalt 精确复现每层晶洞与敌池，支持至尊优先/传说+至尊/综合价值/蒙特卡洛切换、全起跑层与多槽顺序协同狙击至尊晶洞、服务端启用种子时自动无缝降级蒙特卡洛）；升级超级石队列天气/冷却自动顺延同图联刷与回 Ch 101 挂机让路；新增周二多首领（超梦 X+Y / 原始三神等）一键双开胜率对比模拟。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.45';
+  const SCRIPT_VER = '1.20.9-lite.46';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -1043,6 +1043,8 @@
         ...(f.mega ? { mega: true } : {}), ...(f.tag ? { tag: f.tag } : {}),
       };
     }
+    const saltM = /\[(\d+,\d+,\d+,\d+)\];\s*function\s+[\w$]+\([\w$]+\)\{\s*let\s+[\w$]+=1779033703/.exec(src);
+    const fixedRollSalt = saltM ? saltM[1].split(',').map(Number) : [24348, 41597, 15337, 49222];
     log('info', 'bundle: parsed', {
       url: url.split('/').pop(), dex: dex.length, moves: Object.keys(moves).length,
       chapters: chapters.length, regions: regions.length, ms: Date.now() - t0,
@@ -1050,6 +1052,7 @@
     });
     return {
       version: url,
+      fixedRollSalt,
       species,
       moves,
       chart,
@@ -8544,8 +8547,12 @@
     bbTeam: null, bbKey: '', bbInfo: null,
     legOnlyMaxLv: (() => { try { const v = localStorage.getItem('pcopt-leg-maxlv'); return v == null ? true : v === '1'; } catch { return true; } })(),
     ugUseLent: (() => { try { return localStorage.getItem('pcopt-ug-lent') === '1'; } catch { return false; } })(),
+    ugKGoal: (() => { try { const v = localStorage.getItem('pcopt-ug-kgoal'); return ['supreme', 'legend', 'shards', 'off'].includes(v) ? v : 'supreme'; } catch { return 'supreme'; } })(),
+    ugServerSeedDetected: false,
+    ugKResult: null,
     raidUseLent: (() => { try { return localStorage.getItem('pcopt-raid-lent') === '1'; } catch { return false; } })(),
     ugLentTip: null, raidLentTop: null, legLentTip: null, elLentTip: null,
+    tbTueSim: {}, tbTueSimBusy: false, tbMegaStoneDeferNote: '',
     tbJournal: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-journal-v1') || '[]'); return Array.isArray(v) ? v.slice(0, 200) : []; } catch { return []; } })(),
     tbJournalFilter: 'all',
     tbJournalPrev: null,
@@ -10282,7 +10289,21 @@
       q.price != null ? `槽位 ${q.bays} 个，下一个 ${money(q.price)} 枚${esc(displayItem('event-shard'))}（背包 ${itemCount(save, 'event-shard')}），买一个每天多 ${q.gain} 次。`
         : `槽位 ${q.bays} 个已全部开出来，每天 ${q.perDay} 次。`
     ].filter(Boolean);
+    const kPreviewHtml = (() => {
+      if (!underKModeAvailable(save, data)) {
+        return state.ugServerSeedDetected
+          ? '<div class="pcopt-mut" style="color:#fbbf24">⚙️ 检测到服务端种子已启用，地下自动切换为蒙特卡洛期望引擎。</div>'
+          : '';
+      }
+      const scan = underKScanIdleSummary(save, data);
+      if (!scan.rows.length) return '';
+      return `<div style="margin:4px 0;padding:5px 7px;border-radius:6px;border:1px solid rgba(250,204,21,.35);background:rgba(250,204,21,.08);font-size:11.5px;line-height:1.5">
+        <div><b>🎯 本地 K 值至尊晶洞雷达</b>（当前 <code>k=${scan.k}</code> · 最高纪录 ${scan.best} 层）</div>
+        ${scan.rows.map(x => `<div>• ${esc(x.label)}：${x.hitText}</div>`).join('')}
+      </div>`;
+    })();
     return `<details class="pcopt-det" data-det="expedition"><summary>地下通道远征<small> 还能派 ${q.left}/${q.perDay} 次 · ${q.slots.length}/${q.bays} 槽在挖 · 最深 ${q.best} 层</small></summary>
+      ${kPreviewHtml}
       ${rows.join('')}
       ${lines.map(l => `<div class="pcopt-mut">${l}</div>`).join('')}
     </details>`;
@@ -11552,6 +11573,21 @@
         <div class="pcopt-mut">${legendOddsLine(!pickCarriesShiny)}</div>
         ${pickOddsLine(key, pickerTeamUids(ctx.teamKey))}
         ${renderLentTipHtml(state.legLentTip, key)}
+        ${(() => {
+          if (!ctx.zone?.mega || !state.data) return '';
+          const tue = megaTuesdayInfo(state.data, readSave() || {}, Date.now());
+          const grp = (tue?.groups || []).find(g => Array.isArray(g) && g.includes(ctx.zone.id));
+          if (!grp || grp.length < 2) return '';
+          const sibs = grp.filter(id => id !== ctx.zone.id);
+          const sibBtns = sibs.map(sid => {
+            const sim = state.tbTueSim?.[sid];
+            const txt = sim
+              ? `${displayName(sid).replace(/^超级/, '超').replace(/^原始/, '原')}：T4 ${winPct(sim.t4)} / T5 ${winPct(sim.t5)} / ✦${winPct(sim.t6)}`
+              : `📊 对比 ${displayName(sid).replace(/^超级/, '超').replace(/^原始/, '原')}`;
+            return `<button class="btn small ghost" style="padding:1px 6px;font-size:11px" data-tue-sim="${sid}" ${state.tbTueSimBusy || state.busy ? 'disabled' : ''}>${esc(txt)}</button>`;
+          }).join('');
+          return `<div class="pcopt-lent-tip" style="border-color:rgba(168,85,247,.38);background:rgba(168,85,247,.08)"><span>⚡ 同组双开对照：</span>${sibBtns}</div>`;
+        })()}
         <div class="pcopt-row" style="margin-top:4px;gap:8px;flex-wrap:wrap;align-items:center">
           <select data-act="opt-goal" ${state.busy ? 'disabled' : ''} title="优化器 2.0 寻优策略：智能稳速（<98%冲胜率、≥98%冲回合最速）、极限冲胜（专攻精英II~V）、极速清场（速刷抓捕）" style="padding:2px 6px;border-radius:4px;font-size:12px">
             <option value="smart"${(state.optGoal || 'smart') === 'smart' ? ' selected' : ''}>🎯 智能稳速</option>
@@ -11574,6 +11610,7 @@
     const sig = JSON.stringify([key, state.busy, state.legOnlyMaxLv !== false, state.optGoal || 'smart',
       state.legMeta && state.legMeta.key === ctx.zone.id + ':' + ctx.tier ? [state.legMeta.evaluated, state.legMeta.ms] : null,
       state.legLentTip?.key === key ? [state.legLentTip.lentMon?.uid, state.legLentTip.replaceMon?.uid, state.legLentTip.at] : null,
+      state.tbTueSimBusy, Object.values(state.tbTueSim || {}).map(x => x.id + ':' + x.at).join(','),
       team && team.map(t => t.mon.uid).join(','),
       [...teamUidsNow(ctx.teamKey)].join(','),
       state.legOdds && state.legOdds.key === ctx.zone.id + ':' + ctx.tier && [state.legOdds.winChance, state.legOdds.rounds, state.legOdds.pCatch, state.legOdds.attempts, state.legOdds.sWinChance, state.legOdds.sRounds],
@@ -11597,6 +11634,10 @@
       };
       const bWi = el.querySelector('[data-act="leg-whatif"]');
       if (bWi) bWi.onclick = () => runWhatIfSim('legend', ctx);
+      el.querySelectorAll('[data-tue-sim]').forEach(b => b.onclick = e => {
+        e.preventDefault();
+        tbRunTuesdaySimUi([+b.dataset.tueSim]);
+      });
       const tpl = el.querySelector('[data-act="tpl"]');
       if (tpl) tpl.onchange = () => {
         const slot = tpl.value === '' ? null : +tpl.value;
@@ -12558,7 +12599,7 @@
         for (let waited = 0; !url && waited < 30000; waited += 250) { await sleep(250); url = bundleUrl(); }
       }
       if (!url) { state.errors = ['游戏 bundle 尚未加载']; log('warn', 'data: the game bundle is not on the page yet'); return; }
-      const cacheKey = 'bundle:v44';
+      const cacheKey = 'bundle:v46';
       const cached = store.get(cacheKey, null);
       let data = null;
       if (cached && cached.url === url) {
@@ -12947,7 +12988,21 @@
       const lentScored = lentRaw.length ? scoreCandidates(state.engine, state.data, foes, lentRaw, cap, true) : [];
       if (lentScored.length) rankCandidates(lentScored, state.preset);
       const useLent = !!state.ugUseLent && lentRaw.length > 0;
-      const opt = optimizeUndergroundTeam(save, ctx.theme, useLent ? cands.concat(lentRaw) : cands, ctx.size, 950, { maxLent: useLent ? 1 : 0 });
+      const kModeOn = underKModeAvailable(save, state.data);
+      let opt = null;
+      state.ugKResult = null;
+      if (kModeOn) {
+        const kOpt = underKOptimizeBay(save, state.data, state.engine, ctx.theme, useLent ? cands.concat(lentRaw) : cands, ctx.size, {
+          maxLent: useLent ? 1 : 0, goal: state.ugKGoal || 'supreme', budgetMs: 900,
+        });
+        if (kOpt && kOpt.team?.length) {
+          opt = kOpt;
+          state.ugKResult = { ...kOpt.kRes, key: ctx.theme.key, nextK: kOpt.nextK, at: Date.now() };
+        }
+      }
+      if (!opt) {
+        opt = optimizeUndergroundTeam(save, ctx.theme, useLent ? cands.concat(lentRaw) : cands, ctx.size, 950, { maxLent: useLent ? 1 : 0 });
+      }
       state.ugTeam = opt.team || [];
       state.ugTeamKey = ctx.theme.key;
       state.ugPlan = opt.plan || null;
@@ -12966,32 +13021,69 @@
         addL(lentScored.slice().sort((a, b) => ((b.mon.lent?.lootBonus || 0) - (a.mon.lent?.lootBonus || 0)) || (scoreFor(b, state.preset) - scoreFor(a, state.preset))), 2);
         const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1, maxLent: 1 };
         let bestSwap = null;
-        const baseEq = opt.plan.eqShards || 0, baseF = opt.plan.avgFloor || 0;
-        for (const lc of probePool) {
-          for (let si = 0; si < state.ugTeam.length; si++) {
-            const trial = state.ugTeam.slice();
-            trial[si] = lc;
-            if (!isTeamLegal(trial, state.data, legOpts)) continue;
-            const p = tbBestUndergroundStart(save, trial, ctx.theme, 16);
-            if (!p) continue;
-            const gainPct = baseEq > 0 ? (p.eqShards - baseEq) / baseEq : 0;
-            const floorGain = (p.avgFloor || 0) - baseF;
-            if ((gainPct >= 0.03 || floorGain >= 5) && (!bestSwap || p.eqShards > bestSwap.plan.eqShards)) {
-              bestSwap = { lc, rep: state.ugTeam[si], plan: p, gainPct, floorGain };
+        if (kModeOn && state.ugKResult && opt.kCtx) {
+          const baseKR = state.ugKResult;
+          const baseSc = underKGoalScore(baseKR, state.ugKGoal || 'supreme');
+          for (const lc of probePool) {
+            for (let si = 0; si < state.ugTeam.length; si++) {
+              const trial = state.ugTeam.slice();
+              trial[si] = lc;
+              if (!isTeamLegal(trial, state.data, legOpts)) continue;
+              const bestTrialR = underKBestStartForTeam(save, state.data, state.engine, trial, ctx.theme, opt.kCtx, state.ugKGoal || 'supreme');
+              if (!bestTrialR) continue;
+              const sc = underKGoalScore(bestTrialR, state.ugKGoal || 'supreme');
+              const supGain = (bestTrialR.supreme || 0) - (baseKR.supreme || 0);
+              const legGain = (bestTrialR.legend || 0) - (baseKR.legend || 0);
+              const eqGainPct = baseKR.eqShards > 0 ? (bestTrialR.eqShards - baseKR.eqShards) / baseKR.eqShards : 0;
+              if ((supGain > 0 || legGain > 0 || eqGainPct >= 0.04) && sc > baseSc + 1e-6 && (!bestSwap || sc > bestSwap.sc)) {
+                bestSwap = { lc, rep: state.ugTeam[si], kR: bestTrialR, sc, supGain, legGain, eqGainPct };
+              }
             }
           }
-        }
-        if (bestSwap) {
-          const pctStr = Math.round(bestSwap.gainPct * 100);
-          state.ugLentTip = {
-            key: 'under:' + ctx.theme.key,
-            lentMon: bestSwap.lc.mon,
-            replaceMon: bestSwap.rep.mon,
-            friendName: bestSwap.lc.mon.lent?.name || '',
-            lootBonus: bestSwap.lc.mon.lent?.lootBonus || 0,
-            gainHtml: `预计 <b>${Math.round(baseF)}→${Math.round(bestSwap.plan.avgFloor)} 层</b> / 等值碎片 <b>${pctStr >= 0 ? '+' : ''}${pctStr}%</b>`,
-            at: Date.now(),
-          };
+          if (bestSwap) {
+            const parts = [];
+            if (bestSwap.supGain > 0) parts.push(`<b>👑至尊+${bestSwap.supGain}</b>`);
+            if (bestSwap.legGain > 0) parts.push(`<b>💎传说+${bestSwap.legGain}</b>`);
+            parts.push(`${bestSwap.kR.startFloor}层起稳达 <b>${bestSwap.kR.safeFloor}层</b>`);
+            if (bestSwap.eqGainPct >= 0.02) parts.push(`碎片等值 <b>+${Math.round(bestSwap.eqGainPct * 100)}%</b>`);
+            state.ugLentTip = {
+              key: 'under:' + ctx.theme.key,
+              lentMon: bestSwap.lc.mon,
+              replaceMon: bestSwap.rep.mon,
+              friendName: bestSwap.lc.mon.lent?.name || '',
+              lootBonus: bestSwap.lc.mon.lent?.lootBonus || 0,
+              gainHtml: parts.join(' · '),
+              at: Date.now(),
+            };
+          }
+        } else {
+          const baseEq = opt.plan.eqShards || 0, baseF = opt.plan.avgFloor || 0;
+          for (const lc of probePool) {
+            for (let si = 0; si < state.ugTeam.length; si++) {
+              const trial = state.ugTeam.slice();
+              trial[si] = lc;
+              if (!isTeamLegal(trial, state.data, legOpts)) continue;
+              const p = tbBestUndergroundStart(save, trial, ctx.theme, 16);
+              if (!p) continue;
+              const gainPct = baseEq > 0 ? (p.eqShards - baseEq) / baseEq : 0;
+              const floorGain = (p.avgFloor || 0) - baseF;
+              if ((gainPct >= 0.03 || floorGain >= 5) && (!bestSwap || p.eqShards > bestSwap.plan.eqShards)) {
+                bestSwap = { lc, rep: state.ugTeam[si], plan: p, gainPct, floorGain };
+              }
+            }
+          }
+          if (bestSwap) {
+            const pctStr = Math.round(bestSwap.gainPct * 100);
+            state.ugLentTip = {
+              key: 'under:' + ctx.theme.key,
+              lentMon: bestSwap.lc.mon,
+              replaceMon: bestSwap.rep.mon,
+              friendName: bestSwap.lc.mon.lent?.name || '',
+              lootBonus: bestSwap.lc.mon.lent?.lootBonus || 0,
+              gainHtml: `预计 <b>${Math.round(baseF)}→${Math.round(bestSwap.plan.avgFloor)} 层</b> / 等值碎片 <b>${pctStr >= 0 ? '+' : ''}${pctStr}%</b>`,
+              at: Date.now(),
+            };
+          }
         }
       }
       const allScored = useLent ? (opt.scored || []) : [...(opt.scored || []), ...lentScored];
@@ -13022,29 +13114,62 @@
     const rows = team && team.length ? pickCards(team, ctx.eventKey, key) : '';
     const linkNote = save?.link ? `（连接 ${esc(capText(save.link.to))}：${save.link.side === 'to' ? '身在该侧，神奥侧才可派' : '已返回，神奥侧可派'}）` : '';
     const plan = state.ugTeamKey === ctx.theme.key ? state.ugPlan : null;
+    const kr = state.ugKResult?.key === ctx.theme.key ? state.ugKResult : null;
     const eqNote = plan?.eqShards ? ` · 约 <b>${Math.round(plan.realShards || 0)}</b> 真碎片 + 晶洞折算 ≈ <b>${Math.round(plan.eqShards).toLocaleString()}</b> 碎片等值` : '';
-    const planLine = plan
+    const kLine = kr ? (() => {
+      const g = kr.geodes || [0, 0, 0, 0, 0];
+      const gTags = [];
+      if (g[4] > 0) gTags.push(`<b style="color:#fde047">👑至尊×${g[4]}</b>`);
+      if (g[3] > 0) gTags.push(`<b style="color:#c084fc">💎传说×${g[3]}</b>`);
+      if (g[2] > 0) gTags.push(`稀有×${g[2]}`);
+      if (g[1] > 0) gTags.push(`少见×${g[1]}`);
+      const supAt = kr.supremeHits?.length ? `（至尊落点：第 ${kr.supremeHits.join('、')} 层）`
+        : (kr.nextSupreme ? `（差 ${kr.nextSupreme - kr.safeFloor} 层可踩第 ${kr.nextSupreme} 层至尊）` : '');
+      const nxtTxt = kr.nextK && (kr.nextK.supreme > 0 || kr.nextK.legend > 0)
+        ? ` · 下趟 k=${kr.nextK.k}（${kr.nextK.startFloor}层起）预告：${kr.nextK.supreme ? `👑至尊×${kr.nextK.supreme}` : ''}${kr.nextK.supreme && kr.nextK.legend ? '/' : ''}${kr.nextK.legend ? `传说×${kr.nextK.legend}` : ''}`
+        : '';
+      return `<div class="pcopt-lent-tip" style="border-color:rgba(250,204,21,.45);background:rgba(250,204,21,.1)"><span>🎯 <b>K值精准推演(k=${kr.k})</b>：起跑 <b>${kr.startFloor} 层</b> → 稳达 <b>${kr.safeFloor} 层</b>（中位 ${kr.medFloor} 层）· 锁定 ${gTags.join(' / ') || '无高阶晶洞'} · 碎片 +${Math.round(kr.shards)}${supAt}${nxtTxt}</span></div>`;
+    })() : '';
+    const planLine = plan && !kLine
       ? `<div class="pcopt-mut" style="color:#f5c518">⛏️ 推荐起跑：<b>${plan.bestStart} 层</b>（倍率 ×${plan.bonus}）· 预计打 <b>${plan.avgGuards.toFixed(1)}</b> 守卫冲至约 <b>${Math.round(plan.avgFloor)} 层</b>${eqNote}${plan.bestStart < 100 && plan.maxUnlocked >= 100 ? '（自动避开 100 层守卫暴毙）' : ''}</div>`
       : '';
+    const seedWarn = state.ugServerSeedDetected ? '<div class="pcopt-mut" style="font-size:11px;color:#fbbf24">⚙️ 已检测到服务端种子，自动降级为蒙特卡洛期望引擎。</div>' : '';
+    const curGoal = state.ugKGoal || 'supreme';
     const html = `
       <div class="rp-side"><h4>优化器${state.busy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
         ${rows || '<div class="pcopt-mut">运行优化器以获得队伍</div>'}
+        ${kLine}
         ${planLine}
         ${renderLentTipHtml(state.ugLentTip, key)}
-        <div class="pcopt-row" style="margin:4px 0 2px;gap:8px">
+        <div class="pcopt-row" style="margin:4px 0 2px;gap:8px;align-items:center">
+          <select data-act="ug-kgoal" style="padding:2px 6px;border-radius:4px;font-size:12px" title="本地 K 值确定性推演目标（当游戏服务端未开启随机种子时生效；开启服务端种子后自动退回蒙特卡洛）">
+            <option value="supreme"${curGoal === 'supreme' ? ' selected' : ''}>👑 K值·至尊优先</option>
+            <option value="legend"${curGoal === 'legend' ? ' selected' : ''}>💎 K值·传说+至尊</option>
+            <option value="shards"${curGoal === 'shards' ? ' selected' : ''}>⛏ K值·综合价值</option>
+            <option value="off"${curGoal === 'off' ? ' selected' : ''}>🎲 蒙特卡洛期望</option>
+          </select>
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer" title="勾选后「⛏ 优化+」会将好友借宠纳入 2 自有 + 1 借宠寻优（自动计入 +3%–15% 好友度碎片加成；后台自动地下巡检默认不消耗借宠额度）">
             <input type="checkbox" data-act="ug-lent" ${state.ugUseLent ? 'checked' : ''}> 含好友借宠(最多1只)
           </label>
         </div>
+        ${seedWarn}
         <div class="pcopt-mut">${esc(zhUgTheme(ctx.theme))}（${esc(zhTypes(ctx.theme.types))}）· ${foes.length} 只守卫（属性 ×${state.data?.cfg?.UNDERGROUND?.GUARD_MULT ?? 2}）· 真实 Lv.${state.data?.cfg?.MAX_LEVEL ?? 100} 优先 · ${ctx.size} 只队伍 · 与神奥同侧${linkNote}</div>
         ${errLine()}
       </div>`;
-    const sig = JSON.stringify([ctx.theme.key, state.busy, !!state.ugUseLent, team && team.map(t => t.mon.uid).join(','),
+    const sig = JSON.stringify([ctx.theme.key, state.busy, !!state.ugUseLent, curGoal, !!state.ugServerSeedDetected,
+      team && team.map(t => t.mon.uid).join(','),
       plan && `${plan.bestStart}:${Math.round(plan.avgFloor)}:${Math.round(plan.eqShards || 0)}`,
+      kr && `${kr.k}:${kr.startFloor}:${kr.safeFloor}:${(kr.geodes || []).join(',')}`,
       state.ugLentTip?.key === key ? [state.ugLentTip.lentMon?.uid, state.ugLentTip.replaceMon?.uid, state.ugLentTip.at] : null,
       [...teamUidsNow(ctx.eventKey)].join(','), state.scores?.key === key ? state.scores.at : null, state.errors]);
     mountBlock(pickerHost(ctx.size), 'underground', sig, html, el => {
       bindCards(el);
+      const selG = el.querySelector('[data-act="ug-kgoal"]');
+      if (selG) selG.onchange = () => {
+        state.ugKGoal = selG.value;
+        try { localStorage.setItem('pcopt-ug-kgoal', state.ugKGoal); } catch {}
+        refreshUi();
+      };
       const cb = el.querySelector('[data-act="ug-lent"]');
       if (cb) cb.onchange = () => {
         state.ugUseLent = cb.checked;
@@ -15327,6 +15452,545 @@
     }, { prepend: true });
   }
 
+  // ==================== v46：地下通道本地 K 值确定性推演引擎（100% 对齐 app.b24eef4629.js） ====================
+  function underFixedRoll(save, data, stream, key, step = 0) {
+    const Wl = Array.isArray(data?.fixedRollSalt) && data.fixedRollSalt.length === 4 ? data.fixedRollSalt : [24348, 41597, 15337, 49222];
+    const profile = `${save?.trainer?.since ?? ''}:${save?.trainer?.id ?? ''}`;
+    const s = `${profile}|${stream}|${key}|${step}`;
+    let y = 1779033703 ^ ((Wl[0] << 16) | Wl[1]);
+    let I = 3144134277 ^ ((Wl[2] << 16) | Wl[3]);
+    for (let H = 0; H < s.length; H++) {
+      const ce = s.charCodeAt(H);
+      y = Math.imul(y ^ ce, 2654435761);
+      I = Math.imul(I ^ ce, 1597334677);
+    }
+    y = Math.imul(y ^ (y >>> 16), 2246822507) ^ Math.imul(I ^ (I >>> 13), 3266489909);
+    I = Math.imul(I ^ (I >>> 16), 2246822507) ^ Math.imul(y ^ (y >>> 13), 3266489909);
+    return (4294967296 * (2097151 & I) + (y >>> 0)) / 9007199254740992;
+  }
+  function underAwayDice(save, data, label) {
+    const y = [0, 1, 2, 3].map(H => Math.floor(underFixedRoll(save, data, 'away', label, H) * 4294967296) | 0);
+    return () => {
+      const H = ((y[0] + y[1]) | 0) + y[3] | 0;
+      y[3] = (y[3] + 1) | 0;
+      y[0] = y[1] ^ (y[1] >>> 9);
+      y[1] = (y[2] + (y[2] << 3)) | 0;
+      y[2] = (((y[2] << 21) | (y[2] >>> 11)) + H) | 0;
+      return (H >>> 0) / 4294967296;
+    };
+  }
+  const underKCurrentN = save => (Number.isInteger(save?.under?.n) && save.under.n >= 0 ? save.under.n : 0);
+  function underKVerifyServerSeed(save, data) {
+    if (!save?.trainer || (save.trainer.since == null && save.trainer.id == null) || !data?.cfg?.UNDERGROUND) return false;
+    const slots = (save.under?.slots || []).filter(s => s && Array.isArray(s.res?.loot) && s.res.loot.length >= (+s.from || 1) + 2 && s.theme);
+    if (!slots.length) return !!state.ugServerSeedDetected;
+    const U = data.cfg.UNDERGROUND;
+    const nNow = underKCurrentN(save);
+    const slot = slots[slots.length - 1];
+    const theme = (U.THEMES || []).find(t => t.key === slot.theme);
+    if (!theme) return !!state.ugServerSeedDetected;
+    const from = Math.max(1, +slot.from || 1);
+    const realRow = slot.res.loot[from - 1];
+    if (!Array.isArray(realRow) || !realRow.length) return !!state.ugServerSeedDetected;
+    const realMoney = realRow[0]?.n;
+    const realLen = realRow.length;
+    let matched = false;
+    for (let testK = Math.max(0, nNow - 6); testK <= nNow; testK++) {
+      const tbl = underKLootTable(save, data, theme, from, testK, from + 2);
+      const predRow = tbl?.rows?.[from];
+      if (predRow && predRow[0]?.n === realMoney && predRow.length === realLen) { matched = true; break; }
+    }
+    state.ugServerSeedDetected = !matched;
+    return state.ugServerSeedDetected;
+  }
+  function underKModeAvailable(save, data = state.data) {
+    if ((state.ugKGoal || 'supreme') === 'off' || !save?.trainer || !data?.cfg?.UNDERGROUND) return false;
+    if (save.trainer.since == null && save.trainer.id == null) return false;
+    if (underKVerifyServerSeed(save, data)) return false;
+    return true;
+  }
+  function underKLootTable(save, data, theme, startFloor, k, maxFloor = 380) {
+    const U = data?.cfg?.UNDERGROUND || {};
+    const L = U.LOOT || {};
+    const BANDS = L.BANDS || [1, 25, 50, 75, 100, 150, 200];
+    const guardEvery = U.GUARD_EVERY ?? 10;
+    const startBonus = +(U.START_BONUS?.[startFloor] || 1);
+    const lootMult = +(U.LOOT_MULT ?? 1);
+    const fa = startBonus * lootMult;
+    const supremeOpen = !!megaRaidUnlocked(data, save);
+    const regUnlocked = regKey => {
+      const ch0 = firstChapterOf(data, regKey);
+      return ch0 >= 0 && (save?.adv?.unlocked ?? 0) >= ch0;
+    };
+    const itemOk = itemId => {
+      if (itemId.endsWith('-stone') && !/^(fire|water|thunder|leaf|moon)-/.test(itemId)) {
+        return regUnlocked(itemId === 'sun-stone' ? 'johto' : 'sinnoh');
+      }
+      const evos = Object.values(data.evo || {}).flatMap(arr => (arr || []).filter(e => e.item === itemId));
+      return !evos.length || evos.some(e => { const rk = regionOfSpeciesId(data, e.to); return !rk || regUnlocked(rk); });
+    };
+    const dex = save?.dex || {};
+    const famInDex = id => {
+      let cur = id;
+      const seen = new Set();
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        if (dex[cur]) return true;
+        const p = parentEdge(data, cur);
+        cur = p ? p.from : 0;
+      }
+      return !!dex[id];
+    };
+    const fossils = Object.entries(L.FOSSILS || {})
+      .filter(([rk]) => regUnlocked(rk))
+      .flatMap(([rk, list]) => (list || []).filter(([fid]) => !(L.FOSSIL_AFTER || []).includes(rk) || famInDex(fid)).map(([fid, lv]) => ({ id: fid, lv, reg: rk })));
+    const plateOpen = !!(regUnlocked('sinnoh') && (save?.wb?.live || save?.seen?.[493] || save?.dex?.[493]));
+    const zPool = (L.ITEMS || []).map(it => ({
+      ...it,
+      of: it.kind === 'item' ? (it.of || [it.id]).filter(itemOk) : (it.kind === 'fossil' ? fossils : null),
+    })).filter(it => (!it.of || it.of.length) && (it.kind !== 'plate' || plateOpen));
+    // Remaining unowned plates (exact Me())
+    const pendingPlates = new Set((save?.under?.slots || []).flatMap(s => (s?.res?.loot || []).flat()).filter(x => x?.k === 'plate').map(x => x.type));
+    const ownedPlateForms = new Set((save?.mons || []).filter(m => !m.shiny && m.id >= 49301 && m.id <= 49318).map(m => m.id));
+    const plateKeys = Object.keys(L.PLATES || {});
+    const plates = plateKeys.filter(pk => {
+      if (save?.under?.plates?.[pk] || pendingPlates.has(pk)) return false;
+      const fEntry = Object.entries(data.forms || {}).find(([, f]) => f.base === 493 && (f.plate === pk || f.type === pk));
+      if (fEntry && ownedPlateForms.has(+fEntry[0])) return false;
+      return true;
+    });
+    const bandOf = fl => { let b = 0; for (let i = 0; i < BANDS.length; i++) if (fl >= BANDS[i]) b = i; return b; };
+    const wOf = (it, b, isG) => ((isG && it.g ? it.g : it.w)?.[b]) || 0;
+    const pickW = (arr, wFn, rnd) => {
+      let tot = 0;
+      for (const x of arr) tot += wFn(x);
+      let r = rnd() * tot;
+      for (const x of arr) { r -= wFn(x); if (r < 0) return x; }
+      return arr[arr.length - 1];
+    };
+    const rollOne = (b, isG, rnd) => {
+      const avail = zPool.filter(it => wOf(it, b, isG) > 0 && (!isG || it.guard) && (it.tier !== 4 || supremeOpen));
+      if (!avail.length) return null;
+      const bt = pickW(avail, it => wOf(it, b, isG), rnd);
+      const gm = isG ? (L.GUARD_MULT ?? 3) : 1;
+      if (bt.kind === 'money') return { k: 'money', n: (L.MONEY?.[b] || 0) * gm };
+      if (bt.kind === 'shards') return { k: 'shards', n: (L.SHARDS?.[b] || 0) * gm };
+      if (bt.kind === 'item') return { k: 'item', id: bt.of[Math.floor(rnd() * bt.of.length)] };
+      if (bt.kind === 'geode') return { k: 'geode', t: bt.tier };
+      if (bt.kind === 'fossil') { const fv = bt.of[Math.floor(rnd() * bt.of.length)]; return { k: 'fossil', id: fv.id, lv: fv.lv, reg: fv.reg }; }
+      if (bt.kind === 'plate') {
+        if (!plates.length) return null;
+        const tp = pickW(plates, ln => (theme.types || []).includes(ln) ? (L.PLATE_THEME ?? 4) : 1, rnd);
+        plates.splice(plates.indexOf(tp), 1);
+        const geoAvail = avail.filter(it => it.kind === 'geode');
+        const gt = geoAvail.length ? (pickW(geoAvail, it => wOf(it, b, isG), rnd)?.tier ?? 0) : 0;
+        return { k: 'plate', type: tp, t: gt };
+      }
+      return null;
+    };
+    const rollMult = (base, m, rnd) => { const v = base * m; return Math.floor(v) + (rnd() < (v % 1) ? 1 : 0); };
+    const rows = new Array(maxFloor + 1);
+    const cumShards = new Float64Array(maxFloor + 1);
+    const cumMoney = new Float64Array(maxFloor + 1);
+    const cumGeo = [new Int32Array(maxFloor + 1), new Int32Array(maxFloor + 1), new Int32Array(maxFloor + 1), new Int32Array(maxFloor + 1), new Int32Array(maxFloor + 1)];
+    const cumPlates = new Int32Array(maxFloor + 1);
+    const cumFossils = new Int32Array(maxFloor + 1);
+    const supremeFloors = [], legendFloors = [];
+    let sSum = 0, mSum = 0, pSum = 0, fSum = 0;
+    const gSum = [0, 0, 0, 0, 0];
+    const wallRolls = L.WALL_ROLLS ?? 2, guardRolls = L.GUARD_ROLLS ?? 2;
+    for (let fl = 1; fl <= maxFloor; fl++) {
+      if (fl < startFloor) {
+        rows[fl] = [];
+      } else {
+        let step = 0;
+        const rnd = () => underFixedRoll(save, data, 'under', `${k}:${fl}`, step++);
+        const b = bandOf(fl);
+        const ln = [{ k: 'money', n: rollMult(L.FIGHT?.[b] || 0, fa, rnd) }];
+        const doRolls = (isG, cnt) => {
+          for (let w = 0; w < cnt; w++) {
+            const multR = rnd() < fa - 1 ? 2 : 1;
+            for (let s = 0; s < multR; s++) {
+              const x = rollOne(b, isG, rnd);
+              if (x) ln.push(isG ? { ...x, guard: true } : x);
+            }
+          }
+        };
+        doRolls(false, wallRolls);
+        if (guardEvery && fl % guardEvery === 0) {
+          ln.push({ k: 'shards', n: rollMult(L.GUARD_SHARDS?.[b] || 0, fa, rnd), guard: true });
+          doRolls(true, guardRolls);
+        }
+        rows[fl] = ln;
+        for (const it of ln) {
+          if (it.k === 'money') mSum += it.n;
+          else if (it.k === 'shards') sSum += it.n;
+          else if (it.k === 'geode' && it.t >= 0 && it.t <= 4) {
+            gSum[it.t]++;
+            if (it.t === 4) supremeFloors.push(fl);
+            else if (it.t === 3) legendFloors.push(fl);
+          } else if (it.k === 'plate') pSum++;
+          else if (it.k === 'fossil') fSum++;
+        }
+      }
+      cumShards[fl] = sSum; cumMoney[fl] = mSum; cumPlates[fl] = pSum; cumFossils[fl] = fSum;
+      for (let ti = 0; ti < 5; ti++) cumGeo[ti][fl] = gSum[ti];
+    }
+    return { startFloor, k, maxFloor, rows, cumShards, cumMoney, cumGeo, cumPlates, cumFossils, supremeFloors, legendFloors };
+  }
+  function underKFloorPlan(save, data, theme, startFloor, k, maxFloor = 380) {
+    const U = data?.cfg?.UNDERGROUND || {};
+    const types = theme.types || [];
+    const doneRegs = (data.regions || []).filter(r => r.dex && !r.follows && regionDoneBySave(save, r.key));
+    const maxDex = Math.max(151, ...doneRegs.map(r => r.dex[1]));
+    const pickFinals = (lo, hi) => Object.values(data.species)
+      .filter(sp => sp && sp.id >= lo && sp.id <= hi && !legendSp(sp) && !sp.baby && !sp.unique
+        && (sp.types || []).some(t => types.includes(t))
+        && !(data.evo[sp.id] || []).some(e => e.to <= hi && data.species[e.to]))
+      .map(sp => sp.id);
+    const sinDex = (data.regions || []).find(r => r.key === 'sinnoh')?.dex || [387, 493];
+    const bst = id => Object.values(data.species[id]?.stats || {}).reduce((a, b) => a + b, 0);
+    const gPool = pickFinals(sinDex[0], sinDex[1]).sort((a, b) => bst(b) - bst(a)).slice(0, U.GUARD_POOL ?? 14);
+    const wRaw = pickFinals(1, maxDex);
+    const wPool = wRaw.length ? wRaw : gPool;
+    const guardPool = gPool.length ? gPool : wPool;
+    const dice = underAwayDice(save, data, `under|${k}|plan`);
+    const pick = arr => arr[Math.floor(dice() * arr.length)];
+    const fr = U.FOE_RANKS;
+    const rankInfo = fl => {
+      if (!fr || fl < fr.FROM) return null;
+      const v = (fl - fr.FROM) / (fr.EVERY || 50), top = U.RANK_MAX ?? 5;
+      if (v >= top) return { low: top, high: top, p: 1 };
+      const hi = Math.floor(v) + 1;
+      return { low: hi - 1, high: hi, p: v % 1 };
+    };
+    const campRate = U.CAMP ?? 0.17;
+    const guardEvery = U.GUARD_EVERY ?? 10;
+    const ef = U.EXTRA_FIGHTS;
+    const floors = new Array(maxFloor + 1);
+    for (let fl = 1; fl <= maxFloor; fl++) {
+      if (fl < startFloor) continue;
+      const mainId = pick(wPool);
+      const ri = rankInfo(fl);
+      const mainRank = ri ? (ri.p >= 1 || ri.low === ri.high || dice() < ri.p ? ri.high : ri.low) : 0;
+      const fights = [[mainId, mainRank]];
+      const ss = ef && fl > ef.FROM ? ef.MAX * Math.min(1, (fl - ef.FROM) / Math.max(1, ef.TO - ef.FROM)) : 0;
+      const exN = Math.floor(ss) + (ss % 1 && dice() < (ss % 1) ? 1 : 0);
+      for (let i = 0; i < exN; i++) {
+        const eid = pick(wPool);
+        const er = ri ? (ri.p >= 1 || ri.low === ri.high || dice() < ri.p ? ri.high : ri.low) : 0;
+        fights.push([eid, er]);
+      }
+      const camp = dice() < campRate;
+      let guard = null;
+      if (guardEvery && fl % guardEvery === 0) {
+        guard = [pick(guardPool), ri?.high || 0];
+      }
+      floors[fl] = { fights, camp, guard };
+    }
+    return { startFloor, k, maxFloor, floors };
+  }
+  function underKSimTeamDepth(save, data, eng, teamCands, theme, startFloor, k, plan) {
+    const U = data?.cfg?.UNDERGROUND || {};
+    const lv0 = U.LV0 ?? 30, lvStep = U.STEP ?? 0.7;
+    const fr = U.FOE_RANKS || { FROM: 100, EVERY: 50, AFTER: 0.01 };
+    const rankMax = U.RANK_MAX ?? 5;
+    const guardMult = U.GUARD_MULT ?? 2;
+    const dmgMult = data.cfg?.ENEMY_DMG_MULT ?? 0.45;
+    const lvAt = f => Math.min(100, Math.round(lv0 + (f - 1) * lvStep));
+    const smAt = f => 1 + Math.max(0, f - (fr.FROM + rankMax * fr.EVERY)) * (fr.AFTER || 0);
+    const baseFighters = teamCands.map(c => {
+      const m = c.mon || c;
+      const sp = data.species[m.id];
+      const isLent = !!(m.lent || String(m.uid || '').startsWith('f:'));
+      const proj = {
+        id: m.id, level: m.level || 100, shiny: !!m.shiny, owned: !isLent, reg: m.reg, types: sp?.types || [],
+        ...(isLent && m.shiny && Number.isFinite(m.sb) && m.sb >= 0 ? { sb: m.sb } : {}),
+        ...(m.rank > 0 ? { rank: m.rank } : {}), ...(m.taste ? { taste: m.taste } : {}),
+        ...(m.ban?.length ? { ban: m.ban } : {}),
+      };
+      return { uid: m.uid, proj, maxHp: eng.maxHp(proj), spe: eng.statsOf(proj)?.spe ?? 100 };
+    });
+    const matchMemo = new Map();
+    const getMatch = (a, foeId, fLv, fRank, fStatMult) => {
+      const smKey = Math.round(fStatMult * 1000);
+      const mk = a.uid + '|' + foeId + '|' + fLv + '|' + fRank + '|' + smKey;
+      let hit = matchMemo.get(mk);
+      if (hit) return hit;
+      const fsp = data.species[foeId];
+      if (!fsp) return null;
+      const foe = { id: foeId, level: fLv, types: fsp.types, ...(fRank ? { rank: fRank } : {}), statMult: fStatMult };
+      const fHp = eng.maxHp(foe);
+      const fSpe = eng.statsOf(foe)?.spe ?? 80;
+      const mv = eng.bestMove(a.proj, foe.types, foe);
+      const aDmg = mv ? eng.damage(a.proj, foe, mv, eng.typeEff(mv.type, foe.types)) * ((mv.acc || 100) / 100) : 0;
+      const fmv = eng.bestMove(foe, a.proj.types, a.proj);
+      const fDmg = fmv ? eng.damage(foe, a.proj, fmv, eng.typeEff(fmv.type, a.proj.types)) * ((fmv.acc || 100) / 100) * dmgMult : 0;
+      hit = { fHp, fSpe, aDmg: Math.max(0.5, aDmg), fDmg: Math.max(0.5, fDmg) };
+      matchMemo.set(mk, hit);
+      return hit;
+    };
+    const fight1v1 = (hps, foeId, fLv, fRank, fStatMult, rng) => {
+      let aliveIdx = 0;
+      while (aliveIdx < baseFighters.length && hps[aliveIdx] <= 0) aliveIdx++;
+      if (aliveIdx >= baseFighters.length) return false;
+      let fHp = -1;
+      while (aliveIdx < baseFighters.length) {
+        const a = baseFighters[aliveIdx];
+        const m = getMatch(a, foeId, fLv, fRank, fStatMult);
+        if (!m) return true;
+        if (fHp < 0) fHp = m.fHp;
+        const jitter = 0.92 + rng() * 0.16;
+        const aD = m.aDmg * jitter, fD = m.fDmg * (2 - jitter);
+        const tKill = Math.ceil(fHp / aD);
+        const tDie = Math.ceil(hps[aliveIdx] / fD);
+        const allyFirst = a.spe > m.fSpe || (a.spe === m.fSpe && rng() < 0.5);
+        if (allyFirst) {
+          if (tKill <= tDie) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - (tKill - 1) * fD); return true; }
+          fHp = Math.max(0, fHp - tDie * aD); hps[aliveIdx] = 0; aliveIdx++;
+        } else {
+          if (tKill < tDie) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - tKill * fD); return true; }
+          fHp = Math.max(0, fHp - (tDie - 1) * aD); hps[aliveIdx] = 0; aliveIdx++;
+        }
+      }
+      return false;
+    };
+    const maxF = plan.maxFloor;
+    const floorsReached = [];
+    let guardSum = 0;
+    const trials = 5;
+    for (let tr = 0; tr < trials; tr++) {
+      const rng = tr === 0
+        ? underAwayDice(save, data, `under|${k}|fight`)
+        : mulberry32(((k + 17) * 7919 + startFloor * 131 + tr * 9973) >>> 0);
+      const hps = baseFighters.map(b => b.maxHp);
+      let lastF = startFloor - 1, guards = 0;
+      for (let fl = startFloor; fl <= maxF; fl++) {
+        const node = plan.floors[fl];
+        if (!node) continue;
+        const flv = lvAt(fl), fsm = smAt(fl);
+        let ok = true;
+        for (const [fid, frk] of node.fights) {
+          if (!fight1v1(hps, fid, flv, frk, fsm, rng)) { ok = false; break; }
+        }
+        if (!ok) break;
+        if (node.camp) for (let i = 0; i < hps.length; i++) hps[i] = baseFighters[i].maxHp;
+        if (node.guard) {
+          for (let i = 0; i < hps.length; i++) hps[i] = baseFighters[i].maxHp;
+          if (!fight1v1(hps, node.guard[0], flv, node.guard[1], fsm * guardMult, rng)) break;
+          guards++;
+        }
+        lastF = fl;
+      }
+      floorsReached.push(lastF);
+      guardSum += guards;
+    }
+    floorsReached.sort((a, b) => a - b);
+    // p25 保守稳达层（5 场排序第 2 低），确保高把握踩中目标至尊晶洞不赌脸
+    return {
+      safeFloor: Math.max(startFloor - 1, floorsReached[1] ?? floorsReached[0] ?? 0),
+      medFloor: Math.max(startFloor - 1, floorsReached[2] ?? floorsReached[0] ?? 0),
+      maxFloor: floorsReached[floorsReached.length - 1] ?? 0,
+      avgGuards: guardSum / trials,
+    };
+  }
+  function underKEvalAtStart(save, data, eng, teamCands, theme, startFloor, k, plan, lootTable) {
+    const dep = underKSimTeamDepth(save, data, eng, teamCands, theme, startFloor, k, plan);
+    const fl = Math.max(0, Math.min(lootTable.maxFloor, dep.safeFloor));
+    const lentMember = teamCands.map(c => c.mon || c).find(m => m?.lent);
+    const friendLootMult = 1 + (lentMember ? (Number.isFinite(lentMember.lent.lootBonus) ? lentMember.lent.lootBonus : friendLootBonusOf(save, data, lentMember.lent.from)) : 0);
+    const geodes = [0, 1, 2, 3, 4].map(ti => lootTable.cumGeo[ti][fl] || 0);
+    const shards = (lootTable.cumShards[fl] || 0) * friendLootMult;
+    const money = (lootTable.cumMoney[fl] || 0) * friendLootMult;
+    const plates = lootTable.cumPlates[fl] || 0;
+    const fossils = lootTable.cumFossils[fl] || 0;
+    const U = data?.cfg?.UNDERGROUND || {};
+    const gemPrices = U.GEM_PRICE || [100, 170, 340, 1000, 5000];
+    const gemShatter = U.GEM_SHARDS || [5, 10, 20, 50];
+    const GEODE_EQ = [gemShatter[0] ?? 5, gemPrices[1] ?? 170, gemPrices[2] ?? 340, gemPrices[3] ?? 1000, Math.min(2500, gemPrices[4] ?? 2500)];
+    const geodeEq = geodes.reduce((acc, cnt, ti) => acc + cnt * (GEODE_EQ[ti] || 0), 0);
+    const eqShards = shards + geodeEq;
+    const supremeHits = lootTable.supremeFloors.filter(f => f <= fl);
+    const nextSupreme = lootTable.supremeFloors.find(f => f > fl && f <= fl + 25) || null;
+    return {
+      k, startFloor, safeFloor: dep.safeFloor, medFloor: dep.medFloor, avgGuards: dep.avgGuards,
+      geodes, supreme: geodes[4], legend: geodes[3], rare: geodes[2],
+      shards, money, plates, fossils, geodeEq, eqShards, supremeHits, nextSupreme,
+    };
+  }
+  function underKGoalScore(r, goal = 'supreme') {
+    if (!r) return -Infinity;
+    if (goal === 'legend') return (r.supreme * 2.5 + r.legend) * 1e7 + r.rare * 1e4 + r.eqShards + r.safeFloor;
+    if (goal === 'shards') return r.eqShards * 100 + r.safeFloor;
+    return r.supreme * 1e9 + r.legend * 1e6 + r.rare * 1e4 + r.eqShards + r.safeFloor;
+  }
+  function underKBestStartForTeam(save, data, eng, team, theme, kCtx, goal = 'supreme') {
+    let best = null, bestSc = -Infinity;
+    for (const st of kCtx.starts) {
+      const r = underKEvalAtStart(save, data, eng, team, theme, st, kCtx.k, kCtx.plans.get(st), kCtx.loots.get(st));
+      const sc = underKGoalScore(r, goal);
+      if (sc > bestSc) { bestSc = sc; best = r; }
+    }
+    return best;
+  }
+  function underKOptimizeBay(save, data, eng, theme, cands, size = 3, opts = {}) {
+    const started = Date.now();
+    const foes = undergroundFoes(theme, data, save);
+    if (!cands.length || !foes.length) return null;
+    const cap = data.cfg?.MAX_LEVEL ?? 100;
+    const U = data.cfg?.UNDERGROUND || {};
+    const maxLent = opts.maxLent != null ? opts.maxLent : 0;
+    const goal = opts.goal || state.ugKGoal || 'supreme';
+    const budgetMs = opts.budgetMs ?? 800;
+    const k = opts.k != null ? opts.k : underKCurrentN(save);
+    const bestEver = underBestOf(save);
+    const starts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
+    const maxFloorSim = Math.max(300, Math.min(400, bestEver + 80));
+    const scored = scoreCandidates(eng, data, foes, cands, cap, true);
+    rankCandidates(scored, state.preset);
+    const pool = [];
+    const seenP = new Set();
+    const addP = (arr, limit) => {
+      let n = 0;
+      for (const c of arr) {
+        if (n >= limit || pool.length >= 28) break;
+        if (seenP.has(c.mon.uid)) continue;
+        seenP.add(c.mon.uid); pool.push(c); n++;
+      }
+    };
+    addP(scored.filter(c => !c.mon.lent), 16);
+    addP(scored.filter(c => !c.mon.lent && isMegaSp(c.species, data)), 4);
+    addP(scored.filter(c => !c.mon.lent && ((c.mon.rank || 0) >= 2 || c.mon.shiny)), 6);
+    if (maxLent > 0) {
+      const lentOnly = scored.filter(c => !!c.mon.lent);
+      addP(lentOnly, 5);
+      addP(lentOnly.slice().sort((a, b) => ((b.mon.lent?.lootBonus || 0) - (a.mon.lent?.lootBonus || 0)) || (scoreFor(b, state.preset) - scoreFor(a, state.preset))), 2);
+    }
+    const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1, maxLent };
+    const legal = t => isTeamLegal(t, data, legOpts);
+    const keySet = t => t.map(c => c.mon.uid).sort().join('|');
+    const plans = new Map(), loots = new Map();
+    for (const st of starts) {
+      plans.set(st, underKFloorPlan(save, data, theme, st, k, maxFloorSim));
+      loots.set(st, underKLootTable(save, data, theme, st, k, maxFloorSim));
+    }
+    const kCtx = { k, starts, plans, loots };
+    const fillSeed = ordered => {
+      const t = [];
+      for (const c of ordered) {
+        if (t.length >= size) break;
+        if (legal(t.concat([c]))) t.push(c);
+      }
+      return t;
+    };
+    const seeds = [
+      fillSeed(pool),
+      fillSeed(pool.slice().sort((a, b) => ((b.mon.rank || 0) * 120 + (b.mon.shiny ? 25 : 0) + b.avgDmg * 0.1) - ((a.mon.rank || 0) * 120 + (a.mon.shiny ? 25 : 0) + a.avgDmg * 0.1))),
+      fillSeed(pool.slice().sort((a, b) => (b.avgRounds * (1 + (b.mon.rank || 0) * 0.25)) - (a.avgRounds * (1 + (a.mon.rank || 0) * 0.25)))),
+    ].filter(t => t.length);
+    if (!seeds.length) return null;
+    const seen = new Set();
+    let bestTeam = seeds[0], bestRes = underKBestStartForTeam(save, data, eng, bestTeam, theme, kCtx, goal);
+    let bestSc = underKGoalScore(bestRes, goal);
+    seen.add(keySet(bestTeam));
+    let evaluated = 1;
+    for (let si = 1; si < seeds.length; si++) {
+      const ks = keySet(seeds[si]);
+      if (seen.has(ks)) continue;
+      seen.add(ks);
+      const r = underKBestStartForTeam(save, data, eng, seeds[si], theme, kCtx, goal);
+      const sc = underKGoalScore(r, goal);
+      evaluated++;
+      if (sc > bestSc) { bestSc = sc; bestTeam = seeds[si]; bestRes = r; }
+    }
+    const deadline = started + budgetMs;
+    for (let pass = 0; pass < 2 && Date.now() < deadline; pass++) {
+      let improved = false;
+      for (let slot = 0; slot < bestTeam.length && Date.now() < deadline; slot++) {
+        for (const cand of pool) {
+          if (Date.now() >= deadline) break;
+          if (bestTeam.some(x => x.mon.uid === cand.mon.uid)) continue;
+          const trial = bestTeam.slice();
+          trial[slot] = cand;
+          const ks = keySet(trial);
+          if (seen.has(ks) || !legal(trial)) continue;
+          seen.add(ks);
+          trial.sort((a, b) => scoreFor(b, state.preset) - scoreFor(a, state.preset));
+          const r = underKBestStartForTeam(save, data, eng, trial, theme, kCtx, goal);
+          const sc = underKGoalScore(r, goal);
+          evaluated++;
+          if (sc > bestSc + 1e-6) { bestSc = sc; bestTeam = trial; bestRes = r; improved = true; }
+        }
+      }
+      if (!improved) break;
+    }
+    // 3! 站位顺序微调（只在锁定后的最佳起跑层测，极快）
+    if (bestTeam.length === 3 && bestRes && Date.now() < deadline + 150) {
+      const perms = [
+        [bestTeam[0], bestTeam[1], bestTeam[2]], [bestTeam[0], bestTeam[2], bestTeam[1]],
+        [bestTeam[1], bestTeam[0], bestTeam[2]], [bestTeam[1], bestTeam[2], bestTeam[0]],
+        [bestTeam[2], bestTeam[0], bestTeam[1]], [bestTeam[2], bestTeam[1], bestTeam[0]],
+      ];
+      const st = bestRes.startFloor;
+      const pSt = plans.get(st), lSt = loots.get(st);
+      for (let pi = 1; pi < perms.length; pi++) {
+        const r = underKEvalAtStart(save, data, eng, perms[pi], theme, st, k, pSt, lSt);
+        const sc = underKGoalScore(r, goal);
+        evaluated++;
+        if (sc > bestSc + 1e-6) { bestSc = sc; bestTeam = perms[pi]; bestRes = r; }
+      }
+    }
+    // 预览下一趟 k+1
+    let nextK = null;
+    if (opts.withNextK !== false && bestTeam.length) {
+      const k1 = k + 1;
+      const p1 = new Map(), l1 = new Map();
+      for (const st of starts) {
+        p1.set(st, underKFloorPlan(save, data, theme, st, k1, maxFloorSim));
+        l1.set(st, underKLootTable(save, data, theme, st, k1, maxFloorSim));
+      }
+      const r1 = underKBestStartForTeam(save, data, eng, bestTeam, theme, { k: k1, starts, plans: p1, loots: l1 }, goal);
+      if (r1) nextK = { k: k1, startFloor: r1.startFloor, safeFloor: r1.safeFloor, supreme: r1.supreme, legend: r1.legend };
+    }
+    const bonus = +(U.START_BONUS?.[bestRes.startFloor] || 1);
+    const plan = {
+      bestStart: bestRes.startFloor, avgFloor: bestRes.safeFloor, avgGuards: bestRes.avgGuards,
+      bonus, realShards: bestRes.shards, geodeEq: bestRes.geodeEq, eqShards: bestRes.eqShards,
+      score: bestSc, maxUnlocked: starts[starts.length - 1] || 1, table: [], kMode: true, kRes: bestRes,
+    };
+    return { team: bestTeam, scored, plan, kRes: bestRes, kCtx, nextK, evaluated, ms: Date.now() - started };
+  }
+  function underKScanIdleSummary(save, data) {
+    const U = data?.cfg?.UNDERGROUND || {};
+    const k = underKCurrentN(save);
+    const best = underBestOf(save);
+    const starts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => best >= f)];
+    const reachCap = Math.max(120, Math.min(360, best));
+    const q = underQuota(save);
+    const rows = [];
+    if (!q || !U.THEMES?.length) return { k, best, rows };
+    const byBay = new Map((q.slots || []).map((s, i) => [s.bay == null ? i : +s.bay, s]));
+    for (let bi = 0; bi < q.bays; bi++) {
+      if (byBay.has(bi)) continue;
+      const thKey = q.next?.[bi];
+      const th = U.THEMES.find(t => t.key === thKey);
+      if (!th) continue;
+      let bestHit = null;
+      for (const st of starts) {
+        const tbl = underKLootTable(save, data, th, st, k, reachCap);
+        const sup = tbl.supremeFloors.filter(f => f <= reachCap);
+        const leg = tbl.legendFloors.filter(f => f <= reachCap);
+        const sc = sup.length * 1000 + leg.length * 10;
+        if (!bestHit || sc > bestHit.sc) bestHit = { st, sup, leg, sc };
+      }
+      const hitText = bestHit?.sup.length
+        ? `<b style="color:#fde047">👑 至尊×${bestHit.sup.length}</b>（${bestHit.st}层起 · 落点第 ${bestHit.sup.join('/')} 层${bestHit.leg.length ? ` · 传说×${bestHit.leg.length}` : ''}）`
+        : (bestHit?.leg.length ? `💎 传说×${bestHit.leg.length}（${bestHit.st}层起，本趟无至尊）` : `本趟 k=${k} 暂无至尊/传说`);
+      rows.push({ bay: bi, label: `空槽 ${bi + 1} · ${zhUgTheme(th)}`, hitText });
+    }
+    return { k, best, rows };
+  }
+
   // 地下通道真实 1v1 车轮战模拟器 2.0：支持 360 层深层（含 FOE_RANKS + EXTRA_FIGHTS 250~400 + 预编译 1v1 缓存 + CRN 确定性种子，速度提升 4×）
   function tbBestUndergroundStart(save, teamCands, theme, runs = 20, fastOnlyStarts = null) {
     const data = state.data, eng = state.engine;
@@ -15671,11 +16335,12 @@
     const allCands = maxLvAll.length >= size * bayThemes.length ? maxLvAll : rawAll;
     if (allCands.length < size) return out;
 
+    const kModeOn = underKModeAvailable(save, state.data);
+    const kBase = underKCurrentN(save);
     const runPlan = (order, reserveAnchors) => {
       const used = new Set();
       const anchors = new Map();
       if (reserveAnchors && order.length >= 2) {
-        // 先轮转给每个空闲槽保留 1 只该主题最优主力，避免 1 号槽把全部高阶核心一次吃干抹净
         const pickedAnchorUids = new Set();
         for (const b of order) {
           const foes = undergroundFoes(b.theme, state.data, save);
@@ -15685,38 +16350,43 @@
         }
       }
       const resMap = new Map();
-      let totalEq = 0;
-      for (const b of order) {
-        const myAnchor = anchors.get(b.bayIdx);
+      let totalVal = 0;
+      for (let oi = 0; oi < order.length; oi++) {
+        const b = order[oi];
         const otherAnchors = new Set([...anchors.entries()].filter(([idx]) => idx !== b.bayIdx).map(([, c]) => String(c.mon.uid)));
         const avail = allCands.filter(c => {
           const u = String(c.mon.uid);
-          if (used.has(u)) return false;
-          if (otherAnchors.has(u)) return false;
-          return true;
+          return !used.has(u) && !otherAnchors.has(u);
         });
-        const opt = optimizeUndergroundTeam(save, b.theme, avail, size, bayThemes.length >= 3 ? 220 : 280);
-        // 若锚点预留使某槽不足3人，退化放开其他未用池补齐
-        let team = opt.team || [];
-        let plan = opt.plan || null;
+        const optOne = poolC => kModeOn
+          ? (underKOptimizeBay(save, state.data, state.engine, b.theme, poolC, size, { maxLent: 0, k: kBase + oi, goal: state.ugKGoal || 'supreme', budgetMs: 260, withNextK: false }) || optimizeUndergroundTeam(save, b.theme, poolC, size, 220))
+          : optimizeUndergroundTeam(save, b.theme, poolC, size, bayThemes.length >= 3 ? 220 : 280);
+        let opt = optOne(avail);
+        let team = opt?.team || [], plan = opt?.plan || null;
         if (team.length < size) {
-          const opt2 = optimizeUndergroundTeam(save, b.theme, allCands.filter(c => !used.has(String(c.mon.uid))), size, 220);
-          team = opt2.team || []; plan = opt2.plan || null;
+          const opt2 = optOne(allCands.filter(c => !used.has(String(c.mon.uid))));
+          team = opt2?.team || []; plan = opt2?.plan || null;
         }
         for (const m of team) used.add(String(m.mon.uid));
-        totalEq += plan?.eqShards || plan?.score || 0;
-        resMap.set(b.bayIdx, { bayIdx: b.bayIdx, theme: b.theme, team, plan });
+        totalVal += kModeOn ? (plan?.score || 0) : (plan?.eqShards || plan?.score || 0);
+        resMap.set(b.bayIdx, { bayIdx: b.bayIdx, theme: b.theme, team, plan, orderIdx: oi });
       }
-      return { resMap, totalEq };
+      return { resMap, totalVal, bayOrder: order.map(b => b.bayIdx) };
     };
 
     if (bayThemes.length === 1) {
       const p = runPlan(bayThemes, false);
+      p.resMap._bayOrder = p.bayOrder;
       return p.resMap;
     }
-    const planGreedy = runPlan(bayThemes, false);
-    const planSpread = runPlan(bayThemes, true);
-    return planSpread.totalEq >= planGreedy.totalEq ? planSpread.resMap : planGreedy.resMap;
+    const candidates = [runPlan(bayThemes, false), runPlan(bayThemes, true)];
+    if (kModeOn && bayThemes.length === 2) {
+      const rev = [bayThemes[1], bayThemes[0]];
+      candidates.push(runPlan(rev, false), runPlan(rev, true));
+    }
+    candidates.sort((a, b) => b.totalVal - a.totalVal);
+    candidates[0].resMap._bayOrder = candidates[0].bayOrder;
+    return candidates[0].resMap;
   }
 
   // 零打扰智能地下通道巡检 + 真·全自动配队（多槽协同防内耗）+ 按队伍真实实力自动切换最优防暴毙起跑层发车
@@ -15761,6 +16431,7 @@
         const teamSize = state.data.cfg?.UNDERGROUND?.TEAM ?? 3;
         const ugThemes = state.data.cfg?.UNDERGROUND?.THEMES || [];
         const prePlan = new Map();
+        let dispatchOrder = Array.from({ length: maxBays }, (_, i) => i);
         if (state.tbAutoUnderOpt) {
           const sNow = readSave();
           const idleList = [];
@@ -15771,11 +16442,16 @@
             const th = ugThemes.find(t => t.key === tKey);
             if (th) idleList.push({ bayIdx: bi, theme: th });
           }
-          if (idleList.length >= 2) {
-            for (const [k, v] of tbPlanUndergroundBays(sNow, idleList)) prePlan.set(k, v);
+          if (idleList.length >= 1) {
+            const planned = tbPlanUndergroundBays(sNow, idleList);
+            for (const [k, v] of planned) prePlan.set(k, v);
+            if (Array.isArray(planned._bayOrder) && planned._bayOrder.length) {
+              const rest = dispatchOrder.filter(i => !planned._bayOrder.includes(i));
+              dispatchOrder = [...planned._bayOrder, ...rest];
+            }
           }
         }
-        for (let bayIdx = 0; bayIdx < maxBays; bayIdx++) {
+        for (const bayIdx of dispatchOrder) {
           const curQ = underQuota(readSave());
           if (!curQ || curQ.left <= 0) break;
           const sc = ugScope();
@@ -15785,6 +16461,7 @@
           const filled = bay.querySelectorAll('.ug-slot.full').length;
           let chosenTheme = prePlan.get(bayIdx)?.theme || null;
           let chosenTeam = prePlan.get(bayIdx)?.team || null;
+          let chosenPlan = prePlan.get(bayIdx)?.plan || null;
           if (state.tbAutoUnderOpt && (filled < teamSize || !tbClickable(go) || chosenTeam?.length === teamSize)) {
             const slotBtn = bay.querySelector('button.ug-slot[data-ug-slot]');
             if (slotBtn && tbClickable(slotBtn)) {
@@ -15808,7 +16485,7 @@
               await sleep(350);
             }
           }
-          // 自动按该槽位队伍真实 1v1 实力切换收益最高且不暴毙的起跑层（如 150 / 100 / 75 / 50 / 1）
+          // 自动按 K 值狙击或真实 1v1 实力切换收益最高且不暴毙的起跑层（如 150 / 100 / 75 / 50 / 1）
           const bayMid = ugScope()?.querySelector('.ug-bay.idle[data-bay="' + bayIdx + '"]') || bay;
           const fromSel = bayMid?.querySelector('select[data-ug-from]');
           if (state.tbAutoUnderOpt && fromSel && fromSel.options.length > 1) {
@@ -15822,14 +16499,19 @@
               chosenTeam = uids.map(u => monByUid(freshSave, u)).filter(Boolean);
             }
             if (chosenTheme && chosenTeam?.length === teamSize) {
-              const plan = tbBestUndergroundStart(freshSave, chosenTeam, chosenTheme, 18);
+              const plan = (chosenPlan && chosenPlan.bestStart)
+                ? chosenPlan
+                : tbBestUndergroundStart(freshSave, chosenTeam, chosenTheme, 18);
               const wantVal = String(plan.bestStart);
               if ([...fromSel.options].some(o => o.value === wantVal) && fromSel.value !== wantVal) {
                 fromSel.value = wantVal;
                 fromSel.dispatchEvent(new Event('change', { bubbles: true }));
                 await sleep(260);
               }
-              tbAddLog(`⛏ 槽${bayIdx + 1} ${zhUgTheme(chosenTheme)}：自动选 ${plan.bestStart} 层起跑（预计 ${plan.avgGuards.toFixed(1)} 守卫至 ~${Math.round(plan.avgFloor)} 层）`);
+              const krNote = plan.kRes
+                ? `（K=${plan.kRes.k} · 稳达 ${plan.kRes.safeFloor}层${plan.kRes.supreme ? ` · 👑至尊×${plan.kRes.supreme}` : ''}${plan.kRes.legend ? ` · 传说×${plan.kRes.legend}` : ''}）`
+                : `（预计 ${plan.avgGuards.toFixed(1)} 守卫至 ~${Math.round(plan.avgFloor)} 层）`;
+              tbAddLog(`⛏ 槽${bayIdx + 1} ${zhUgTheme(chosenTheme)}：自动选 ${plan.bestStart} 层起跑${krNote}`);
             }
           }
           const bayAfter = ugScope()?.querySelector('.ug-bay.idle[data-bay="' + bayIdx + '"]') || bayMid;
@@ -17191,7 +17873,7 @@
     return true;
   }
 
-  // 查找某颗野生/定点超级石当前是否条件成立（'now'）
+  // 查找某颗野生/定点超级石当前是否条件成立（返回章节、是否限时条件、定点剩余冷却）
   function tbPickMegaStoneWork(save, key, now = Date.now()) {
     if (!state.data?.megaStones || !save?.adv) return null;
     const rows = megaStoneSources(state.data, save);
@@ -17200,10 +17882,98 @@
     if (!r) return null;
     const chs = gemChannels(state.data, r, ctx, save);
     const wildCh = chs.find(c => c.key === 'wild' && c.level === 'now');
-    if (wildCh) return { sec: 'wild', r };
+    if (wildCh) {
+      const ch = wildCh.rank?.best?.ch ?? (gemPlaces(ctx, r.wild?.at)[0]?.ch ?? -1);
+      return { key, sec: 'wild', r, ch, hasWhen: !!r.wild?.when, cool: 0 };
+    }
     const spotCh = chs.find(c => c.key === 'spot' && (c.level === 'now' || c.coolOnly));
-    if (spotCh) return { sec: 'spot', r };
+    if (spotCh) {
+      const spT = gemSpotLoopTarget(state.data, ctx, r);
+      const cool = spT ? gemSpotCool(save, spT) : 0;
+      const ch = spT?.ch ?? (gemPlaces(ctx, r.spot?.at)[0]?.ch ?? -1);
+      return { key, sec: 'spot', r, ch, hasWhen: !!r.spot?.when, cool };
+    }
     return null;
+  }
+  // v46：从排队超级石中按「免冷却 > 限时天气/昼夜窗口 > 同图多石联刷重合数 > 队列顺序」选最优目标
+  function tbSelectBestMegaStone(save, queue = state.tbMegaStoneQueue, now = Date.now()) {
+    const ready = [];
+    for (let i = 0; i < (queue || []).length; i++) {
+      const key = queue[i];
+      if (tbMegaStoneDone(save, key, state.tbMegaStopMode)) continue;
+      const hit = tbPickMegaStoneWork(save, key, now);
+      if (hit) ready.push({ ...hit, idx: i });
+    }
+    if (!ready.length) return null;
+    const byCh = new Map();
+    for (const h of ready) {
+      if (h.ch >= 0 && h.cool === 0) {
+        if (!byCh.has(h.ch)) byCh.set(h.ch, []);
+        byCh.get(h.ch).push(h.key);
+      }
+    }
+    const enriched = ready.map(h => {
+      const overlapKeys = (h.ch >= 0 && h.cool === 0) ? (byCh.get(h.ch) || [h.key]) : [h.key];
+      return { ...h, overlapKeys, overlapCount: overlapKeys.length };
+    });
+    enriched.sort((a, b) =>
+      ((a.cool > 0) - (b.cool > 0))
+      || (Number(b.hasWhen) - Number(a.hasWhen))
+      || (b.overlapCount - a.overlapCount)
+      || (a.idx - b.idx)
+    );
+    return enriched[0];
+  }
+  // v46：周二传说超级团战单首领 / 多首领双开实时 Box 胜率对比模拟（T4 / T5 / ✦异色）
+  function tbSimTuesdayBoss(bossId, save = readSave()) {
+    const data = state.data, eng = state.engine;
+    if (!data || !eng || !save || !state.legends?.megas) return null;
+    const zone = state.legends.megas.find(z => z.id === +bossId);
+    if (!zone) return null;
+    const prevOnlyMax = state.legOnlyMaxLv;
+    state.legOnlyMaxLv = true;
+    try {
+      const cands6 = legendCandidates(zone, 6);
+      if (!cands6.length) return null;
+      const greedy6 = pickLegendTeam(cands6, zone, 6, eng, data);
+      const ref6 = refineLegendTeam(greedy6, cands6, zone, 6, eng, data, 420, 'win');
+      const team6 = ref6.team?.length ? ref6.team : greedy6;
+      const o4 = legendOdds(zone, 4, team6, eng, data, save, 140);
+      const o5 = legendOdds(zone, 5, team6, eng, data, save, 140);
+      const o6 = legendOdds(zone, 6, team6, eng, data, save, 160);
+      const res = {
+        id: +bossId,
+        t4: o4?.winChance || 0,
+        t5: o5?.winChance || 0,
+        t6: o6?.winChance || 0,
+        rounds6: o6?.rounds || 0,
+        teamNames: team6.map(c => displayName(c.species.id) + (c.mon.rank ? 'R' + c.mon.rank : '')),
+        at: Date.now(),
+      };
+      state.tbTueSim[+bossId] = res;
+      return res;
+    } finally {
+      state.legOnlyMaxLv = prevOnlyMax;
+    }
+  }
+  async function tbRunTuesdaySimUi(bossIds) {
+    if (state.tbTueSimBusy || !bossIds?.length) return;
+    state.tbTueSimBusy = true;
+    refreshUi();
+    try {
+      await ensureData();
+      const save = readSave();
+      for (const id of bossIds) {
+        await sleep(0);
+        const r = tbSimTuesdayBoss(id, save);
+        if (r) tbAddLog(`⚡ 周二模拟 ${displayName(id)}：T4 ${winPct(r.t4)} · T5 ${winPct(r.t5)} · ✦异色 ${winPct(r.t6)}`);
+      }
+    } catch (e) {
+      logError('tuesday sim', e);
+    } finally {
+      state.tbTueSimBusy = false;
+      refreshUi();
+    }
   }
 
   function tbTickMegaStoneQueue(save, now, force = false) {
@@ -17224,44 +17994,56 @@
     if (!state.tbMegaStoneQueue.length) {
       state.tbMegaStoneRunning = false;
       state.tbMegaStoneCur = '';
+      state.tbMegaStoneDeferNote = '';
       if (state.loop?.running) state.loop.stop('超级石队列全部刷完');
       tbPlayBeep();
       tbAddLog('🏆 野生/定点超级石队列已全部刷完！');
       refreshUi();
       return true;
     }
-    // 2. 若循环器正在跑队内某颗石头：若它当前在干等天气且队列里另一颗正好可刷，自动切换不空等！
+    const bestHit = tbSelectBestMegaStone(save, state.tbMegaStoneQueue, now);
+    // 2. 若循环器正在跑队内某颗石头：若它在干等天气、或在定点冷却中，立即顺延到更优可刷目标；若全队都在等天气/冷却，主动让路回主场挂机！
     if (state.loop?.running && state.tbMegaStoneCur && state.tbMegaStoneQueue.includes(state.tbMegaStoneCur)) {
+      const curHit = tbPickMegaStoneWork(save, state.tbMegaStoneCur, now);
       const waitingPhase = state.loop.status === 'waiting' && /等待/.test(state.loop.last || '');
-      if (waitingPhase) {
-        const alt = state.tbMegaStoneQueue.find(k => k !== state.tbMegaStoneCur && tbPickMegaStoneWork(save, k, now));
-        if (alt) {
-          const hit = tbPickMegaStoneWork(save, alt, now);
-          state.loop.stop('当前目标天气未到，切去刷 ' + displayItem(alt));
-          const why = startGemLoop(alt, hit.sec);
+      const curCooling = !!(curHit && curHit.sec === 'spot' && curHit.cool > 0);
+      if (waitingPhase || curCooling) {
+        if (bestHit && bestHit.key !== state.tbMegaStoneCur && bestHit.cool === 0) {
+          state.loop.stop(curCooling ? '当前定点冷却中，顺延切刷 ' + displayItem(bestHit.key) : '当前天气未到，顺延切刷 ' + displayItem(bestHit.key));
+          const why = startGemLoop(bestHit.key, bestHit.sec);
           if (!why) {
-            state.tbMegaStoneCur = alt;
-            tbAddLog('🔀 切换超级石目标：' + displayItem(alt) + '（' + (hit.sec === 'spot' ? '定点' : '野生') + '）');
+            state.tbMegaStoneCur = bestHit.key;
+            state.tbMegaStoneDeferNote = '';
+            const coTag = bestHit.overlapCount >= 2 ? `（同图联刷 ${bestHit.overlapCount} 颗）` : '';
+            tbAddLog(`🔀 顺延切换超级石：${displayItem(bestHit.key)}（${bestHit.sec === 'spot' ? '定点' : '野生'}）${coTag}`);
           }
           refreshUi();
+        } else if (waitingPhase && (!bestHit || bestHit.cool > 0)) {
+          state.loop.stop('队列超级石天气/冷却未到，暂让路回主场刷级');
+          state.tbMegaStoneCur = '';
+          state.tbMegaStoneDeferNote = '队列天气/冷却未到，已自动让路回主场等待窗口';
+          tbAddLog('⏸ 超级石队列暂无可用窗口，已让路回默认挂机章等待');
+          refreshUi();
+          return false;
         }
       }
       return true;
     }
-    // 3. 挑选队列中第一颗此刻条件成立的超级石启动循环
+    // 3. 挑选队列中最优可刷超级石（优先限时窗口 + 同图联刷重合度高）启动循环
     if (state.loop?.running) return false;
-    for (const key of state.tbMegaStoneQueue) {
-      const hit = tbPickMegaStoneWork(save, key, now);
-      if (!hit) continue;
-      const why = startGemLoop(key, hit.sec);
+    if (bestHit) {
+      const why = startGemLoop(bestHit.key, bestHit.sec);
       if (!why) {
-        state.tbMegaStoneCur = key;
-        tbAddLog('▶ 启动超级石循环：' + displayItem(key) + '（' + (hit.sec === 'spot' ? '定点' : '野生') + '）');
+        state.tbMegaStoneCur = bestHit.key;
+        state.tbMegaStoneDeferNote = '';
+        const coTag = bestHit.overlapCount >= 2 ? `（同图联刷：${bestHit.overlapKeys.map(k => displayItem(k).replace(/进化石$/, '石')).join('+')}）` : '';
+        tbAddLog(`▶ 启动超级石循环：${displayItem(bestHit.key)}（${bestHit.sec === 'spot' ? '定点' : '野生'}）${coTag}`);
         refreshUi();
         return true;
       }
     }
     state.tbMegaStoneCur = '';
+    state.tbMegaStoneDeferNote = '队列天气/冷却未到，暂回主场刷级等待窗口';
     return false;
   }
 
@@ -17727,10 +18509,13 @@
       const active = !!(state.loop?.running && (state.loop.target?.kind === 'gem' || state.loop.target?.kind === 'gem-spot'));
       const waitingW = active && state.loop.status === 'waiting' && /等待/.test(state.loop.last || '');
       const remain = state.tbMegaStoneQueue.filter(k => !tbMegaStoneDone(save, k, state.tbMegaStopMode));
-      const hitKey = remain.find(k => tbPickMegaStoneWork(save, k, now));
+      const bestHit = tbSelectBestMegaStone(save, remain, now);
       if (active && !waitingW) return { ok: true, active: true, uninterruptible: false, badge: '🟢 刷石中：' + displayItem(state.tbMegaStoneCur || state.loop.target?.item || '').replace(/进化石$/, '石') };
-      if (hitKey) return { ok: true, active: false, uninterruptible: false, badge: '🟢 可刷：' + displayItem(hitKey).replace(/进化石$/, '石') + ' (' + remain.length + '颗)' };
-      return { ok: false, active: false, uninterruptible: false, badge: remain.length ? ('🟡 队列天气未到 (' + remain.length + '颗)') : '⚪ 队列为空（点⚙配置）' };
+      if (bestHit) {
+        const co = bestHit.overlapCount >= 2 ? `·联刷×${bestHit.overlapCount}` : '';
+        return { ok: true, active: false, uninterruptible: false, badge: '🟢 可刷：' + displayItem(bestHit.key).replace(/进化石$/, '石') + co + ' (' + remain.length + '颗)' };
+      }
+      return { ok: false, active: false, uninterruptible: false, badge: remain.length ? ('🟡 天气/冷却未到·已让路主场 (' + remain.length + '颗)') : '⚪ 队列为空（点⚙配置）' };
     }
     // home fallback（若正开启愤怒之湖红暴鲤龙且尚未捕获，兜底优先刷愤怒之湖 ch=20；抓到后自动恢复原兜底章）
     const huntingRedG = !!(state.tbRedGyaraAuto && !save.adv?.gifts?.['red-gyarados']);
@@ -18532,22 +19317,35 @@
         bodyHtml = '<div class="pcopt-mut">未读取到周二传说超级团体战轮换表</div>';
       } else {
         const v = tuesdayView(data, save, tue, now);
-        bodyHtml = `<div class="pcopt-mut" style="font-size:11.5px;margin-bottom:4px">${esc(v.windowLine)} · ${esc(v.pickMark + v.pickWord)}：<b>${esc(v.pickNames || '待定')}</b> · 奖励：${esc(v.rail)}</div>
+        const multiGroupBtn = v.pickBosses.length >= 2
+          ? `<button class="btn small" data-tue-sim="${esc(v.pickBosses.join(','))}" ${state.tbTueSimBusy || state.busy ? 'disabled' : ''}>${state.tbTueSimBusy ? '计算中…' : `⚡ 一键双开模拟(${v.pickBosses.length}首领)`}</button>`
+          : '';
+        bodyHtml = `<div class="pcopt-row" style="justify-content:space-between;align-items:center;margin-bottom:4px;gap:6px">
+            <span class="pcopt-mut" style="font-size:11.5px">${esc(v.windowLine)} · ${esc(v.pickMark + v.pickWord)}：<b>${esc(v.pickNames || '待定')}</b></span>
+            ${multiGroupBtn}
+          </div>
+          <div class="pcopt-mut" style="font-size:11px;margin-bottom:4px">奖励：${esc(v.rail)}</div>
           <div class="pcopt-ms-list">${v.rows.map(r => {
             const lv = v.levelOf(r);
             const chip = v.chipOf(r, lv);
             const picked = v.pickBosses.includes(r.id);
             const zoneZh = zhZoneName(r.zone?.zone || '对应分区');
+            const sim = state.tbTueSim?.[r.id];
+            const simStrip = sim
+              ? `<div style="margin-top:3px;font-size:11px;color:#fde047">📊 本箱实测：T4 <b>${winPct(sim.t4)}</b> · T5 <b>${winPct(sim.t5)}</b> · ✦异色 <b>${winPct(sim.t6)}</b>${sim.teamNames?.length ? ` <span class="pcopt-mut">｜${esc(sim.teamNames.slice(0, 4).join('、'))}${sim.teamNames.length > 4 ? '…' : ''}</span>` : ''}</div>`
+              : '';
             return `<div class="pcopt-ms-card${picked ? ' live' : ''}${lv === 'lock' ? ' lock' : ''}">
               <div class="pcopt-ms-top">
                 <div class="pcopt-ms-ico">${sprOf(r.id, 30)}</div>
                 <div class="pcopt-ms-main">
                   <div class="pcopt-ms-title"><b>${esc(displayName(r.id))}</b> ${picked ? `<span class="pcopt-tag ok">${esc(v.pickMark + v.pickWord)}</span>` : ''} <span class="pcopt-tag">${esc(chip)}</span></div>
                   <div class="pcopt-ms-sub">${esc(zoneZh)} · ${esc(v.gemsOf(r.id))}</div>
+                  ${simStrip}
                 </div>
               </div>
               <div class="pcopt-ms-acts">
                 <button class="btn small ${lv === 'now' ? '' : 'ghost'}" data-ms-act="goto" data-screen="raid" ${ctx.menu?.raid ? 'disabled' : ''}>➡️ 前往活动页</button>
+                <button class="btn small ghost" data-tue-sim="${r.id}" ${state.tbTueSimBusy || state.busy ? 'disabled' : ''}>${state.tbTueSimBusy ? '测算中…' : '📊 测算胜率'}</button>
                 <span class="pcopt-mut" style="font-size:11px">${esc(v.needOf(r, lv) || (lv === 'now' ? '今日周二可挑战' : '已完成'))}</span>
               </div>
             </div>`;
@@ -19420,7 +20218,8 @@
       : null;
     const megaSig = curTab === 'mega' && hasData
       ? [state.tbMegaFilter, state.tbMegaShowDone, state.tbMegaExpand, state.gemNote, state.tbMegaStopMode,
-          state.tbMegaStoneQueue.join(','), (state.tbMegaChaseShiny || []).join(','),
+          state.tbMegaStoneQueue.join(','), (state.tbMegaChaseShiny || []).join(','), state.tbMegaStoneDeferNote,
+          state.tbTueSimBusy, Object.values(state.tbTueSim || {}).map(x => x.id + ':' + x.at).join(','),
           state.loop?.running && state.loop.target?.item, save.adv?.zone?.mch,
           Math.floor(nowMs / 60000), JSON.stringify(save.mega?.g || {}), JSON.stringify(save.mega?.s || {}),
           JSON.stringify(save.mega?.nd || {}), JSON.stringify(save.mega?.qd || {}), JSON.stringify(save.mega?.dry || {}),
@@ -19529,6 +20328,10 @@
         startRoamerHunt(id);
       });
       // 💎 超级石中心筛选 / 搜索 / 单击行动按钮
+      el.querySelectorAll('[data-tue-sim]').forEach(b => b.onclick = () => {
+        const ids = String(b.dataset.tueSim || '').split(',').map(Number).filter(Boolean);
+        tbRunTuesdaySimUi(ids);
+      });
       el.querySelectorAll('[data-ms-flt]').forEach(b => b.onclick = () => {
         state.tbMegaFilter = b.dataset.msFlt; state.gemNote = ''; refreshUi();
       });
@@ -20230,6 +21033,8 @@
     megaTuesdayInfo, dayFile, freshDayFile, parisDayStr, parseFormHours, pensionSlotsState,
     readFriendLentMap, friendLentOffers, friendPtsAndLevel, friendLootBonusOf, regionDoneBySave, raidLentPicks, markScores, markRecommended, currentPickerKey,
     underBestOf, normalizeWeatherKey, tbUnderReceiptBtn, tbJournalSample, tbJournalDiff, tbJirachiWishDue,
+    underFixedRoll, underAwayDice, underKCurrentN, underKVerifyServerSeed, underKModeAvailable, underKLootTable, underKFloorPlan, underKOptimizeBay, underKScanIdleSummary,
+    tbSelectBestMegaStone, tbSimTuesdayBoss,
     templateCandidates, runTemplateTest,
     eliteLeaguePlan, eliteLeagueFoes, summarizeEliteLeagueSim, runEliteLeagueOptimizer,
     buildFullBoxSnapshot, computeMissingDexPlan, tbGemReadable, tbGemLabel, tbCheckUnderShop, tbAutoEatBerries,
