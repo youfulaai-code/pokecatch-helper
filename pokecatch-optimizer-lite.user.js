@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.43
-// @description  精简稳定全能版 v43：根治 position:fixed 元素（#modal-root.open / .rc-fx / 窄屏侧栏）因 offsetParent===null 导致 tbVisible 恒为 false、自选宝石弹窗(.lgp-modal)与进化过场无法自动点掉的底层缺陷；新增手动选宝石防误关识别（仅保护手点 [data-lg-pick]）、修复跨地区连打精英联盟切地区判据、精英接力期间后台巡检让路不打断并缩短瞬时重试与更新缓存。
+// @version      1.20.9-lite.44
+// @description  精简稳定全能版 v44：全面适配游戏 v0.6.41（培育屋独立百变怪槽位 m.lay 拆分防误计辅助位、刷新精英 V/异色削弱与培育糖果大加强缓存）；新增好友借宠全链路评分与外援推荐（地下通道/每日团战/精英神兽与周二Mega/精英联盟 #evt-lend 实时 0-100 评分与地下 +3%–15% 好友收益标签、地下/团战可选含借宠寻优、精英神兽与精英联盟 1 键最强外援换入建议，挂机自动队列严格零消耗每日借宠额度）。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -29,7 +29,7 @@
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.43';
+  const SCRIPT_VER = '1.20.9-lite.44';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -1471,34 +1471,126 @@
     lastFriendsList = Array.isArray(parsed?.friends) ? parsed.friends : null;
     return lastFriendsList;
   }
-  function readFriendLentMap(data, save) {
+  const REGION_CHAMPION_BADGE = {
+    kanto: 'Maître',
+    johto: 'Maître Johto',
+    hoenn: 'Maître Hoenn',
+    sinnoh: 'Maître Sinnoh',
+    unova: 'Maître Unys',
+    kalos: 'Maître Kalos',
+  };
+  function regionDoneBySave(save, regKey) {
+    if (!regKey) return true;
+    const badge = REGION_CHAMPION_BADGE[regKey];
+    if (!badge) return true;
+    return Array.isArray(save?.adv?.badges) && save.adv.badges.includes(badge);
+  }
+  function friendPtsAndLevel(save, data, friendObj) {
+    if (!friendObj?.uid) return { pts: 0, lv: 0, lootBonus: 0 };
+    const fp = save?.fl?.fp?.[friendObj.uid];
+    const ownFp = (Array.isArray(fp) && (!friendObj.since || fp[1] === friendObj.since)) ? (+fp[0] || 0) : 0;
+    const inFp = (Array.isArray(friendObj.fpIn) && (!friendObj.since || friendObj.fpIn[1] === friendObj.since)) ? (+friendObj.fpIn[0] || 0) : 0;
+    const pts = Math.max(0, (+friendObj.pts || 0) + ownFp + inFp);
+    const levels = data?.cfg?.FRIENDS?.LEVELS || [1, 15, 40, 80];
+    const loots = data?.cfg?.FRIENDS?.LOOT || [0.03, 0.06, 0.10, 0.15];
+    const lv = levels.filter(x => pts >= x).length;
+    const lootBonus = lv > 0 ? (+loots[lv - 1] || 0) : 0;
+    return { pts, lv, lootBonus };
+  }
+  function friendLootBonusOf(save, data, friendUid) {
+    if (!friendUid) return 0;
+    const friends = readCloudFriends();
+    if (!friends) return 0;
+    const f = friends.find(x => x && x.uid === friendUid && (!x.status || x.status === 'accepted'));
+    return f ? friendPtsAndLevel(save, data, f).lootBonus : 0;
+  }
+  function readFriendLentMap(data, save, now = Date.now()) {
     const out = new Map();
     const maxLv = data?.cfg?.MAX_LEVEL ?? 100;
     const maxSb = Math.round((data?.cfg?.SHINY_DEX?.MAX ?? 0.2) * 100);
-    const copies = save?.lend?.copies;
-    if (copies && typeof copies === 'object') {
-      for (const [uid, m] of Object.entries(copies)) {
-        if (m && String(uid).startsWith('f:')) out.set(uid, m);
+    for (const copies of [save?.lend?.copies, save?.fl?.copies]) {
+      if (copies && typeof copies === 'object') {
+        for (const [uid, m] of Object.entries(copies)) {
+          if (m && String(uid).startsWith('f:')) out.set(uid, m);
+        }
       }
     }
     const friends = readCloudFriends();
+    const today = parisDayStr(now);
     if (friends) {
       for (const f of friends) {
         if (!f?.uid || !Array.isArray(f.lend)) continue;
+        if (f.status && f.status !== 'accepted') continue;
+        const { pts, lv: friendLv, lootBonus } = friendPtsAndLevel(save, data, f);
         for (const j of f.lend) {
-          if (!j || !j.u || j.id == null) continue;
+          if (!j || !j.u) continue;
+          if (j.e && j.e <= today) continue;
+          if (j.f && j.f > today) continue;
+          const sid = j.i != null ? j.i : j.id;
+          if (sid == null) continue;
+          const sp = data?.species?.[sid];
+          if (sp && legendSp(sp)) continue;
           const uid = `f:${f.uid}:${j.u}`;
-          out.set(uid, {
-            uid, id: j.id,
+          const prev = out.get(uid);
+          const built = {
+            ...(prev && typeof prev === 'object' ? prev : {}),
+            uid, id: sid,
             level: Math.max(1, Math.min(maxLv, j.level | 0)),
             xp: 0, shiny: !!j.shiny,
             ...(j.shiny && Number.isFinite(j.sb) && j.sb >= 0 ? { sb: Math.min(j.sb | 0, maxSb) } : {}),
             ...(j.rank >= 1 && j.rank <= 5 ? { rank: j.rank | 0 } : {}),
             ...(j.taste && typeof j.taste === 'object' ? { taste: j.taste } : {}),
-            lent: { from: f.uid, name: f.name || '', u: j.u },
-          });
+            lent: { from: f.uid, name: f.name || '', u: j.u, pts, friendLv, lootBonus, live: true },
+          };
+          out.set(uid, built);
         }
       }
+    }
+    return out;
+  }
+  function friendLentOffers(save, data, opts = {}) {
+    const now = opts.now ?? Date.now();
+    const today = parisDayStr(now);
+    const fl = save?.fl || {};
+    const usedMap = fl.day === today && fl.used && typeof fl.used === 'object' ? fl.used : {};
+    const maxPerFriend = 3;
+    const usedByFriend = new Map();
+    for (const k of Object.keys(usedMap)) {
+      if (!usedMap[k] || !String(k).startsWith('f:')) continue;
+      const fuid = String(k).split(':')[1];
+      if (fuid) usedByFriend.set(fuid, (usedByFriend.get(fuid) || 0) + 1);
+    }
+    const hereLock = opts.reg && !regionDoneBySave(save, opts.reg) ? '需先通关该地区联盟' : null;
+    const ugBlocked = opts.mode === 'under' ? new Set([...undergroundBlocked(save, now)].map(String)) : null;
+    const exclude = opts.excludeUids ? new Set([...opts.excludeUids].map(String)) : null;
+    const lentMap = readFriendLentMap(data, save, now);
+    const out = [];
+    for (const mon of lentMap.values()) {
+      if (!mon?.lent?.from || !mon.lent.live) continue;
+      const sp = data?.species?.[mon.id];
+      if (!sp || legendSp(sp)) continue;
+      const form = data?.forms?.[mon.id];
+      const isMega = !!(sp.mega || form?.mega);
+      const baseId = isMega ? (megaBaseOf(data, mon.id) ?? mon.id) : (form?.base ?? mon.id);
+      const monReg = isMega ? regionOfSpeciesId(data, baseId) : (form?.region || regionOfSpeciesId(data, baseId));
+      let lockWhy = hereLock;
+      if (!lockWhy && monReg && !regionDoneBySave(save, monReg)) lockWhy = '所属地区联盟未通关';
+      if (!lockWhy && usedMap[mon.uid]) lockWhy = '今日已借用';
+      if (!lockWhy && (usedByFriend.get(mon.lent.from) || 0) >= maxPerFriend) lockWhy = '该好友今日借满3只';
+      if (!lockWhy && exclude?.has(String(mon.uid))) lockWhy = '已在其他槽位/队伍中';
+      if (!lockWhy && ugBlocked?.has(String(mon.uid))) lockWhy = '今日地下通道已派出';
+      if (lockWhy && !opts.includeLocked) continue;
+      const friendName = String(mon.lent.name || '好友').split('#')[0];
+      out.push({
+        mon,
+        locked: !!lockWhy,
+        lockWhy: lockWhy || '',
+        friendUid: mon.lent.from,
+        friendName,
+        friendLv: mon.lent.friendLv || 0,
+        lootBonus: mon.lent.lootBonus || 0,
+        pts: mon.lent.pts || 0,
+      });
     }
     return out;
   }
@@ -2199,17 +2291,19 @@
     const ids = new Set(team.map(c => Number(c?.species?.id ?? c?.mon?.id ?? c?.id ?? 0)));
     return pairs.some(([a, bs]) => ids.has(a) && (bs || []).some(b => ids.has(b)));
   };
-  // 统一全模式队伍合法性校验器（严格对齐 app.c66a5bfb29.js t.Game + t.EventTeam）
+  // 统一全模式队伍合法性校验器（严格对齐 app.b24eef4629.js t.Game + t.EventTeam，含好友借宠上限）
   function isTeamLegal(team, data, opts = {}) {
     if (!Array.isArray(team) || !team.length) return false;
     const speciesMode = !!opts.species;
     const maxLegends = opts.maxLegends != null ? opts.maxLegends : Infinity;
     const maxMegas = opts.maxMegas != null ? opts.maxMegas : 1;
+    const maxLent = opts.maxLent != null ? opts.maxLent : Infinity;
+    const maxOwn = opts.maxOwn != null ? opts.maxOwn : Infinity;
     if (opts.maxSize != null && team.length > opts.maxSize) return false;
     const seenUid = new Set();
     const seenKey = new Set();
     const ids = [];
-    let legN = 0, megaN = 0;
+    let legN = 0, megaN = 0, lentN = 0, ownN = 0;
     for (let i = 0; i < team.length; i++) {
       const item = team[i];
       if (!item) return false;
@@ -2219,6 +2313,12 @@
       if (uid != null) {
         if (seenUid.has(uid)) return false;
         seenUid.add(uid);
+      }
+      const isLent = !!(mon.lent || (uid && uid.startsWith('f:')));
+      if (isLent) {
+        if (++lentN > maxLent) return false;
+      } else {
+        if (++ownN > maxOwn) return false;
       }
       if (isMegaSp(sp || mon, data)) {
         if (++megaN > maxMegas) return false;
@@ -2976,6 +3076,14 @@
         if (!lentMap) lentMap = readFriendLentMap(data, save);
         const lm = lentMap.get(String(u));
         if (lm && data.species[lm.id]) cands.push(lm);
+      }
+    }
+    if (Array.isArray(opts.extraMons) && opts.extraMons.length) {
+      const seen = new Set(cands.map(c => String(c.uid)));
+      for (const em of opts.extraMons) {
+        if (!em || !data.species[em.id] || seen.has(String(em.uid))) continue;
+        seen.add(String(em.uid));
+        cands.push(em);
       }
     }
     const branchesOf = opts.branches === false ? (c => [c.id]) : (c => evolvedBranches(data, save, c, level));
@@ -7477,7 +7585,9 @@
     const mineSize = state.data.cfg.RAID?.MINE ?? 2;
     const lendHidden = document.querySelector('#evt-lendline')?.hidden !== false;
     const isFete15 = slotCount === mineSize && lendHidden;
-    return { id, name: state.data.species[id].name, isFete15 };
+    const save = readSave();
+    const reg = tbDailyRaidStatus(save)?.reg || regionOfSpeciesId(state.data, id) || null;
+    return { id, name: state.data.species[id].name, isFete15, reg };
   }
   function raidBoss(rc) {
     const cfg = state.data.cfg;
@@ -7604,22 +7714,69 @@
     return { ranked, team: bestTeam, dps: teamDps, rounds };
   }
   const raidRankScore = (x, killRounds) => x.dps * Math.min(x.alive, killRounds);
-  async function fastestClear(rc) {
+  function raidLentPicks(boss, save, rc, ownTeam = [], opts = {}) {
+    const cfg = state.data?.cfg || {};
+    const levelCap = cfg.RAID?.LEVEL ?? 100;
+    const maxLent = Math.max(0, opts.maxLent != null ? opts.maxLent : (cfg.RAID?.LENT ?? 4));
+    const maxLegends = opts.maxLegends != null ? opts.maxLegends : (cfg.RAID?.LEGENDS ?? 1);
+    const offers = friendLentOffers(save, state.data, { reg: rc?.reg || null, mode: 'raid' });
+    const scored = offers.map(o => {
+      const m = o.mon;
+      try {
+        const sp = state.data.species[m.id];
+        const proj = {
+          id: m.id, level: Math.min(m.level || levelCap, levelCap), shiny: !!m.shiny, owned: false,
+          ...(m.shiny && Number.isFinite(m.sb) && m.sb >= 0 ? { sb: m.sb } : {}),
+          ...(m.rank > 0 ? { rank: m.rank } : {}), ...(m.taste ? { taste: m.taste } : {}),
+          types: sp.types,
+        };
+        const dps = raidDps(proj, boss);
+        const incoming = state.engine.bestDamage(boss.mon, proj) / Math.max(1, cfg.TEAM_SIZE) * boss.dmgMult;
+        return { mon: m, species: sp, proj, dps, hp: state.engine.maxHp(proj), alive: incoming > 0 ? state.engine.maxHp(proj) / incoming : 999, friendName: o.friendName };
+      } catch (e) {
+        logError('raid lent: dps failed for ' + m.id, e);
+        return null;
+      }
+    }).filter(Boolean).sort((a, b) => b.dps - a.dps);
+    const legOpts = { species: false, maxLegends, maxMegas: 1, maxLent };
+    const picked = [];
+    for (const x of scored) {
+      if (picked.length >= maxLent) break;
+      if (isTeamLegal(ownTeam.concat(picked, [x]), state.data, legOpts)) picked.push(x);
+    }
+    return { scored, picked, dps: picked.reduce((a, t) => a + t.dps, 0) };
+  }
+  async function fastestClear(rc, opts = {}) {
     const boss = state.raidBoss;
     const save = readSave();
-    const picks = raidPicks(boss, save, { maxLegends: rc?.isFete15 ? Infinity : (state.data?.cfg?.RAID?.LEGENDS ?? 1) });
-    const team = picks.team.map(x => ({
+    const maxLegends = rc?.isFete15 ? Infinity : (state.data?.cfg?.RAID?.LEGENDS ?? 1);
+    const picks = raidPicks(boss, save, { maxLegends });
+    const ownTeam = picks.team.map(x => ({
       mon: x.mon, dps: x.dps, species: state.data.species[x.mon.id],
       proj: x.proj, base: { id: x.mon.id }, hp: x.hp, alive: x.alive,
     }));
-    setScores('raid:' + rc.id, picks.ranked.map(x => ({
+    const lentRes = !rc?.isFete15 ? raidLentPicks(boss, save, rc, ownTeam, { maxLegends }) : { scored: [], picked: [], dps: 0 };
+    const scoreRows = picks.ranked.map(x => ({
       uid: x.mon.uid, id: x.mon.id, level: x.mon.level, shiny: !!x.mon.shiny, rank: x.mon.rank || 0, raw: raidRankScore(x, picks.rounds),
-    })));
+    }));
+    for (const lx of lentRes.scored) {
+      scoreRows.push({
+        uid: lx.mon.uid, id: lx.mon.id, level: lx.mon.level, shiny: !!lx.mon.shiny, rank: lx.mon.rank || 0,
+        raw: raidRankScore(lx, picks.rounds), lent: true, friendName: lx.friendName,
+      });
+    }
+    setScores('raid:' + rc.id, scoreRows);
+    const useLent = !opts.auto && !rc?.isFete15 && !!state.raidUseLent && lentRes.picked.length > 0;
+    const lentTeam = lentRes.picked.map(x => ({
+      mon: x.mon, dps: x.dps, species: x.species, proj: x.proj, base: { id: x.mon.id }, hp: x.hp, alive: x.alive,
+    }));
+    const team = useLent ? ownTeam.concat(lentTeam) : ownTeam;
     state.raidTeam = { key: 'raid:' + rc.id, team };
-    const myDps = picks.dps;
-    log('debug', 'raid: dps check', { myDps, perMon: team.map(t => [t.mon.id, Math.round(t.dps * 10) / 10]), levels: team.map(t => t.mon.level), alive: team.map(t => Math.round(t.alive * 10) / 10), bossHp: boss.maxHp, hpPower: boss.hpPower, dmgMult: boss.dmgMult });
-    state.evtOdds = { key: 'raid:' + rc.id, text: `队伍 DPS ${myDps >= 1000 ? (myDps / 1000).toFixed(1) + 'k' : Math.round(myDps)} · ${displayName(rc.id)} ${Math.round(boss.maxHp / Math.max(1, myDps))} 回合` };
-    log('info', 'raid: fastest clear', { boss: displayName(rc.id), picks: team.map(t => displayName(t.mon.id) + ' ' + Math.round(t.dps || 0)) });
+    state.raidLentTop = { key: 'raid:' + rc.id, picks: lentTeam, totalDps: lentRes.dps };
+    const myDps = team.reduce((a, t) => a + (t.dps || 0), 0);
+    log('debug', 'raid: dps check', { myDps, useLent, perMon: team.map(t => [t.mon.id, Math.round(t.dps * 10) / 10]), levels: team.map(t => t.mon.level), alive: team.map(t => Math.round(t.alive * 10) / 10), bossHp: boss.maxHp, hpPower: boss.hpPower, dmgMult: boss.dmgMult });
+    state.evtOdds = { key: 'raid:' + rc.id, text: `队伍 DPS ${myDps >= 1000 ? (myDps / 1000).toFixed(1) + 'k' : Math.round(myDps)}${useLent ? `（含 ${lentTeam.length} 借宠）` : ''} · ${displayName(rc.id)} ${Math.round(boss.maxHp / Math.max(1, myDps))} 回合` };
+    log('info', 'raid: fastest clear', { boss: displayName(rc.id), useLent, picks: team.map(t => displayName(t.mon.id) + ' ' + Math.round(t.dps || 0)) });
     await applyToEventPicker(team);
     const allyDps = [];
     const grpButtons = [...document.querySelectorAll('#screen-raid .rc-grp')];
@@ -8086,6 +8243,22 @@
     const input = document.querySelector('#evt-search');
     if (input && input.value) { input.value = ''; syncInput(input); await sleep(120); }
   }
+  async function switchEventPickerTab(tab) {
+    const seg = document.querySelector('#evt-seg');
+    const btn = seg?.querySelector(`button[data-tab="${tab}"]`);
+    if (!btn) return false;
+    const gridSel = tab === 'lend' ? '#evt-lend' : '#evt-pc';
+    const curGrid = document.querySelector(gridSel);
+    if (!btn.classList.contains('on') || (curGrid && curGrid.hidden)) {
+      btn.click();
+      await tbWaitFor(() => {
+        const g = document.querySelector(gridSel);
+        return g && !g.hidden;
+      }, 500, 40);
+      await sleep(80);
+    }
+    return true;
+  }
   async function applyToEventPicker(team) {
     const slots = $$('#evt-team .slot');
     if (!slots.length) return 0;
@@ -8104,24 +8277,41 @@
       }
     }
     const input = document.querySelector('#evt-search');
-    let done = 0;
+    // 先放自有宠（pc 标签），再放借宠（lend 标签），最多切一次标签避免来回抖动
+    const order = [];
     for (let i = 0; i < Math.min(team.length, slots.length); i++) {
+      if (!String(team[i].mon.uid).startsWith('f:')) order.push(i);
+    }
+    for (let i = 0; i < Math.min(team.length, slots.length); i++) {
+      if (String(team[i].mon.uid).startsWith('f:')) order.push(i);
+    }
+    let done = 0;
+    let activeTab = 'pc';
+    for (const i of order) {
       const uid = String(team[i].mon.uid);
+      const isLent = uid.startsWith('f:');
+      const wantTab = isLent ? 'lend' : 'pc';
+      const gridSel = isLent ? '#evt-lend' : '#evt-pc';
       const getSlot = idx => $$('#evt-team .slot')[idx];
       let slot = getSlot(i);
-      if (!slot) break;
+      if (!slot) continue;
       if (String(slot.dataset.uid || '') === uid) { done++; continue; }
+      if (activeTab !== wantTab) {
+        if (input && input.value) { input.value = ''; syncInput(input); await sleep(80); }
+        await switchEventPickerTab(wantTab);
+        activeTab = wantTab;
+      }
       let placed = false;
       for (let attempt = 0; attempt < 3 && !placed; attempt++) {
         slot = getSlot(i);
         if (!slot) break;
         let cell = $$('#evt-team .slot').find(s => String(s.dataset.uid || '') === uid)
-          || document.querySelector(`#evt-pc .pc-cell[data-uid="${uid}"]`);
+          || document.querySelector(`${gridSel} .pc-cell[data-uid="${uid}"]`);
         if (!cell && input) {
           const mon = monByUid(readSave(), uid);
           input.value = mon ? searchKey(mon.id, true) : '';
           syncInput(input);
-          cell = await waitFor(() => document.querySelector(`#evt-pc .pc-cell[data-uid="${uid}"]`), 1500);
+          cell = await waitFor(() => document.querySelector(`${gridSel} .pc-cell[data-uid="${uid}"]`), 1500);
         }
         if (!cell) break;
         if (cell.classList.contains('evt-lock')) {
@@ -8149,6 +8339,9 @@
       if (placed) done++;
     }
     if (input && input.value) { input.value = ''; syncInput(input); }
+    if (activeTab !== 'pc' && !team.some(t => String(t.mon.uid).startsWith('f:'))) {
+      await switchEventPickerTab('pc');
+    }
     return done;
   }
   function worldBossContext() {
@@ -8336,6 +8529,9 @@
     cfTeam: null, cfKey: '', cfSim: null,
     bbTeam: null, bbKey: '', bbInfo: null,
     legOnlyMaxLv: (() => { try { const v = localStorage.getItem('pcopt-leg-maxlv'); return v == null ? true : v === '1'; } catch { return true; } })(),
+    ugUseLent: (() => { try { return localStorage.getItem('pcopt-ug-lent') === '1'; } catch { return false; } })(),
+    raidUseLent: (() => { try { return localStorage.getItem('pcopt-raid-lent') === '1'; } catch { return false; } })(),
+    ugLentTip: null, raidLentTop: null, legLentTip: null, elLentTip: null,
     tbAutoDismiss: (() => { try { const v = localStorage.getItem('pcopt-auto-dismiss'); return v == null ? true : v === '1'; } catch { return true; } })(),
     tbOnlyNow: true,
     tbNote: '',
@@ -8721,48 +8917,79 @@
     return `<div class="rp-pks">${team.map(t => {
       const has = inTeam.has(String(t.mon.uid));
       const score = sc?.get(t.mon.uid)?.score;
-      const label = copyLabel(t.mon);
-      const title = `${displayName(t.species.id)} ${label}：${has ? '已在队伍中' : '点击添加这只'}`;
+      const isLent = !!(t.mon.lent || String(t.mon.uid).startsWith('f:'));
+      const fShort = isLent ? String(t.mon.lent?.name || '好友').split('#')[0].slice(0, 6) : '';
+      const bonusPct = isLent && key?.startsWith('under:') && (t.mon.lent?.lootBonus > 0) ? Math.round(t.mon.lent.lootBonus * 100) : 0;
+      const label = isLent ? `🤝${fShort}${bonusPct ? ' +' + bonusPct + '%' : ''}` : copyLabel(t.mon);
+      const title = `${displayName(t.species.id)} ${copyLabel(t.mon)}${isLent ? `（好友 ${fShort} 借出${bonusPct ? ` · 收益 +${bonusPct}%` : ''}）` : ''}：${has ? '已在队伍中' : '点击添加这只'}`;
       return `<button class="rp-pk${has ? ' in' : ''}"${has ? '' : ` data-pcopt-add="${esc(String(t.mon.uid))}"`} title="${esc(title)}"><span class="dc-hero fr-mon" style="--m:${m}">${sprOf(t.species.id, m - 2)}</span><small>${score != null ? '评分 ' + score : ''}</small><span class="mine">${has ? '已在队伍中' : esc(label)}</span></button>`;
     }).join('')}</div>`;
   }
   const bindCards = el => {
     el.onclick = e => {
+      const sw = e.target.closest('[data-pcopt-swap-in]');
+      if (sw) {
+        e.preventDefault();
+        addMonByUid(sw.dataset.pcoptSwapIn, sw.dataset.pcoptSwapOut || null).catch(err => logError('swap lent', err));
+        return;
+      }
       const b = e.target.closest('[data-pcopt-add]');
       if (b) { e.preventDefault(); addMonByUid(b.dataset.pcoptAdd).catch(err => logError('add by uid', err)); }
     };
   };
-  async function addMonByUid(uid) {
+  async function addMonByUid(uid, replaceUid = null) {
+    const sUid = String(uid);
+    const isLent = sUid.startsWith('f:');
     const save = readSave();
-    const mon = save && monByUid(save, uid);
+    const mon = save && monByUid(save, sUid);
     const slots = $$('#evt-team .slot');
-    if (!mon) { showPickHint('电脑里已经没有这只宝可梦了，重新评分后再试。'); return false; }
+    if (!mon) { showPickHint(isLent ? '好友借宠列表里已经没有这只宝可梦了，刷新好友列表后再试。' : '电脑里已经没有这只宝可梦了，重新评分后再试。'); return false; }
     if (!slots.length) { showPickHint('队伍槽位还没画出来，稍后再点一次。'); return false; }
-    if (slots.some(el => String(el.dataset.uid) === String(uid))) { showPickHint('这只已经在队伍里了。'); return false; }
-    const grid = document.querySelector('#evt-pc');
+    if (slots.some(el => String(el.dataset.uid) === sUid)) { showPickHint('这只已经在队伍里了。'); return false; }
+    if (isLent) {
+      await switchEventPickerTab('lend');
+    } else {
+      const lendEl = document.querySelector('#evt-lend');
+      if (lendEl && !lendEl.hidden) await switchEventPickerTab('pc');
+    }
+    const gridSel = isLent ? '#evt-lend' : '#evt-pc';
+    const grid = document.querySelector(gridSel);
     const input = document.querySelector('#evt-search');
     if (grid && grid.style.display === 'none') { grid.style.display = ''; window.dispatchEvent(new Event('resize')); await waitFor(() => grid.querySelector('.pc-cell'), 800); }
-    const find = () => document.querySelector(`#evt-pc .pc-cell[data-uid="${uid}"]`);
+    const find = () => document.querySelector(`${gridSel} .pc-cell[data-uid="${sUid}"]`);
     let cell = find();
     if (!cell && input) {
       input.value = searchKey(mon.id, true);
       syncInput(input);
-      cell = await waitFor(find);
+      cell = await waitFor(find, 1500);
     }
     let done = false;
     if (cell) {
-      const slot = slots.find(el => !el.dataset.uid) || slots[slots.length - 1];
+      const rc = raidContext();
+      const ownCap = state.data?.cfg?.RAID?.MINE ?? 2;
+      const isRaidSplit = !!(rc && !rc.isFete15 && slots.length > ownCap);
+      let slot = null;
+      if (replaceUid) slot = slots.find(el => String(el.dataset.uid || '') === String(replaceUid)) || null;
+      if (!slot && isRaidSplit) {
+        const pool = isLent ? slots.slice(ownCap) : slots.slice(0, ownCap);
+        slot = pool.find(el => !el.dataset.uid) || pool[pool.length - 1] || slots[slots.length - 1];
+      } else if (!slot && isLent) {
+        slot = slots.find(el => String(el.dataset.uid || '').startsWith('f:'))
+          || slots.find(el => !el.dataset.uid) || slots[slots.length - 1];
+      } else if (!slot) {
+        slot = slots.find(el => !el.dataset.uid) || slots[slots.length - 1];
+      }
       dragToSlot(cell, slot);
-      done = !!(await waitFor(() => $$('#evt-team .slot').some(el => String(el.dataset.uid) === String(uid)), 2000));
+      done = !!(await waitFor(() => $$('#evt-team .slot').some(el => String(el.dataset.uid) === sUid), 2000));
     } else {
-      log('warn', 'add by uid: the cell is not in the game grid', { uid, id: mon.id });
+      log('warn', 'add by uid: the cell is not in the game grid', { uid: sUid, id: mon.id, isLent });
     }
     if (input && input.value) { input.value = ''; syncInput(input); }
     refreshUi();
     if (!done) {
       const ug = undergroundContext();
-      const lock = ug ? undergroundLock(save, uid, ug.bay) : null;
-      showPickHint(lock ? '派不出去：' + lock.why : '没能放进队伍：这只当前不可参加，或界面还没刷新，再点一次试试。');
+      const lock = ug && !isLent ? undergroundLock(save, sUid, ug.bay) : null;
+      showPickHint(lock ? '派不出去：' + lock.why : (isLent ? '没能借入：该好友宠今日已用完、所属地区未通关，或与队内 Mega/同种冲突。' : '没能放进队伍：这只当前不可参加，或界面还没刷新，再点一次试试。'));
     } else {
       showPickHint(null);
     }
@@ -9049,6 +9276,10 @@
       #evt-pop>.pcopt-block,#evt-pop-side>.pcopt-block{margin:0;padding:0;border:0;background:none;flex:1 1 260px;min-width:0}
       .pcopt-score{position:absolute;left:2px;bottom:2px;z-index:3;font-size:11px;line-height:15px;padding:0 5px;
         border-radius:7px;color:#fff;font-weight:700;pointer-events:none;background:hsl(calc(var(--s,0) * 1.2deg) 60% 32%)}
+      .pcopt-lent-bonus{position:absolute;left:2px;top:2px;z-index:3;font-size:10px;line-height:13px;padding:0 4px;
+        border-radius:4px;background:rgba(16,185,129,.9);color:#fff;font-weight:700;pointer-events:none}
+      .pcopt-lent-tip{margin-top:4px;padding:4px 7px;border-radius:6px;border:1px solid rgba(56,189,248,.35);
+        background:rgba(56,189,248,.08);font-size:12px;line-height:1.45;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
       #pcopt-pc .pc-cell{cursor:pointer}
       #pcopt-pc .pc-cell.evt-lock{cursor:not-allowed}
       #pcopt-pc .pc-cell.evt-lock:after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
@@ -11276,6 +11507,16 @@
       + (o.rounds ? `、平均 ${o.rounds} 回合拿下` : '') + shiny + lent
       + (moved ? ' · 之后换过人选，这是旧阵容的数，点按钮重测' : '') + left + '</div>';
   }
+  function renderLentTipHtml(tip, key) {
+    if (!tip || tip.key !== key || !tip.lentMon) return '';
+    const m = tip.lentMon;
+    const fShort = String(tip.friendName || m.lent?.name || '好友').split('#')[0];
+    const mName = `${displayName(m.id)}${m.shiny ? '✨' : ''}${m.rank > 0 ? ' R' + m.rank : ''}`;
+    const repName = tip.replaceMon ? displayName(tip.replaceMon.id) : '';
+    const bonusTxt = tip.lootBonus > 0 ? `(+${Math.round(tip.lootBonus * 100)}%)` : '';
+    const btn = `<button class="btn small ghost" style="padding:1px 6px;font-size:11px" data-pcopt-swap-in="${esc(String(m.uid))}" data-pcopt-swap-out="${esc(String(tip.replaceMon?.uid || ''))}">一键换入</button>`;
+    return `<div class="pcopt-lent-tip"><span>🤝 最强外援：借 <b>${esc(fShort)}·${esc(mName)}</b>${bonusTxt}${repName ? ` 替 ${esc(repName)}` : ''} → ${tip.gainHtml}</span>${btn}</div>`;
+  }
   function mountLegendBox(ctx) {
     state.legBoss = ctx.zone.id;
     state.legTier = ctx.tier;
@@ -11292,6 +11533,7 @@
         <div class="pcopt-mut">${legendInfo()}</div>
         <div class="pcopt-mut">${legendOddsLine(!pickCarriesShiny)}</div>
         ${pickOddsLine(key, pickerTeamUids(ctx.teamKey))}
+        ${renderLentTipHtml(state.legLentTip, key)}
         <div class="pcopt-row" style="margin-top:4px;gap:8px;flex-wrap:wrap;align-items:center">
           <select data-act="opt-goal" ${state.busy ? 'disabled' : ''} title="优化器 2.0 寻优策略：智能稳速（<98%冲胜率、≥98%冲回合最速）、极限冲胜（专攻精英II~V）、极速清场（速刷抓捕）" style="padding:2px 6px;border-radius:4px;font-size:12px">
             <option value="smart"${(state.optGoal || 'smart') === 'smart' ? ' selected' : ''}>🎯 智能稳速</option>
@@ -11313,6 +11555,7 @@
       </div>`;
     const sig = JSON.stringify([key, state.busy, state.legOnlyMaxLv !== false, state.optGoal || 'smart',
       state.legMeta && state.legMeta.key === ctx.zone.id + ':' + ctx.tier ? [state.legMeta.evaluated, state.legMeta.ms] : null,
+      state.legLentTip?.key === key ? [state.legLentTip.lentMon?.uid, state.legLentTip.replaceMon?.uid, state.legLentTip.at] : null,
       team && team.map(t => t.mon.uid).join(','),
       [...teamUidsNow(ctx.teamKey)].join(','),
       state.legOdds && state.legOdds.key === ctx.zone.id + ':' + ctx.tier && [state.legOdds.winChance, state.legOdds.rounds, state.legOdds.pCatch, state.legOdds.attempts, state.legOdds.sWinChance, state.legOdds.sRounds],
@@ -11499,30 +11742,52 @@
     const key = 'raid:' + rc.id;
     const saved = state.evtOdds?.key === key ? state.evtOdds.text : '';
     const picks = state.raidTeam?.key === key ? state.raidTeam.team : null;
+    const lentTop = !rc.isFete15 && !state.raidUseLent && state.raidLentTop?.key === key ? state.raidLentTop : null;
     const po = state.pickOdds && state.pickOdds.key === key ? state.pickOdds : null;
     const odds = po ? pickOddsLine(key, pickerTeamUids(null),
       ` · 我方 ${po.mine} 只 + 队友 ${po.allies} 只`
       + (po.allies ? '' : '（首领血量按满员大厅算，槽里没队友时这个数明显偏低）')) : '';
+    const lentToggleHtml = !rc.isFete15
+      ? `<div class="pcopt-row" style="margin:4px 0 2px;gap:8px"><label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer" title="勾选后点「最快通关」自动按 2 自有 + 最多 4 好友借宠填满 6 槽（挂机自动队列默认不消耗每日借宠额度）"><input type="checkbox" data-act="raid-lent" ${state.raidUseLent ? 'checked' : ''}> 含好友借宠(最多${state.data?.cfg?.RAID?.LENT ?? 4}只)</label></div>`
+      : '';
+    const lentTopHtml = lentTop && lentTop.picks.length
+      ? `<div class="pcopt-lent-tip"><span>🤝 好友高伤借宠推荐（不占我方 2 坑，点击直加）：</span>${lentTop.picks.map(t => {
+        const fShort = String(t.mon.lent?.name || '好友').split('#')[0].slice(0, 6);
+        return `<button class="btn small ghost" style="padding:1px 6px;font-size:11px" data-pcopt-add="${esc(String(t.mon.uid))}" title="好友 ${esc(fShort)} · ${copyLabel(t.mon)} · 预计攻击 ${Math.round(t.dps || 0)}">${esc(fShort)}·${esc(displayName(t.species.id))} (${Math.round(t.dps || 0)})</button>`;
+      }).join('')}</div>`
+      : '';
     const html = `
       <div class="rp-side"><h4>优化器${state.raidBusy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
         ${picks && picks.length ? pickCards(picks, null, key) : ''}
+        ${lentToggleHtml}
+        ${lentTopHtml}
         <div class="pcopt-mut">${esc(displayName(rc.id))} · ${boss ? boss.maxHp.toLocaleString('en-US') + ' HP' : ''} · ${esc(zhTypes(state.data.species[rc.id]?.types))}</div>
         <div class="pcopt-mut">${esc(saved) || '点击“最快通关”以填满队伍和队友'}</div>
         ${odds}
         ${errLine()}
       </div>`;
-    const sig = JSON.stringify([key, state.raidBusy, saved, picks && picks.map(t => t.mon.uid).join(','), [...teamUidsNow(null)].join(','), po && [po.win, po.rounds, po.at, po.allies], state.scores?.key === key ? state.scores.at : null, state.errors]);
-    mountBlock(pickerHost(state.data?.cfg?.RAID?.MINE ?? 2), 'raid', sig, html, bindCards, { after: '.rp-side' });
+    const sig = JSON.stringify([key, state.raidBusy, !!state.raidUseLent, saved, picks && picks.map(t => t.mon.uid).join(','),
+      lentTop && lentTop.picks.map(t => t.mon.uid).join(','),
+      [...teamUidsNow(null)].join(','), po && [po.win, po.rounds, po.at, po.allies], state.scores?.key === key ? state.scores.at : null, state.errors]);
+    mountBlock(pickerHost(state.data?.cfg?.RAID?.MINE ?? 2), 'raid', sig, html, el => {
+      bindCards(el);
+      const cb = el.querySelector('[data-act="raid-lent"]');
+      if (cb) cb.onchange = () => {
+        state.raidUseLent = cb.checked;
+        try { localStorage.setItem('pcopt-raid-lent', cb.checked ? '1' : '0'); } catch {}
+        refreshUi();
+      };
+    }, { after: '.rp-side' });
   }
-  async function runRaidClear(rc) {
+  async function runRaidClear(rc, opts = {}) {
     if (state.raidBusy) return;
     state.raidBusy = true;
     const key = 'raid:' + rc.id;
     state.evtOdds = { key, text: '计算中…' };
     refreshUi();
-    log('info', 'raid ui: fastest clear clicked', { boss: displayName(rc.id) });
+    log('info', 'raid ui: fastest clear clicked', { boss: displayName(rc.id), auto: !!opts.auto });
     try {
-      await fastestClear(rc);
+      await fastestClear(rc, opts);
     } catch (e) {
       logError('raid: fastest clear', e);
       state.evtOdds = { key, text: '错误：' + e.message };
@@ -11561,32 +11826,47 @@
     return set;
   }
   function markRecommended() {
-    const grid = document.querySelector('#evt-pc');
-    if (!grid) return;
-    const legend = raidContext() ? null : pickerContext();
-    const ug = legend ? null : undergroundContext();
-    let team = legend ? state.legTeam : (ug ? state.ugTeam : null);
-    if (legend && state.legTeamKey !== legend.zone.id + ':' + legend.tier) team = null;
-    if (ug && state.ugTeamKey !== ug.theme.key) team = null;
-    if (!team || !team.length) { grid.querySelectorAll('.pcopt-rec').forEach(e => e.remove()); return; }
-    const uids = new Set(team.map(c => c.mon.uid));
+    const grids = [document.querySelector('#evt-pc'), document.querySelector('#evt-lend')].filter(Boolean);
+    if (!grids.length) return;
+    const rc = raidContext();
+    const legend = rc ? null : pickerContext();
+    const ug = (rc || legend) ? null : undergroundContext();
+    const el = (rc || legend || ug) ? null : eliteLeagueContext();
+    let team = null;
+    if (rc && state.raidTeam?.key === 'raid:' + rc.id) team = state.raidTeam.team;
+    else if (legend && state.legTeamKey === legend.zone.id + ':' + legend.tier) team = state.legTeam;
+    else if (ug && state.ugTeamKey === ug.theme.key) team = state.ugTeam;
+    else if (el && state.elTeamKey === el.regionKey + ':' + el.tier) team = state.elTeam;
+    const extraUids = new Set();
+    if (legend && state.legLentTip?.key === 'legend:' + legend.zone.id + ':' + legend.tier && state.legLentTip.lentMon?.uid) extraUids.add(String(state.legLentTip.lentMon.uid));
+    if (ug && state.ugLentTip?.key === 'under:' + ug.theme.key && state.ugLentTip.lentMon?.uid) extraUids.add(String(state.ugLentTip.lentMon.uid));
+    if (el && state.elLentTip?.key === 'eliteLeague:' + el.regionKey + ':' + el.tier && state.elLentTip.lentMon?.uid) extraUids.add(String(state.elLentTip.lentMon.uid));
+    if (rc && state.raidLentTop?.key === 'raid:' + rc.id) for (const t of state.raidLentTop.picks || []) extraUids.add(String(t.mon.uid));
+    if ((!team || !team.length) && !extraUids.size) {
+      for (const g of grids) g.querySelectorAll('.pcopt-rec').forEach(e => e.remove());
+      return;
+    }
+    const uids = new Set([...(team || []).map(c => String(c.mon.uid)), ...extraUids]);
     const gameSet = legend && state.engine ? legendGameSet(legend) : new Set();
-    for (const cell of grid.querySelectorAll('.pc-cell[data-uid]')) {
-      const uid = cell.dataset.uid;
-      const want = uids.has(uid);
-      let tag = cell.querySelector('.pcopt-rec');
-      if (!want) { if (tag) tag.remove(); continue; }
-      const both = legend ? gameSet.has(uid) : cell.classList.contains('eff-up');
-      if (!tag) {
-        tag = document.createElement('span');
-        tag.className = 'pcopt-rec';
-        tag.dataset.uid = uid;
-        tag.textContent = '▲';
-        cell.style.position = 'relative';
-        cell.appendChild(tag);
+    for (const grid of grids) {
+      for (const cell of grid.querySelectorAll('.pc-cell[data-uid]')) {
+        const uid = String(cell.dataset.uid);
+        const want = uids.has(uid);
+        let tag = cell.querySelector('.pcopt-rec');
+        if (!want) { if (tag) tag.remove(); continue; }
+        const both = legend ? gameSet.has(uid) : cell.classList.contains('eff-up');
+        const isTipOnly = extraUids.has(uid) && !(team || []).some(c => String(c.mon.uid) === uid);
+        if (!tag) {
+          tag = document.createElement('span');
+          tag.className = 'pcopt-rec';
+          tag.dataset.uid = uid;
+          tag.textContent = '▲';
+          cell.style.position = 'relative';
+          cell.appendChild(tag);
+        }
+        tag.classList.toggle('both', both);
+        tag.title = isTipOnly ? '优化器推荐好友外援' : (both ? '我的选择 · 游戏也推荐' : '我的优化器选择');
       }
-      tag.classList.toggle('both', both);
-      tag.title = both ? '我的选择 · 游戏也推荐' : '我的优化器选择';
     }
   }
   function setScores(key, rows) {
@@ -11606,27 +11886,61 @@
     const ctx = pickerContext();
     if (ctx) return 'legend:' + ctx.zone.id + ':' + ctx.tier;
     const ug = undergroundContext();
-    return ug ? 'under:' + ug.theme.key : null;
+    if (ug) return 'under:' + ug.theme.key;
+    const el = eliteLeagueContext();
+    return el ? 'eliteLeague:' + el.regionKey + ':' + el.tier : null;
   }
   function markScores() {
-    const grid = document.querySelector('#evt-pc');
+    const pcGrid = document.querySelector('#evt-pc');
+    const lendGrid = document.querySelector('#evt-lend');
     const key = currentPickerKey();
     const sc = key && state.scores?.key === key ? state.scores : null;
-    if (!grid) { mountScoreSort(null, null); return; }
-    for (const cell of grid.querySelectorAll('.pc-cell[data-uid]')) {
-      const r = sc?.map.get(cell.dataset.uid);
-      let chip = cell.querySelector('.pcopt-score');
-      if (!r) { if (chip) chip.remove(); continue; }
-      if (!chip) {
-        chip = document.createElement('span');
-        chip.className = 'pcopt-score';
-        cell.style.position = 'relative';
-        cell.appendChild(chip);
+    const grids = [pcGrid, lendGrid].filter(Boolean);
+    if (!grids.length) { mountScoreSort(null, null); return; }
+    const isUnder = !!(key && key.startsWith('under:'));
+    for (const grid of grids) {
+      const isLend = grid === lendGrid;
+      for (const cell of grid.querySelectorAll('.pc-cell[data-uid]')) {
+        const uid = String(cell.dataset.uid);
+        const r = sc?.map.get(uid);
+        let chip = cell.querySelector('.pcopt-score');
+        if (!r) {
+          if (chip) chip.remove();
+        } else {
+          if (!chip) {
+            chip = document.createElement('span');
+            chip.className = 'pcopt-score';
+            cell.style.position = 'relative';
+            cell.appendChild(chip);
+          }
+          const text = String(r.score);
+          if (chip.textContent !== text) {
+            chip.textContent = text;
+            chip.style.setProperty('--s', r.score);
+            chip.title = isLend ? '优化器好友借宠评分（与本箱统一基准，最佳 = 100）' : '优化器评分（最佳 = 100）';
+          }
+        }
+        let bTag = cell.querySelector('.pcopt-lent-bonus');
+        const bonusPct = isLend && isUnder && r?.lootBonus > 0 ? Math.round(r.lootBonus * 100) : 0;
+        if (bonusPct > 0) {
+          if (!bTag) {
+            bTag = document.createElement('span');
+            bTag.className = 'pcopt-lent-bonus';
+            cell.style.position = 'relative';
+            cell.appendChild(bTag);
+          }
+          const bTxt = '+' + bonusPct + '%';
+          if (bTag.textContent !== bTxt) {
+            bTag.textContent = bTxt;
+            bTag.title = `好友度地下收益加成：+${bonusPct}% ₽/碎片/道具（晶洞不变）`;
+          }
+        } else if (bTag) {
+          bTag.remove();
+        }
       }
-      const text = String(r.score);
-      if (chip.textContent !== text) { chip.textContent = text; chip.style.setProperty('--s', r.score); chip.title = '优化器评分（最佳 = 100）'; }
     }
-    mountScoreSort(sc, grid);
+    const lendActive = !!(lendGrid && !lendGrid.hidden);
+    mountScoreSort(lendActive ? null : sc, pcGrid);
   }
   function mountScoreSort(sc, grid) {
     const filters = document.querySelector('#evt-pick .pc-filters');
@@ -11679,7 +11993,7 @@
     const inTeam = new Set($$('#evt-team .slot').map(el => el.dataset.uid).filter(Boolean));
     const perSpecies = new Map();
     for (const r of sc.map.values()) {
-      if (inTeam.has(r.uid)) continue;
+      if (inTeam.has(r.uid) || r.lent || String(r.uid).startsWith('f:')) continue;
       const cur = perSpecies.get(r.id);
       if (!cur || r.raw > cur.raw) perSpecies.set(r.id, r);
     }
@@ -11972,7 +12286,7 @@
     for (const z of zones) { after.after(z); after = z; }
   }
   const DITTO_ID = 132;
-  // v0.6.40 培育屋槽位状态：严格拆分寄放位(!m.sup)与辅助位(m.sup)，并结合 PENSION.LEVELS + pts 准确算已开放上限
+  // v0.6.41 培育屋槽位状态：严格拆分寄放位(!m.sup && !m.lay)、辅助位(!!m.sup && !m.lay)与独立普通百变怪槽(!!m.lay)，结合 PENSION.LEVELS + pts 准确算已开放上限
   function pensionSlotsState(save, data = state.data) {
     const pen = save?.pension || {};
     const cfgP = data?.cfg?.PENSION || {};
@@ -11980,8 +12294,9 @@
     const levels = Array.isArray(cfgP.LEVELS) ? cfgP.LEVELS : [[60, 'slots'], [800, 'eggs'], [2500, 'support'], [6000, 'slots'], [13000, 'eggs'], [25000, 'slots'], [44000, 'eggs']];
     const byLv = kind => 1 + levels.filter(([need, k]) => k === kind && pts >= need).length;
     const mons = Array.isArray(pen.mons) ? pen.mons.filter(Boolean) : [];
-    const boarders = mons.filter(m => !m.sup);
-    const supports = mons.filter(m => !!m.sup);
+    const boarders = mons.filter(m => !m.sup && !m.lay);
+    const supports = mons.filter(m => !!m.sup && !m.lay);
+    const layDitto = mons.find(m => !!m.lay) || null;
     const eggs = Array.isArray(pen.eggs) ? pen.eggs.filter(Boolean) : [];
     const maxSlots = cfgP.SLOTS || 4;
     const maxSup = cfgP.SUPPORT || 2;
@@ -11989,7 +12304,7 @@
     const openSlots = Math.min(maxSlots, Math.max(pen.open?.slots ?? 1, byLv('slots'), boarders.length));
     const openSupports = Math.min(maxSup, Math.max(pen.open?.support ?? 1, byLv('support'), supports.length));
     const openEggs = Math.min(maxEggs, Math.max(pen.open?.eggs ?? 1, byLv('eggs'), eggs.length));
-    return { boarders, supports, eggs, usedSlots: boarders.length, usedSupports: supports.length, openSlots, openSupports, openEggs };
+    return { boarders, supports, layDitto, hasLayDitto: !!layDitto, eggs, usedSlots: boarders.length, usedSupports: supports.length, openSlots, openSupports, openEggs };
   }
   function layingLeft(pen, now = Date.now()) {
     if (!pen || !Array.isArray(pen.mons) || !pen.mons.some(m => m?.mon?.id === DITTO_ID)
@@ -12226,7 +12541,7 @@
         for (let waited = 0; !url && waited < 30000; waited += 250) { await sleep(250); url = bundleUrl(); }
       }
       if (!url) { state.errors = ['游戏 bundle 尚未加载']; log('warn', 'data: the game bundle is not on the page yet'); return; }
-      const cacheKey = 'bundle:v42';
+      const cacheKey = 'bundle:v44';
       const cached = store.get(cacheKey, null);
       let data = null;
       if (cached && cached.url === url) {
@@ -12606,18 +12921,72 @@
         .map(c => ({ ...c, hpCur: c.hp }));
       const maxLvCands = rawCands.filter(c => (c.mon.level || 0) >= cap);
       const cands = maxLvCands.length >= ctx.size ? maxLvCands : rawCands;
-      const opt = optimizeUndergroundTeam(save, ctx.theme, cands, ctx.size, 950);
+      const lentOffers = friendLentOffers(save, state.data, { reg: UNDERGROUND_REGION, mode: 'under', bay: ctx.bay, excludeUids: blocked });
+      const lentRaw = lentOffers.length
+        ? projectCandidates(state.engine, state.data, save, cap,
+            { branches: false, anyRegion: true, linkStash: false, realLevel: true, only: ['__none__'], extraMons: lentOffers.map(o => o.mon) })
+            .map(c => ({ ...c, hpCur: c.hp }))
+        : [];
+      const lentScored = lentRaw.length ? scoreCandidates(state.engine, state.data, foes, lentRaw, cap, true) : [];
+      if (lentScored.length) rankCandidates(lentScored, state.preset);
+      const useLent = !!state.ugUseLent && lentRaw.length > 0;
+      const opt = optimizeUndergroundTeam(save, ctx.theme, useLent ? cands.concat(lentRaw) : cands, ctx.size, 950, { maxLent: useLent ? 1 : 0 });
       state.ugTeam = opt.team || [];
       state.ugTeamKey = ctx.theme.key;
       state.ugPlan = opt.plan || null;
-      setScores('under:' + ctx.theme.key, (opt.scored || []).map(c => ({
-        uid: c.mon.uid, id: c.species.id, level: c.mon.level, shiny: !!c.mon.shiny, rank: c.mon.rank || 0, raw: scoreFor(c, state.preset),
+      state.ugLentTip = null;
+      if (!useLent && state.ugTeam.length && opt.plan && lentScored.length) {
+        const probePool = [];
+        const seenL = new Set();
+        const addL = (arr, n) => {
+          for (const c of arr) {
+            if (probePool.length >= 6 || n <= 0) break;
+            if (seenL.has(c.mon.uid)) continue;
+            seenL.add(c.mon.uid); probePool.push(c); n--;
+          }
+        };
+        addL(lentScored, 4);
+        addL(lentScored.slice().sort((a, b) => ((b.mon.lent?.lootBonus || 0) - (a.mon.lent?.lootBonus || 0)) || (scoreFor(b, state.preset) - scoreFor(a, state.preset))), 2);
+        const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1, maxLent: 1 };
+        let bestSwap = null;
+        const baseEq = opt.plan.eqShards || 0, baseF = opt.plan.avgFloor || 0;
+        for (const lc of probePool) {
+          for (let si = 0; si < state.ugTeam.length; si++) {
+            const trial = state.ugTeam.slice();
+            trial[si] = lc;
+            if (!isTeamLegal(trial, state.data, legOpts)) continue;
+            const p = tbBestUndergroundStart(save, trial, ctx.theme, 16);
+            if (!p) continue;
+            const gainPct = baseEq > 0 ? (p.eqShards - baseEq) / baseEq : 0;
+            const floorGain = (p.avgFloor || 0) - baseF;
+            if ((gainPct >= 0.03 || floorGain >= 5) && (!bestSwap || p.eqShards > bestSwap.plan.eqShards)) {
+              bestSwap = { lc, rep: state.ugTeam[si], plan: p, gainPct, floorGain };
+            }
+          }
+        }
+        if (bestSwap) {
+          const pctStr = Math.round(bestSwap.gainPct * 100);
+          state.ugLentTip = {
+            key: 'under:' + ctx.theme.key,
+            lentMon: bestSwap.lc.mon,
+            replaceMon: bestSwap.rep.mon,
+            friendName: bestSwap.lc.mon.lent?.name || '',
+            lootBonus: bestSwap.lc.mon.lent?.lootBonus || 0,
+            gainHtml: `预计 <b>${Math.round(baseF)}→${Math.round(bestSwap.plan.avgFloor)} 层</b> / 等值碎片 <b>${pctStr >= 0 ? '+' : ''}${pctStr}%</b>`,
+            at: Date.now(),
+          };
+        }
+      }
+      const allScored = useLent ? (opt.scored || []) : [...(opt.scored || []), ...lentScored];
+      setScores('under:' + ctx.theme.key, allScored.map(c => ({
+        uid: c.mon.uid, id: c.species.id, level: c.mon.level, shiny: !!c.mon.shiny, rank: c.mon.rank || 0,
+        raw: scoreFor(c, state.preset), lent: !!c.mon.lent, lootBonus: c.mon.lent?.lootBonus || 0,
       })));
       if (!state.ugTeam.length) state.errors = [cands.length
         ? '同侧候选里没能撑过该主题的 100 级队伍（可用 ' + cands.length + ' 只）'
         : '没有可派往地下通道的 100 级候选（须与神奥同侧，且今天未派出、不在糖果工厂里）'];
       log('info', 'underground optimizer v2: done', {
-        theme: ctx.theme.name, guards: foes.length, pool: cands.length, evaluated: opt.evaluated, ms: opt.ms,
+        theme: ctx.theme.name, guards: foes.length, pool: cands.length, lentPool: lentRaw.length, useLent, evaluated: opt.evaluated, ms: opt.ms,
         start: opt.plan?.bestStart, avgFloor: opt.plan ? Math.round(opt.plan.avgFloor) : 0,
         team: state.ugTeam.map(t => displayName(t.species.id)),
       });
@@ -12632,8 +13001,8 @@
     const save = readSave();
     const foes = state.data ? undergroundFoes(ctx.theme, state.data, save) : [];
     const team = state.ugTeamKey === ctx.theme.key ? state.ugTeam : null;
-    const m = cardSize();
-    const rows = team && team.length ? pickCards(team, ctx.eventKey, 'under:' + ctx.theme.key) : '';
+    const key = 'under:' + ctx.theme.key;
+    const rows = team && team.length ? pickCards(team, ctx.eventKey, key) : '';
     const linkNote = save?.link ? `（连接 ${esc(capText(save.link.to))}：${save.link.side === 'to' ? '身在该侧，神奥侧才可派' : '已返回，神奥侧可派'}）` : '';
     const plan = state.ugTeamKey === ctx.theme.key ? state.ugPlan : null;
     const eqNote = plan?.eqShards ? ` · 约 <b>${Math.round(plan.realShards || 0)}</b> 真碎片 + 晶洞折算 ≈ <b>${Math.round(plan.eqShards).toLocaleString()}</b> 碎片等值` : '';
@@ -12644,13 +13013,28 @@
       <div class="rp-side"><h4>优化器${state.busy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
         ${rows || '<div class="pcopt-mut">运行优化器以获得队伍</div>'}
         ${planLine}
+        ${renderLentTipHtml(state.ugLentTip, key)}
+        <div class="pcopt-row" style="margin:4px 0 2px;gap:8px">
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer" title="勾选后「⛏ 优化+」会将好友借宠纳入 2 自有 + 1 借宠寻优（自动计入 +3%–15% 好友度碎片加成；后台自动地下巡检默认不消耗借宠额度）">
+            <input type="checkbox" data-act="ug-lent" ${state.ugUseLent ? 'checked' : ''}> 含好友借宠(最多1只)
+          </label>
+        </div>
         <div class="pcopt-mut">${esc(zhUgTheme(ctx.theme))}（${esc(zhTypes(ctx.theme.types))}）· ${foes.length} 只守卫（属性 ×${state.data?.cfg?.UNDERGROUND?.GUARD_MULT ?? 2}）· 真实 Lv.${state.data?.cfg?.MAX_LEVEL ?? 100} 优先 · ${ctx.size} 只队伍 · 与神奥同侧${linkNote}</div>
         ${errLine()}
       </div>`;
-    const sig = JSON.stringify([ctx.theme.key, state.busy, team && team.map(t => t.mon.uid).join(','),
-      plan && `${plan.bestStart}:${Math.round(plan.avgFloor)}`,
-      [...teamUidsNow(ctx.eventKey)].join(','), state.scores?.key === 'under:' + ctx.theme.key ? state.scores.at : null, state.errors]);
-    mountBlock(pickerHost(ctx.size), 'underground', sig, html, bindCards, { after: '.rp-side' });
+    const sig = JSON.stringify([ctx.theme.key, state.busy, !!state.ugUseLent, team && team.map(t => t.mon.uid).join(','),
+      plan && `${plan.bestStart}:${Math.round(plan.avgFloor)}:${Math.round(plan.eqShards || 0)}`,
+      state.ugLentTip?.key === key ? [state.ugLentTip.lentMon?.uid, state.ugLentTip.replaceMon?.uid, state.ugLentTip.at] : null,
+      [...teamUidsNow(ctx.eventKey)].join(','), state.scores?.key === key ? state.scores.at : null, state.errors]);
+    mountBlock(pickerHost(ctx.size), 'underground', sig, html, el => {
+      bindCards(el);
+      const cb = el.querySelector('[data-act="ug-lent"]');
+      if (cb) cb.onchange = () => {
+        state.ugUseLent = cb.checked;
+        try { localStorage.setItem('pcopt-ug-lent', cb.checked ? '1' : '0'); } catch {}
+        refreshUi();
+      };
+    }, { after: '.rp-side' });
   }
   // 糖果工厂（Fabrique de Bonbons）敌人池 + 真实 1v1 车轮战推层模拟 + 最优 6 人队优化器
   function candyFactoryPool(dayType, data, save) {
@@ -13395,8 +13779,46 @@
       state.elTeam = winner;
       state.elTeamKey = tKey;
       state.elSim = { ...winnerRes, runs: finalRuns, plan, projected: !state.fixOnlyHighLv, evaluated, ms: Date.now() - started, at: Date.now() };
-      setScores('eliteLeague:' + tKey, scored.map(c => ({
-        uid: c.mon.uid, id: c.species.id, level: c.mon.level, shiny: !!c.mon.shiny, rank: c.mon.rank || 0, raw: scoreFor(c, state.preset),
+      state.elLentTip = null;
+      const lentAllowed = !document.querySelector('#evt-pick.open') || !!document.querySelector('#evt-seg [data-tab="lend"]');
+      const lentOffers = lentAllowed ? friendLentOffers(save, state.data, { reg: ctx.regionKey, mode: 'eliteLeague' }) : [];
+      const lentCands = lentOffers.length
+        ? projectCandidates(state.engine, state.data, save, cap, { anyRegion: true, branches: false, linkStash: false, eliteTier: ctx.tier, only: ['__none__'], extraMons: lentOffers.map(o => o.mon) })
+        : [];
+      const lentScored = lentCands.length ? scoreCandidates(state.engine, state.data, foes, lentCands, cap, true) : [];
+      if (lentScored.length) rankCandidates(lentScored, state.preset);
+      if (lentScored.length && winner.length) {
+        const legOptsLent = { species: true, maxLegends: state.data.cfg?.ELITE?.LEGENDS ?? 1, maxMegas: 1, maxLent: 1 };
+        const baseRate = winnerRes.rate || 0, baseClr = winnerRes.avgCleared || 0;
+        let bestSwap = null;
+        for (const lc of lentScored.slice(0, 6)) {
+          for (let si = 0; si < winner.length; si++) {
+            const trial = winner.slice();
+            trial[si] = lc;
+            if (!isTeamLegal(trial, state.data, legOptsLent)) continue;
+            const rQ = await simEval(trial, 24);
+            if (rQ.rate >= baseRate - 0.02 && (rQ.rate > baseRate + 0.01 || (baseRate < 0.999 && rQ.avgCleared > baseClr + 0.15))) {
+              if (!bestSwap || scoreRes(rQ) > scoreRes(bestSwap.rQ)) bestSwap = { lc, rep: winner[si], trial, rQ };
+            }
+          }
+        }
+        if (bestSwap) {
+          const rC = await simEval(bestSwap.trial, 100);
+          if (rC.rate >= baseRate + 0.015 || (baseRate < 0.999 && rC.rate >= baseRate && rC.avgCleared >= baseClr + 0.2)) {
+            state.elLentTip = {
+              key: 'eliteLeague:' + tKey,
+              lentMon: bestSwap.lc.mon,
+              replaceMon: bestSwap.rep.mon,
+              friendName: bestSwap.lc.mon.lent?.name || '',
+              gainHtml: `通关率 <b>${Math.round(baseRate * 1000) / 10}% → ${Math.round(rC.rate * 1000) / 10}%</b>`,
+              at: Date.now(),
+            };
+          }
+        }
+      }
+      setScores('eliteLeague:' + tKey, [...scored, ...lentScored].map(c => ({
+        uid: c.mon.uid, id: c.species.id, level: c.mon.level, shiny: !!c.mon.shiny, rank: c.mon.rank || 0,
+        raw: scoreFor(c, state.preset), lent: !!c.mon.lent,
       })));
       log('info', 'elite league optimizer v2: done', { region: ctx.regionKey, tier: ctx.tier, rate: winnerRes.rate, evaluated, ms: Date.now() - started, team: winner.map(t => displayName(t.species.id)) });
     } catch (e) {
@@ -13460,13 +13882,16 @@
         ${rows || '<div class="pcopt-mut">点「✨ 优化+」自动按 1 神兽 / 1 Mega / 互斥规则计算 5 连战最优队；或先拖入队伍再点「📊 选中阵容测算」。</div>'}
         ${simLine}
         ${pickLine}
+        ${renderLentTipHtml(state.elLentTip, 'eliteLeague:' + tKey)}
         ${renderWhatIfHtml('eliteLeague:' + tKey)}
         <div class="pcopt-mut">${esc(capText(ctx.regionKey))} · 精英 ${ELITE_ROMAN[ctx.tier]} · Lv.${state.data?.cfg?.MAX_LEVEL ?? 100} 无回血 ${plan.length} 连战（${plan.map(p => esc(p.label)).join(' → ')}）· 抗异常状态</div>
         ${errLine()}
       </div>`;
     const sig = JSON.stringify([tKey, state.busy, state.fixOnlyHighLv, state.fixStrictRules,
       team && team.map(t => t.mon.uid).join(','),
-      sim?.at || 0, psim?.at || 0, state.tbWhatIf?.key === 'eliteLeague:' + tKey ? state.tbWhatIf.at : 0,
+      sim?.at || 0, psim?.at || 0,
+      state.elLentTip?.key === 'eliteLeague:' + tKey ? [state.elLentTip.lentMon?.uid, state.elLentTip.replaceMon?.uid, state.elLentTip.at] : null,
+      state.tbWhatIf?.key === 'eliteLeague:' + tKey ? state.tbWhatIf.at : 0,
       [...teamUidsNow(ctx.eventKey)].join(','), state.scores?.key === 'eliteLeague:' + tKey ? state.scores.at : null, state.errors]);
     mountBlock(pickerHost(ctx.size), 'eliteleague', sig, html, el => {
       bindCards(el);
@@ -13504,13 +13929,33 @@
       const refined = refineLegendTeam(greedy, cands, zone, state.legTier, state.engine, state.data, 1600, state.optGoal || 'smart');
       state.legTeam = refined.team;
       state.legMeta = { key: zone.id + ':' + state.legTier, evaluated: refined.evaluated || 0, ms: refined.ms || 0 };
-      if (cands.length) {
+      state.legLentTip = null;
+      const effTier = (zone?.mega && !state.legTier) ? 1 : (+state.legTier || 0);
+      const legLevel = effTier ? state.data.cfg.MAX_LEVEL : (zone.level ?? state.data.cfg.MAX_LEVEL);
+      const lentAllowed = !document.querySelector('#evt-pick.open') || !!document.querySelector('#evt-seg [data-tab="lend"]');
+      const lentOffers = lentAllowed ? friendLentOffers(save, state.data, { reg: zone.region || null, mode: 'legend' }) : [];
+      const lentCands = lentOffers.length
+        ? projectCandidates(state.engine, state.data, save, legLevel, {
+            anyRegion: true, branches: false, eliteTier: effTier, noHpBoost: !zone?.mch, only: ['__none__'], extraMons: lentOffers.map(o => o.mon)
+          }).map(c => ({ ...c, hpCur: c.hp }))
+        : [];
+      let lentRanked = [];
+      if (cands.length || lentCands.length) {
         const sb = legendBoss(zone, state.legTier, refined.team.length ? refined.team : cands.slice(0, 6), state.engine, state.data);
         if (sb) {
-          setScores('legend:' + zone.id + ':' + state.legTier, cands.map(c => {
+          const ownRows = cands.map(c => {
             const p = legendParts(c, sb, state.legTier, state.engine, state.data);
             return { uid: c.mon.uid, id: c.species.id, level: c.mon.level, shiny: !!c.mon.shiny, rank: c.mon.rank || 0, raw: p.value + p.dot };
+          });
+          lentRanked = lentCands.map(c => {
+            const p = legendParts(c, sb, state.legTier, state.engine, state.data);
+            return { cand: c, raw: p.value + p.dot };
+          }).sort((a, b) => b.raw - a.raw);
+          const lentRows = lentRanked.map(x => ({
+            uid: x.cand.mon.uid, id: x.cand.species.id, level: x.cand.mon.level, shiny: !!x.cand.mon.shiny, rank: x.cand.mon.rank || 0,
+            raw: x.raw, lent: true,
           }));
+          setScores('legend:' + zone.id + ':' + state.legTier, ownRows.concat(lentRows));
         }
       }
       await sleep(0);
@@ -13520,6 +13965,41 @@
         ? legendOdds(zone, state.legTier, state.legTeam, state.engine, state.data, save, 240)
         : null;
       if (state.legOdds) state.legOdds.key = zone.id + ':' + state.legTier;
+      if (state.legOdds && state.legTeam.length && lentRanked.length) {
+        const capLegs = (effTier > 0 || zone.mega || zone.forceLegCap) ? (state.data.cfg?.ELITE?.LEGENDS ?? 1) : Infinity;
+        const legOptsLent = { species: false, maxLegends: capLegs, maxMegas: 1, maxLent: 1 };
+        const baseW = state.legOdds.winChance || 0, baseR = state.legOdds.rounds || 999;
+        let bestSwap = null;
+        for (const item of lentRanked.slice(0, 6)) {
+          const lc = item.cand;
+          for (let si = 0; si < state.legTeam.length; si++) {
+            const trial = state.legTeam.slice();
+            trial[si] = lc;
+            if (!isTeamLegal(trial, state.data, legOptsLent)) continue;
+            const oQ = legendOdds(zone, state.legTier, trial, state.engine, state.data, save, 72);
+            if (!oQ) continue;
+            const better = (oQ.winChance > baseW + 0.015) || (baseW >= 0.98 && oQ.winChance >= baseW - 0.005 && oQ.rounds && (baseR - oQ.rounds >= 0.45));
+            if (better && (!bestSwap || oQ.winChance > bestSwap.oQ.winChance + 0.005 || (Math.abs(oQ.winChance - bestSwap.oQ.winChance) <= 0.005 && (oQ.rounds || 999) < (bestSwap.oQ.rounds || 999)))) {
+              bestSwap = { lc, rep: state.legTeam[si], trial, oQ };
+            }
+          }
+        }
+        if (bestSwap) {
+          const oC = legendOdds(zone, state.legTier, bestSwap.trial, state.engine, state.data, save, 200);
+          const confirmed = oC && ((oC.winChance >= baseW + 0.015) || (baseW >= 0.98 && oC.winChance >= baseW - 0.005 && oC.rounds && (baseR - oC.rounds >= 0.4)));
+          if (confirmed) {
+            const rdPart = (oC.rounds && baseR < 900) ? `（回合 ${baseR.toFixed(1)}→${oC.rounds.toFixed(1)}）` : '';
+            state.legLentTip = {
+              key: 'legend:' + zone.id + ':' + state.legTier,
+              lentMon: bestSwap.lc.mon,
+              replaceMon: bestSwap.rep.mon,
+              friendName: bestSwap.lc.mon.lent?.name || '',
+              gainHtml: `胜率 <b>${winPct(baseW)} → ${winPct(oC.winChance)}</b>${rdPart}`,
+              at: Date.now(),
+            };
+          }
+        }
+      }
       if (state.legOdds && state.legMraid) {
         const so = legendOdds({ ...zone, shiny: true }, state.legTier, state.legTeam, state.engine, state.data, save, 200);
         if (so) { state.legOdds.sWinChance = so.winChance; state.legOdds.sRounds = so.rounds; }
@@ -14715,8 +15195,10 @@
     const baseFighters = teamCands.map(c => {
       const m = c.mon || c;
       const sp = data.species[m.id];
+      const isLent = !!(m.lent || String(m.uid || '').startsWith('f:'));
       const proj = {
-        id: m.id, level: m.level || 100, shiny: !!m.shiny, owned: true, reg: m.reg, types: sp?.types || [],
+        id: m.id, level: m.level || 100, shiny: !!m.shiny, owned: !isLent, reg: m.reg, types: sp?.types || [],
+        ...(isLent && m.shiny && Number.isFinite(m.sb) && m.sb >= 0 ? { sb: m.sb } : {}),
         ...(m.rank > 0 ? { rank: m.rank } : {}), ...(m.taste ? { taste: m.taste } : {}),
         ...(m.ban?.length ? { ban: m.ban } : {}),
       };
@@ -14724,6 +15206,8 @@
       const spe = eng.statsOf(proj)?.spe ?? 100;
       return { uid: m.uid, proj, maxHp, spe };
     });
+    const lentMember = teamCands.map(c => c.mon || c).find(m => m?.lent);
+    const friendLootMult = 1 + (lentMember ? (Number.isFinite(lentMember.lent.lootBonus) ? lentMember.lent.lootBonus : friendLootBonusOf(save, data, lentMember.lent.from)) : 0);
 
     const matchMemo = new Map();
     const getMatch = (a, foeSp, fLv, fRank, smKey, fStatMult) => {
@@ -14789,7 +15273,7 @@
           if (!okFloor) break;
           let b = 0;
           for (let bi = BANDS.length - 1; bi >= 0; bi--) if (f >= BANDS[bi]) { b = bi; break; }
-          runReal += bandWallReal[b] * effMult;
+          runReal += bandWallReal[b] * effMult * friendLootMult;
           runGeo += bandWallGeoEq[b] * effMult;
           if (rng() < campRate) for (let i = 0; i < hps.length; i++) hps[i] = baseFighters[i].maxHp;
           if (f % 10 === 0) {
@@ -14797,7 +15281,7 @@
             const gf = gPool[Math.floor(rng() * gPool.length)];
             if (!fight1v1Fast(hps, gf, flv, rankAt(f, true, rng), fsm * guardMult, rng)) break;
             guards++;
-            runReal += bandGuardReal[b] * effMult;
+            runReal += bandGuardReal[b] * effMult * friendLootMult;
             runGeo += bandGuardGeoEq[b] * effMult;
           }
           lastF = f;
@@ -14823,11 +15307,12 @@
   }
 
   // 地下通道优化器 2.0：直接基于真实 360 层守卫车轮战模拟器做 1-Swap + 2-Swap 寻优 + 全 3! 站位排列优化
-  function optimizeUndergroundTeam(save, theme, cands, size = 3, budgetMs = 800) {
+  function optimizeUndergroundTeam(save, theme, cands, size = 3, budgetMs = 800, opts = {}) {
     const started = Date.now();
     const foes = undergroundFoes(theme, state.data, save);
     if (!cands.length || !foes.length) return { team: [], scored: [], plan: null, evaluated: 0, ms: 0 };
     const cap = state.data.cfg?.MAX_LEVEL ?? 100;
+    const maxLent = opts.maxLent != null ? opts.maxLent : 0;
     const scored = scoreCandidates(state.engine, state.data, foes, cands, cap, true);
     rankCandidates(scored, state.preset);
     const strict = state.fixStrictRules !== false;
@@ -14836,15 +15321,20 @@
     const addP = (arr, limit) => {
       let n = 0;
       for (const c of arr) {
-        if (n >= limit || pool.length >= 28) break;
+        if (n >= limit || pool.length >= 32) break;
         if (seenP.has(c.mon.uid)) continue;
         seenP.add(c.mon.uid); pool.push(c); n++;
       }
     };
-    addP(scored, 18);
-    addP(scored.filter(c => isMegaSp(c.species, state.data)), 5);
-    addP(scored.filter(c => (c.mon.rank || 0) >= 2 || c.mon.shiny), 8);
-    const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1 };
+    addP(scored.filter(c => !c.mon.lent), 18);
+    addP(scored.filter(c => !c.mon.lent && isMegaSp(c.species, state.data)), 5);
+    addP(scored.filter(c => !c.mon.lent && ((c.mon.rank || 0) >= 2 || c.mon.shiny)), 8);
+    if (maxLent > 0) {
+      const lentOnly = scored.filter(c => !!c.mon.lent);
+      addP(lentOnly, 6);
+      addP(lentOnly.slice().sort((a, b) => ((b.mon.lent?.lootBonus || 0) - (a.mon.lent?.lootBonus || 0)) || (scoreFor(b, state.preset) - scoreFor(a, state.preset))), 3);
+    }
+    const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1, maxLent };
     const legal = t => isTeamLegal(t, state.data, legOpts);
     const keySet = t => t.map(c => c.mon.uid).sort().join('|');
     const bestEver = +(save?.under?.best || 0);
@@ -16598,7 +17088,7 @@
     if (mode === 'raid') {
       const rc = await tbWaitFor(() => raidContext(), 1800, 100);
       if (rc) {
-        await runRaidClear(rc);
+        await runRaidClear(rc, { auto: true });
         optimized = true;
         await sleep(320);
       }
@@ -19469,6 +19959,7 @@
     startGemLoop, gemLoopClick, startGemTarget, GEM_CH_LABEL, gemCondBlock, raidChipOf,
     WILD_RANK_SLOTS, WILD_RANK_NODES, megaGemsHtml, gemChannels, gemMilestone, gemTueDetailHtml, tuesdayView,
     megaTuesdayInfo, dayFile, freshDayFile, parisDayStr, parseFormHours, pensionSlotsState,
+    readFriendLentMap, friendLentOffers, friendPtsAndLevel, friendLootBonusOf, regionDoneBySave, raidLentPicks, markScores, markRecommended, currentPickerKey,
     templateCandidates, runTemplateTest,
     eliteLeaguePlan, eliteLeagueFoes, summarizeEliteLeagueSim, runEliteLeagueOptimizer,
     buildFullBoxSnapshot, computeMissingDexPlan, tbGemReadable, tbGemLabel, tbCheckUnderShop, tbAutoEatBerries,
