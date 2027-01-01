@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.44",
-  "updatedAt": "2027-01-01T03:30:17.685Z",
-  "note": "v1.20.9-lite.44: adapt v0.6.41 Day Care m.lay & Elite balance cache; add full FriendLend #evt-lend scoring, underground +3%-15% loot tags, opt-in borrow optimization & 1-click best-borrow advisor (zero auto-burn)",
+  "version": "1.20.9-lite.45",
+  "updatedAt": "2027-01-01T03:45:45.268Z",
+  "note": "v1.20.9-lite.45: fix inline underground data-ug-paid & under.top migration; auto-handle .bb-recap, .hatch-fx gift & Jirachi .wish-fly; normalize sunny/harsh-sun weather, exclude Ditto from battle picks, and add lightweight AFK loot & shiny journal",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
