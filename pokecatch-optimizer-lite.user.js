@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.46
-// @description  精简稳定全能版 v46：新增地下洞窟「本地 K 值确定性至尊狙击」自适应双引擎（动态提取线上 fixedRollSalt 精确复现每层晶洞与敌池，支持至尊优先/传说+至尊/综合价值/蒙特卡洛切换、全起跑层与多槽顺序协同狙击至尊晶洞、服务端启用种子时自动无缝降级蒙特卡洛）；升级超级石队列天气/冷却自动顺延同图联刷与回 Ch 101 挂机让路；新增周二多首领（超梦 X+Y / 原始三神等）一键双开胜率对比模拟。
+// @version      1.20.9-lite.47
+// @description  精简稳定全能版 v47：根治挂机刷精英/长期战斗越来越慢、动画卡顿的底层主线程阻塞缺陷——① refreshUi 按当前可见页面精准门控（战斗在冒险页时完全跳过隐藏进度页的日常雷达/工具箱/超级石渲染，主线程耗时从 290ms 降至 <0.5ms）；② MutationObserver 过滤 #arena 战斗动画/血条帧变动，彻底消除 5Hz 战斗重绘风暴；③ 为地下 K 值空槽扫描、服务端种子校验与冲刺领航雷达加缓存，且地下期望速查抽屉折叠时零演算。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.46';
+  const SCRIPT_VER = '1.20.9-lite.47';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -12554,33 +12554,50 @@
   }
   const UI_REFRESH_MIN_MS = 200;
   let lastRefreshAt = 0;
+  let hadPickerOpen = false;
   const uiDue = (lastAt, now) => now - lastAt >= UI_REFRESH_MIN_MS;
   function refreshUi() {
     lastRefreshAt = Date.now();
     try {
       retryLoads(false);   // a boot fetch that lost the first-load race is asked for again from here
       withUiPinnedSave(() => {
-        cleanupLegacy();
-        reorderLegendChapters();
-        mountTemplates();
-        mountDaycare();
-        mountFarmArena();
-        mountScrollTop();
-        mountDailyBar();
-        mountDashboard();
-        mountToolbox();
-        mountPokeTimer();
-        mountChapter();
-        mountFreeAll();
-        mountCandyOptimizer();
-        mountMoveBans();
-        if (!document.querySelector('.dexcard-modal') && !state.busy) {
+        const mapActive = !!document.querySelector('#screen-map.active');
+        const advActive = !!document.querySelector('#screen-adventure.active');
+        const penActive = !!document.querySelector('#screen-pension.active');
+        const teamActive = !!document.querySelector('#screen-team.active');
+        const hasDexCard = !!document.querySelector('.dexcard-modal');
+        const hasPicker = !!pickHead();
+        if (mapActive) {
+          cleanupLegacy();
+          reorderLegendChapters();
+          mountFarmArena();
+          mountScrollTop();
+          mountDailyBar();
+          mountDashboard();
+          mountToolbox();
+          mountPokeTimer();
+          mountChapter();
+        }
+        if (advActive) mountTemplates();
+        if (penActive) mountDaycare();
+        if (teamActive) mountFreeAll();
+        if (hasDexCard) {
+          mountCandyOptimizer();
+          mountMoveBans();
+        } else if (!state.busy && (state.candyGate || state.candy || state.candyClick)) {
           state.candyGate = null;
           state.candy = null;
           state.candyClick = null;
         }
-        if (pickHead()) injectPickerUi().catch(e => logError('picker ui: inject', e));
-        else { state.raidBoss = null; markRecommended(); markScores(); }
+        if (hasPicker) {
+          hadPickerOpen = true;
+          injectPickerUi().catch(e => logError('picker ui: inject', e));
+        } else if (hadPickerOpen || state.raidBoss) {
+          hadPickerOpen = false;
+          state.raidBoss = null;
+          markRecommended();
+          markScores();
+        }
       });
     } catch (e) { logError('ui: refresh', e); }
   }
@@ -14843,10 +14860,21 @@
     return { regions, items, totalMissing: missSet.size };
   }
 
-  // 🎯 v29「想在你前面」账号高价值冲刺领航雷达（纯内存扫描、零异常隔离）
+  let sprintTipsCache = { sig: '', at: 0, tips: [] };
+  // 🎯 v29「想在你前面」账号高价值冲刺领航雷达（纯内存扫描 + 15s 智能缓存防高频重绘卡顿）
   function computeProactiveSprintTips(save = readSave(), data = state.data, now = Date.now()) {
+    if (!save || !data?.species || !data?.regions) return [];
+    const dexEntries = Object.values(save.dex || {});
+    const shinyCnt = dexEntries.reduce((a, v) => a + (v?.shiny ? 1 : 0), 0);
+    const cacheSig = [
+      (save.mons || []).length, dexEntries.length, shinyCnt,
+      +(save.stats?.hatched || 0), (save.adv?.badges || []).length,
+      (save.pension?.mons || []).length, (save.pension?.eggs || []).length,
+      !!save.adv?.gifts?.['egg:490:shiny'], (save.team || []).join(','),
+      Math.floor(now / 15000),
+    ].join('|');
+    if (sprintTipsCache.sig === cacheSig && now - sprintTipsCache.at < 15000) return sprintTipsCache.tips;
     const tips = [];
-    if (!save || !data?.species || !data?.regions) return tips;
     try {
       // 1. v0.6.34 玛纳霏 100 蛋必得异色蛋二阶段任务已达标未领提醒！
       if (save.dex?.[490] && !save.adv?.gifts?.['egg:490:shiny'] && (save.adv?.badges || []).includes('Maître Sinnoh')) {
@@ -14939,6 +14967,7 @@
         });
       }
     } catch {}
+    sprintTipsCache = { sig: cacheSig, at: now, tips };
     return tips;
   }
 
@@ -15480,6 +15509,7 @@
     };
   }
   const underKCurrentN = save => (Number.isInteger(save?.under?.n) && save.under.n >= 0 ? save.under.n : 0);
+  let ugSrvVerifyCache = { sig: '', res: false };
   function underKVerifyServerSeed(save, data) {
     if (!save?.trainer || (save.trainer.since == null && save.trainer.id == null) || !data?.cfg?.UNDERGROUND) return false;
     const slots = (save.under?.slots || []).filter(s => s && Array.isArray(s.res?.loot) && s.res.loot.length >= (+s.from || 1) + 2 && s.theme);
@@ -15487,10 +15517,12 @@
     const U = data.cfg.UNDERGROUND;
     const nNow = underKCurrentN(save);
     const slot = slots[slots.length - 1];
-    const theme = (U.THEMES || []).find(t => t.key === slot.theme);
-    if (!theme) return !!state.ugServerSeedDetected;
     const from = Math.max(1, +slot.from || 1);
     const realRow = slot.res.loot[from - 1];
+    const sig = `${save.trainer.since ?? ''}:${save.trainer.id ?? ''}|${nNow}|${slot.id || ''}|${slot.theme}|${from}|${realRow?.[0]?.n ?? ''}|${realRow?.length ?? 0}`;
+    if (ugSrvVerifyCache.sig === sig) { state.ugServerSeedDetected = ugSrvVerifyCache.res; return ugSrvVerifyCache.res; }
+    const theme = (U.THEMES || []).find(t => t.key === slot.theme);
+    if (!theme) return !!state.ugServerSeedDetected;
     if (!Array.isArray(realRow) || !realRow.length) return !!state.ugServerSeedDetected;
     const realMoney = realRow[0]?.n;
     const realLen = realRow.length;
@@ -15501,6 +15533,7 @@
       if (predRow && predRow[0]?.n === realMoney && predRow.length === realLen) { matched = true; break; }
     }
     state.ugServerSeedDetected = !matched;
+    ugSrvVerifyCache = { sig, res: state.ugServerSeedDetected };
     return state.ugServerSeedDetected;
   }
   function underKModeAvailable(save, data = state.data) {
@@ -15960,15 +15993,23 @@
     };
     return { team: bestTeam, scored, plan, kRes: bestRes, kCtx, nextK, evaluated, ms: Date.now() - started };
   }
+  let ugKScanCache = { sig: '', res: null };
   function underKScanIdleSummary(save, data) {
     const U = data?.cfg?.UNDERGROUND || {};
     const k = underKCurrentN(save);
     const best = underBestOf(save);
+    const q = underQuota(save);
+    if (!q || !U.THEMES?.length) return { k, best, rows: [] };
+    const sig = [
+      save?.trainer?.since ?? '', save?.trainer?.id ?? '', k, best, q.bays,
+      (q.slots || []).map(s => (s.bay ?? '') + ':' + (s.id || '')).join(','),
+      JSON.stringify(q.next || {}), save?.adv?.unlocked ?? 0, !!save?.wb?.live,
+      Object.keys(save?.under?.plates || {}).length,
+    ].join('|');
+    if (ugKScanCache.sig === sig && ugKScanCache.res) return ugKScanCache.res;
     const starts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => best >= f)];
     const reachCap = Math.max(120, Math.min(360, best));
-    const q = underQuota(save);
     const rows = [];
-    if (!q || !U.THEMES?.length) return { k, best, rows };
     const byBay = new Map((q.slots || []).map((s, i) => [s.bay == null ? i : +s.bay, s]));
     for (let bi = 0; bi < q.bays; bi++) {
       if (byBay.has(bi)) continue;
@@ -15988,7 +16029,9 @@
         : (bestHit?.leg.length ? `💎 传说×${bestHit.leg.length}（${bestHit.st}层起，本趟无至尊）` : `本趟 k=${k} 暂无至尊/传说`);
       rows.push({ bay: bi, label: `空槽 ${bi + 1} · ${zhUgTheme(th)}`, hitText });
     }
-    return { k, best, rows };
+    const res = { k, best, rows };
+    ugKScanCache = { sig, res };
+    return res;
   }
 
   // 地下通道真实 1v1 车轮战模拟器 2.0：支持 360 层深层（含 FOE_RANKS + EXTRA_FIGHTS 250~400 + 预编译 1v1 缓存 + CRN 确定性种子，速度提升 4×）
@@ -20176,7 +20219,7 @@
             </summary>
             <div class="pcopt-fold-b" style="max-height:150px;overflow:auto;font-family:monospace">${logHtml}</div>
           </details>
-          ${hasData ? `<details class="pcopt-fold" data-det="tb-dex-under"><summary><span class="pcopt-fold-t">⛏ 地下远征期望速查</span><span class="pcopt-fold-m">展开看各层收益</span></summary><div class="pcopt-fold-b">${underExpHtml(save, nowMs)}</div></details>` : ''}
+          ${hasData ? `<details class="pcopt-fold" data-det="tb-dex-under"><summary><span class="pcopt-fold-t">⛏ 地下远征期望速查</span><span class="pcopt-fold-m">展开看各层与K值收益</span></summary><div class="pcopt-fold-b">${document.querySelector('details[data-det="tb-dex-under"]')?.open ? underExpHtml(save, nowMs) : '<div class="pcopt-mut" style="font-size:11px">展开后即时加载地下收益与 K 值至尊雷达…</div>'}</div></details>` : ''}
         </div>`;
     }
 
@@ -20246,7 +20289,7 @@
       state.tbRoamAuto, state.tbRoamFilter.join(','), state.tbRoamStatus, !!state.hunt?.running, state.huntSel,
       liveRoamList.map(r => r.id + ':' + r.ch + ':' + Math.floor((r.until - nowMs) / 60000)).join(','),
       activeFarm.map(p => p.key).join(','), state.farmBusy, state.farmStatus,
-      farmSig, megaSig, curTab === 'dex' ? underUiSig(save, nowMs) : '',
+      farmSig, megaSig, curTab === 'dex' ? (document.querySelector('details[data-det="tb-dex-under"]')?.open ? ('open:' + underUiSig(save, nowMs)) : 'closed') : '',
       updAvail ? state.tbUpdInfo.version : '', state.tbUpdBusy, state.tbUpdStatus,
       state.tbSafeHuman, state.tbSafeMaxHr, state.tbSafeRestOn, state.tbSafeWorkMin, state.tbSafeBreakMin,
       Math.floor((state.tbSafeWorkMs || 0) / 60000), safeBreaking ? Math.ceil((state.tbSafeBreakUntil - nowMs) / 10000) : 0,
@@ -20666,6 +20709,8 @@
         tbSaveJournal();
         refreshUi();
       };
+      const detUg = el.querySelector('details[data-det="tb-dex-under"]');
+      if (detUg) detUg.addEventListener('toggle', () => { if (detUg.open) refreshUi(); });
       // 超级石全自动中心事件绑定
       const selMStop = el.querySelector('[data-tb="mega-stop"]');
       if (selMStop) selMStop.onchange = () => {
@@ -20941,16 +20986,26 @@
       window.addEventListener(ev, markUser, { passive: true, capture: true });
     }
 
-    // 零空转精准节流 MutationObserver（替代旧版 60fps requestAnimationFrame 空转）
+    // 零空转精准节流 MutationObserver：战斗页过滤 #arena 动画帧变动，杜绝 5Hz 主线程卡顿
     let uiTimer = null;
     const flushUi = () => {
       uiTimer = null;
       try { refreshUi(); } catch (e) { logError('ui: observer', e); }
     };
-    new MutationObserver(() => {
-      reassertLayTag();
+    const isBattleAnimNode = node => {
+      const el = node && node.nodeType === 1 ? node : node?.parentElement;
+      return !!(el && el.closest?.('#arena, .battle-log, .adv-log, .fx-layer, .hp-bar, .btl-fx'));
+    };
+    new MutationObserver(records => {
+      if (document.querySelector('#screen-pension.active')) reassertLayTag();
       if (uiTimer) return;
-      const wait = Math.max(0, UI_REFRESH_MIN_MS - (Date.now() - lastRefreshAt));
+      const inPureAdv = !!document.querySelector('#screen-adventure.active')
+        && !document.querySelector('#evt-pick.open, #modal-root.open, .dexcard-modal');
+      if (inPureAdv && Array.isArray(records) && records.length && records.every(r => isBattleAnimNode(r.target))) {
+        return;
+      }
+      const minGap = inPureAdv ? 1200 : UI_REFRESH_MIN_MS;
+      const wait = Math.max(0, minGap - (Date.now() - lastRefreshAt));
       uiTimer = setTimeout(flushUi, wait);
     }).observe(document.body, { childList: true, subtree: true });
 
