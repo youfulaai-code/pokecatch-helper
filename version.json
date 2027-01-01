@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.45",
-  "updatedAt": "2027-01-01T03:45:45.268Z",
-  "note": "v1.20.9-lite.45: fix inline underground data-ug-paid & under.top migration; auto-handle .bb-recap, .hatch-fx gift & Jirachi .wish-fly; normalize sunny/harsh-sun weather, exclude Ditto from battle picks, and add lightweight AFK loot & shiny journal",
+  "version": "1.20.9-lite.46",
+  "updatedAt": "2027-01-01T03:58:12.356Z",
+  "note": "v1.20.9-lite.46: add bit-exact Underground local K-value deterministic Supreme Geode sniper with auto Monte Carlo fallback, Mega Stone weather/cooldown smart deferral & joint-farm prioritization, and Tuesday multi-boss dual simulator",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
 }
