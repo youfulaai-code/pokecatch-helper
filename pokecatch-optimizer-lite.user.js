@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.44
-// @description  精简稳定全能版 v44：全面适配游戏 v0.6.41（培育屋独立百变怪槽位 m.lay 拆分防误计辅助位、刷新精英 V/异色削弱与培育糖果大加强缓存）；新增好友借宠全链路评分与外援推荐（地下通道/每日团战/精英神兽与周二Mega/精英联盟 #evt-lend 实时 0-100 评分与地下 +3%–15% 好友收益标签、地下/团战可选含借宠寻优、精英神兽与精英联盟 1 键最强外援换入建议，挂机自动队列严格零消耗每日借宠额度）。
+// @version      1.20.9-lite.45
+// @description  精简稳定全能版 v45：吸收超级石助手防卡经验并适配 v0.6.41——修复新版地下通道槽位内嵌结算卡(data-ug-paid)与 under.top 最高层迁移兼容；新增方块 Boss 内嵌战报(.bb-recap)、礼物动画(.hatch-fx.gift.auto)与基拉祈每日飞过许愿(.wish-fly)自动点击；天气核对兼容 sunny/harsh-sun 别名并排除百变怪(#132)污染战斗推荐；新增轻量「挂机出货与闪光实录」日志（自动记录闪光捕获/野生闪光逃跑/超级石/地下收菜/基拉祈许愿，零体积膨胀）。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -28,8 +28,9 @@
   if (window.__pcopt) return;
   const SAVE_KEY = 'gachamon-save-v1';
   const DAYFILE_KEY = 'pokecatch.dayfile';
+  const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.44';
+  const SCRIPT_VER = '1.20.9-lite.45';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -3068,7 +3069,8 @@
     const usable = m => opts.anyRegion || (opts.region
       ? canUseForRegion(save, m, opts.region) : canJoinTeam(save, m));
     const cands = save.mons.filter(m => !away.has(m.uid) && data.species[m.id]
-      && (!only || only.has(m.uid)) && usable(m));
+      && (!only || only.has(m.uid)) && usable(m)
+      && (only || opts.allowDitto || m.id !== DITTO_ID));
     if (only) {
       let lentMap = null;
       for (const u of only) {
@@ -6967,6 +6969,17 @@
     const DAY = 864e5;
     return SEASON_KEYS[Math.floor(Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY) / 3) % 4];
   };
+  const WEATHER_ALIASES = {
+    sunny: 'sun', 'harsh-sun': 'sun', harsh_sun: 'sun', sunlight: 'sun', 'clear-sun': 'sun',
+    thunder: 'storm', thunderstorm: 'storm',
+    snowstorm: 'blizzard',
+    windy: 'wind', 'strong-wind': 'wind', strong_wind: 'wind',
+  };
+  const normalizeWeatherKey = w => {
+    if (!w) return w;
+    const k = String(w).trim().toLowerCase();
+    return WEATHER_ALIASES[k] || k;
+  };
   function weatherAt(data, save, target, slotMs) {
     const W = data?.cfg?.WEATHER;
     const ch = target?.ch;
@@ -7657,7 +7670,7 @@
     const size = Math.max(1, cfg.RAID?.MINE ?? 2);
     const maxLegends = opts.maxLegends != null ? opts.maxLegends : (cfg.RAID?.LEGENDS ?? 1);
     const away = awayUids(save);
-    const allAvail = (save.mons || []).filter(m => m && !away.has(m.uid) && state.data.species[m.id]);
+    const allAvail = (save.mons || []).filter(m => m && !away.has(m.uid) && state.data.species[m.id] && m.id !== DITTO_ID);
     const maxLvPool = allAvail.filter(m => (m.level || 0) >= cfg.MAX_LEVEL);
     const basePool = maxLvPool.length >= size ? maxLvPool : allAvail;
     const mine = basePool
@@ -8080,13 +8093,14 @@
     return Number.isFinite(stamp) && parisDayIndex(stamp) === parisDayIndex(at)
       ? under : { ...under, sent: 0, used: {} };
   }
+  const underBestOf = save => Math.max(+(save?.under?.top || 0), +(save?.under?.best || 0));
   function underQuota(save, at = Date.now()) {
     const U = state.data?.cfg?.UNDERGROUND, today = underDay(save, at);
     if (!U || !today) return null;
     const bought = Math.min(+today.extra || 0, (U.SLOT_BUY || []).length);
     const sent = +today.sent || 0;
     const perDay = (U.PER_DAY ?? 8) + (U.PER_BOUGHT || []).slice(0, bought).reduce((a, n) => a + (+n || 0), 0);
-    const best = +today.best || 0;
+    const best = Math.max(+today.top || 0, +today.best || 0);
     return {
       bought, perDay, sent, best, left: Math.max(0, perDay - sent),
       bays: Math.max((U.SLOTS || 0) + bought, (today.slots || []).length),
@@ -8532,6 +8546,9 @@
     ugUseLent: (() => { try { return localStorage.getItem('pcopt-ug-lent') === '1'; } catch { return false; } })(),
     raidUseLent: (() => { try { return localStorage.getItem('pcopt-raid-lent') === '1'; } catch { return false; } })(),
     ugLentTip: null, raidLentTop: null, legLentTip: null, elLentTip: null,
+    tbJournal: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-journal-v1') || '[]'); return Array.isArray(v) ? v.slice(0, 200) : []; } catch { return []; } })(),
+    tbJournalFilter: 'all',
+    tbJournalPrev: null,
     tbAutoDismiss: (() => { try { const v = localStorage.getItem('pcopt-auto-dismiss'); return v == null ? true : v === '1'; } catch { return true; } })(),
     tbOnlyNow: true,
     tbNote: '',
@@ -9004,7 +9021,7 @@
   }
   const pickerHost = size => (size <= 2 ? document.querySelector('#evt-pop-side') : document.querySelector('#evt-pop'))
     || pickHead();
-  const sprOf = (id, h = 36) => `<div class="sprbox" style="height:${h}px;width:${h}px;flex:0 0 auto"><img src="assets/pokemon/${id}.png" alt="" data-id="${id}" style="width:100%;height:100%;object-fit:contain"></div>`;
+  const sprOf = (id, h = 36, shiny = false) => `<div class="sprbox" style="height:${h}px;width:${h}px;flex:0 0 auto"><img src="assets/pokemon/${shiny ? 'shiny/' : ''}${id}.png" alt="" data-id="${id}" style="width:100%;height:100%;object-fit:contain"></div>`;
   const tsLead = m => m ? `<span class="ts-lead"><div class="sprbox" style="height:32px"><img src="assets/pokemon/${m.id}.png" alt="" data-id="${m.id}" data-k="1" style="width:68px;height:56px;transform:translate(0px, 0px)"></div></span>`
     : '<span class="ts-lead ts-none">+</span>';
   const teamSprites = (uids, save) => (uids || []).slice(0, 6).map(uid => {
@@ -10756,12 +10773,13 @@
     return chaseSh ? (owned('g') && owned('s')) : owned('g');
   }
   function gemWhenHolds(data, save, target, now = Date.now()) {
-    const when = target?.when;
-    if (!when) return true;
+    const rawWhen = target?.when;
+    if (!rawWhen) return true;
+    const when = normalizeWeatherKey(rawWhen);
     if (when === 'day' || when === 'night') return phaseKey(data, now) === when;
     if (SEASON_KEYS.includes(when)) return seasonAt(now) === when;
     if (!data?.cfg?.WEATHER?.TYPES?.[when]) return true;
-    return (target.steps || []).some(s => weatherAt(data, save, { ch: target.ch, step: s }, now) === when);
+    return (target.steps || []).some(s => normalizeWeatherKey(weatherAt(data, save, { ch: target.ch, step: s }, now)) === when);
   }
   function gemSpotLoopTarget(data, ctx, r) {
     const hits = gemPlaces(ctx, r.spot && r.spot.at);
@@ -12285,7 +12303,6 @@
     let after = heading;
     for (const z of zones) { after.after(z); after = z; }
   }
-  const DITTO_ID = 132;
   // v0.6.41 培育屋槽位状态：严格拆分寄放位(!m.sup && !m.lay)、辅助位(!!m.sup && !m.lay)与独立普通百变怪槽(!!m.lay)，结合 PENSION.LEVELS + pts 准确算已开放上限
   function pensionSlotsState(save, data = state.data) {
     const pen = save?.pension || {};
@@ -14258,6 +14275,143 @@
     return false;
   };
 
+  const tbHandledFx = new WeakSet();
+  function tbUnderReceiptBtn(scope = document) {
+    const roots = [
+      ...scope.querySelectorAll('#screen-underground.active #ug-root .ug-bay .ug-rc'),
+      ...scope.querySelectorAll('#ug-root .ug-bay .ug-rc'),
+      ...scope.querySelectorAll('.ug-bay .ug-rc'),
+    ];
+    const seen = new Set();
+    for (const root of roots) {
+      if (!root || seen.has(root)) continue;
+      seen.add(root);
+      const btn = root.querySelector('button[data-ug-paid], button[data-ug-take]');
+      if (btn && tbClickable(btn) && !btn.closest('[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"]')) return btn;
+    }
+    return null;
+  }
+  function tbJirachiWishDue(save, now = Date.now()) {
+    const wishId = state.data?.cfg?.WISH?.mon || 385;
+    if (!save) return { has: false, due: false, rank: 0 };
+    const all = [
+      ...(save.mons || []),
+      ...(save.pension?.mons || []).map(p => p?.mon),
+      ...(save.under?.slots || []).flatMap(s => s?.mons || []),
+    ].filter(m => m && m.id === wishId && !m.lent);
+    if (!all.length) return { has: false, due: false, rank: 0 };
+    const maxRank = all.reduce((a, m) => Math.max(a, +m.rank || 0), 0);
+    const wishAt = Math.max(+(save.wish?.at || 0), +(save.pension?.prep?.wishAt || 0));
+    const due = !wishAt || parisDayStr(wishAt) !== parisDayStr(now);
+    return { has: true, due, rank: maxRank };
+  }
+  function tbSaveJournal() {
+    try { localStorage.setItem('pcopt-journal-v1', JSON.stringify((state.tbJournal || []).slice(0, 200))); } catch {}
+  }
+  function tbJournalSample(save) {
+    if (!save) return null;
+    const stones = {};
+    for (const bag of ['g', 's']) {
+      for (const [k, pair] of Object.entries(save.mega?.[bag] || {})) {
+        if (!Array.isArray(pair)) continue;
+        stones[bag + ':' + k] = (+pair[0] || 0) + (+pair[1] || 0);
+      }
+    }
+    const adv = save.adv || {};
+    const b = adv.battle;
+    const isWild = !adv.zone && !adv.tower && !adv.event && !adv.league && b?.kind === 'wild' && !b.roam && !b.raid && !b.megaRaid;
+    const enemies = Array.isArray(b?.enemies) ? b.enemies : [];
+    const rare = isWild ? enemies.find(m => m && m.shiny && m.hp !== 0 && !m.veiled && !m.nocatch) || null : null;
+    const owned = new Set((save.mons || []).map(m => String(m.uid)));
+    for (const p of save.pension?.mons || []) if (p?.mon?.uid) owned.add(String(p.mon.uid));
+    for (const s of save.under?.slots || []) for (const u of s?.team || []) if (u) owned.add(String(u));
+    const underSlots = new Map();
+    for (const s of save.under?.slots || []) {
+      if (s && s.id) underSlots.set(String(s.id), { id: String(s.id), theme: s.theme || '', end: +s.end || 0, from: +s.from || 1, res: s.res || null });
+    }
+    return {
+      stones, owned, chapter: adv.chapter, node: adv.node,
+      caught: +(save.stats?.caught || 0), throws: +(save.stats?.throws || 0),
+      wins: +(save.stats?.wins || 0), battles: +(save.stats?.battles || 0),
+      active: !!b, rare: rare ? { uid: String(rare.uid), id: rare.id, level: +rare.level || 1 } : null,
+      foes: enemies.map(m => ({ uid: String(m.uid), id: m.id, hp: +m.hp || 0, shiny: !!m.shiny })),
+      underSlots, wishAt: Math.max(+(save.wish?.at || 0), +(save.pension?.prep?.wishAt || 0)),
+    };
+  }
+  function tbJournalDiff(before, after, save, now = Date.now()) {
+    if (!before || !after) return [];
+    if (after.caught < before.caught || after.battles < before.battles) return [];
+    const day = parisDayStr(now);
+    const out = [];
+    // 1. 野生闪光逃跑检测（投球+1、捕获未增、闪光离场且未进箱）
+    const rare = before.rare;
+    if (rare && rare.id && before.chapter === after.chapter && after.throws === before.throws + 1
+      && after.caught === before.caught && !after.owned.has(rare.uid)
+      && !after.foes.some(m => m.uid === rare.uid && m.hp > 0)) {
+      const ended = after.wins === before.wins + 1 && after.battles <= before.battles + 1;
+      const single = before.foes.length <= 1 || before.foes.filter(f => f.hp > 0).length === 1;
+      const defeated = before.foes.filter(f => f.hp > 0 && after.foes.some(n => n.uid === f.uid && n.hp <= 0));
+      const horde = after.battles === before.battles && after.node === before.node && defeated.length === 1 && defeated[0].uid === rare.uid;
+      if ((ended && single) || horde) {
+        out.push({ kind: 'shiny-fled', id: rare.id, level: rare.level, ch: before.chapter, at: now, day });
+      }
+    }
+    // 2. 新入箱闪光捕获
+    if (after.caught > before.caught) {
+      const news = (save.mons || []).filter(m => m && m.uid && m.shiny && !before.owned.has(String(m.uid)) && !m.ot);
+      for (const m of news) {
+        out.push({ kind: 'shiny-catch', id: m.id, level: +m.level || 1, ch: after.chapter, at: +m.caughtAt || now, day });
+      }
+    }
+    // 3. 超级石掉落（普通 g / 异色 s）
+    for (const [k, cnt] of Object.entries(after.stones)) {
+      const prev = before.stones[k] || 0;
+      if (cnt > prev) {
+        const [bag, key] = k.split(':');
+        out.push({ kind: 'stone', key, shiny: bag === 's', delta: cnt - prev, at: now, day });
+      }
+    }
+    // 4. 地下通道完成收菜实录
+    for (const [sid, slot] of before.underSlots.entries()) {
+      if (after.underSlots.has(sid)) continue;
+      if (slot.end > now + 15000) continue; // 排除提前手动召回
+      const r = slot.res || {};
+      const floor = +r.end || (Array.isArray(r.at) ? r.at.length : 0);
+      const taken = floor > 0 && state.data ? underTaken(r, floor) : null;
+      const geoCounts = [0, 0, 0, 0, 0];
+      for (const ev of r.ev || []) {
+        if (ev && ev.k === 'geode' && ev.t >= 0 && ev.t <= 4) geoCounts[ev.t] += (+ev.n || 1);
+      }
+      out.push({
+        kind: 'under', theme: slot.theme, floor, shards: taken?.shards || 0,
+        geodes: geoCounts, totalGeodes: geoCounts.reduce((a, b) => a + b, 0), at: now, day,
+      });
+    }
+    // 5. 基拉祈每日许愿
+    if (after.wishAt > before.wishAt) {
+      out.push({ kind: 'wish', at: now, day });
+    }
+    return out;
+  }
+  function tbJournalTick(save, now = Date.now()) {
+    const snap = tbJournalSample(save);
+    if (!snap) return;
+    if (!state.tbJournalPrev) { state.tbJournalPrev = snap; return; }
+    const events = tbJournalDiff(state.tbJournalPrev, snap, save, now);
+    state.tbJournalPrev = snap;
+    if (!events.length) return;
+    state.tbJournal = [...events.reverse(), ...(state.tbJournal || [])].slice(0, 200);
+    tbSaveJournal();
+    for (const ev of events) {
+      if (ev.kind === 'shiny-catch') tbAddLog(`✨ 实录：捕获闪光 ${displayName(ev.id)} Lv.${ev.level}`);
+      else if (ev.kind === 'shiny-fled') tbAddLog(`💨 实录：野生闪光 ${displayName(ev.id)} Lv.${ev.level} 逃跑了！`);
+      else if (ev.kind === 'stone') tbAddLog(`💎 实录：获得${ev.shiny ? '异色' : ''}${displayItem(ev.key)}`);
+      else if (ev.kind === 'under') tbAddLog(`⛏️ 实录：地下(${ev.theme || '洞窟'})收菜 第${ev.floor}层 · 碎片+${ev.shards} · 晶洞+${ev.totalGeodes}`);
+      else if (ev.kind === 'wish') tbAddLog('🌠 实录：已完成今日基拉祈许愿！');
+    }
+    refreshUi();
+  }
+
   // 全场景安全弹窗 + 过场动画 + 战斗页 15s 残留资料卡自愈
   function tbTryDismissPopups(allowInLock = false) {
     if (state.busy || (!allowInLock && state.tbLock)) return false;
@@ -14280,6 +14434,49 @@
       }
     }
     if (!state.tbAutoDismiss) return false;
+    // v45：v0.6.41 基拉祈每日飞过许愿按钮（.wish-fly button）自动点击，防止挂机错过免费大奖
+    const wishFly = document.querySelector('.wish-fly');
+    if (wishFly && !tbHandledFx.has(wishFly)) {
+      const wishBtn = wishFly.querySelector('button');
+      if (wishBtn && tbClickable(wishBtn)) {
+        tbHandledFx.add(wishFly);
+        wishBtn.click();
+        tbAddLog('🌠 自动点击飞过的基拉祈完成今日许愿！');
+        return true;
+      }
+    }
+    // v45：好友礼物/自动孵蛋单球礼盒动画（.hatch-fx.gift.auto）需要 pointerdown 拆球
+    const giftFx = document.querySelector('body > .hatch-fx.gift.auto');
+    if (giftFx && !modalRoot && !tbHandledFx.has(giftFx)
+      && giftFx.querySelector('.gift-balls .gift-ball:only-child')
+      && giftFx.querySelector('.gift-tap')?.style?.opacity === '1') {
+      tbHandledFx.add(giftFx);
+      giftFx.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', button: 0, bubbles: true }));
+      tbAddLog('🎁 自动点开礼物/孵蛋动画');
+      return true;
+    }
+    // v45：方块 Boss 内嵌结算卡片（.bb-recap > .bb-rc > button.mp-go），仅在唯一且含 .loot 时安全点击
+    if (!modalRoot) {
+      const bbCards = document.querySelectorAll('#screen-raid.active #bloc-root .bb-st > .bb-recap');
+      if (bbCards.length === 1 && bbCards[0].querySelectorAll('button,a,input,select,[role="button"]:not(button)').length === 1) {
+        const card = bbCards[0].querySelector(':scope > .bb-rc');
+        const bbBtn = card?.querySelector(':scope > .loot') ? card.querySelector(':scope > button.mp-go:not([data-bb-go]):not([data-bb-team])') : null;
+        if (bbBtn && tbClickable(bbBtn) && !tbHandledFx.has(bbBtn)) {
+          tbHandledFx.add(bbBtn);
+          bbBtn.click();
+          tbAddLog('🧊 自动确认能量方块首领结算战报');
+          return true;
+        }
+      }
+      // v45：新版地下通道槽位内嵌结算卡片（button[data-ug-paid] / button[data-ug-take]）
+      const ugBtn = document.querySelector('#screen-underground.active') ? tbUnderReceiptBtn(document) : null;
+      if (ugBtn && !tbHandledFx.has(ugBtn)) {
+        tbHandledFx.add(ugBtn);
+        ugBtn.click();
+        tbAddLog('⛏ 自动确认地下通道内嵌结算卡片');
+        return true;
+      }
+    }
     const fx = document.querySelector('.rc-fx');
     if (fx && tbVisible(fx)) {
       const tap = fx.querySelector('.rc-tap');
@@ -14412,7 +14609,7 @@
       gems: rawGems, gemsReadable: tbGemReadable(rawGems),
       elite: save.elite || {}, eliteLeague: save.eliteLeague || {},
       megaStones: { ready: megaReady, used: megaUsed },
-      underground: { best: save.under?.best || 0, slots: (save.under?.slots || []).length, shards: save.items?.['event-shard'] || 0, sentToday: save.under?.sent || 0 },
+      underground: { best: underBestOf(save), slots: (save.under?.slots || []).length, shards: save.items?.['event-shard'] || 0, sentToday: save.under?.sent || 0 },
       items: keepItems,
     };
   }
@@ -15087,6 +15284,18 @@
       parts.push(chip('raid', '⚡ 周二:' + esc(grpTxt), 'gold', '每周二同组传说超级团战全天开放、自由切换'));
     }
     if (wbLive || isSat) parts.push(chip('raid', wbLive ? '👑 阿尔宙斯世界首领开启中！' : '👑 周六世界首领日', wbLive ? 'gold' : 'warn', '世界首领活动'));
+    const wishSt = tbJirachiWishDue(save, now);
+    if (wishSt.has && wishSt.due) {
+      parts.push(chip('map', '🌠 基拉祈许愿待领', 'gold', `箱内基拉祈最高 R${wishSt.rank}，今天尚未许愿（开启弹窗清理后飞过时会自动点击）`));
+    }
+    const jrToday = (state.tbJournal || []).filter(r => r && r.day === todayStr);
+    const jrSh = jrToday.filter(r => r.kind === 'shiny-catch').length;
+    const jrFl = jrToday.filter(r => r.kind === 'shiny-fled').length;
+    const jrSt = jrToday.filter(r => r.kind === 'stone').length;
+    if (jrSh || jrFl || jrSt) {
+      const jrTxt = [jrSh ? `${jrSh}闪` : '', jrSt ? `${jrSt}石` : '', jrFl ? `跑${jrFl}闪` : ''].filter(Boolean).join(' ');
+      parts.push(chip('map|dex', '🏆 今日出货: ' + jrTxt, jrFl && !jrSh && !jrSt ? 'warn' : 'gold', '点击打开「缺宠与诊断 → 挂机出货实录」查看详细明细'));
+    }
     parts.push('<button type="button" class="pcopt-radar-chip" data-daily-ret-tog="1" title="单击一键开启/暂停「空闲自动切回冒险页」（看图鉴/配队/交易不想被切屏时点一下即可暂停）" style="border-color:var(--line);opacity:' + (state.tbAutoReturnAdv ? '.9' : '.6') + '">' + (state.tbAutoReturnAdv ? ('🔄 ' + state.tbIdleReturnSec + 's回冒险') : '⏸ 不回冒险') + '</button>');
     const sprintTips = computeProactiveSprintTips(save, state.data, now);
     const sprintHtml = sprintTips.length
@@ -15095,7 +15304,7 @@
         + '</div>'
       : '';
     const html = '<div class="pcopt-radar-box"><span style="font-size:11px;font-weight:600;opacity:.8;flex:0 0 auto">📋 雷达</span>' + parts.join('') + '</div>' + sprintHtml;
-    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
+    const sig = JSON.stringify([q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, wishSt.has && wishSt.due, jrSh, jrFl, jrSt, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
     mountBlock(host, 'dailybar', sig, html, el => {
       el.querySelectorAll('[data-daily-go]').forEach(b => b.onclick = () => {
         const [scr, tab] = String(b.dataset.dailyGo || '').split('|');
@@ -15122,7 +15331,7 @@
   function tbBestUndergroundStart(save, teamCands, theme, runs = 20, fastOnlyStarts = null) {
     const data = state.data, eng = state.engine;
     const U = data?.cfg?.UNDERGROUND || {};
-    const bestEver = +(save?.under?.best || 0);
+    const bestEver = underBestOf(save);
     const allStarts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
     const starts = fastOnlyStarts?.length ? fastOnlyStarts.filter(f => allStarts.includes(f)) : allStarts;
     if (!starts.length) starts.push(allStarts[allStarts.length - 1] || 1);
@@ -15337,7 +15546,7 @@
     const legOpts = { species: false, maxLegends: Infinity, maxMegas: 1, maxLent };
     const legal = t => isTeamLegal(t, state.data, legOpts);
     const keySet = t => t.map(c => c.mon.uid).sort().join('|');
-    const bestEver = +(save?.under?.best || 0);
+    const bestEver = underBestOf(save);
     const U = state.data.cfg?.UNDERGROUND || {};
     const allStarts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
     // 快速寻优只测最高的 2 个起跑层（如 100 和 150），终审时再跑全起跑层表
@@ -15533,15 +15742,17 @@
       const ugScope = () => document.querySelector('#ug-root') || document.querySelector('#screen-underground');
       const scope0 = ugScope();
       if (scope0) {
-        // 1. 优先精准按官方 data-ug-take 领奖
-        const takeBtns = [...scope0.querySelectorAll('button[data-ug-take]')];
+        // 1. 优先精准按官方 data-ug-paid（新版槽位内嵌结算卡）与 data-ug-take（旧版领奖按钮）收菜
+        const takeBtns = [...scope0.querySelectorAll('button[data-ug-paid], button[data-ug-take]')];
         for (const b of takeBtns) {
           if (tbClickable(b)) { b.click(); claimed++; await sleep(480); }
         }
-        // 文本兜底
+        // 文本兜底（兼容 .ug-rc 内嵌结算卡的「太棒了 / Super !」及旧版领取文案）
         for (const b of (ugScope() || scope0).querySelectorAll('button')) {
-          if (b.closest('[data-pcopt]') || b.hasAttribute('data-ug-take')) continue;
-          if (tbClickable(b) && /领取|收获|收集|领奖|claim|collect|récup/i.test((b.textContent || '').trim())) {
+          if (b.closest('[data-pcopt]') || b.hasAttribute('data-ug-take') || b.hasAttribute('data-ug-paid')) continue;
+          const bt = (b.textContent || '').trim();
+          const inReceipt = !!b.closest('.ug-rc');
+          if (tbClickable(b) && (/领取|收获|收集|领奖|claim|collect|récup/i.test(bt) || (inReceipt && /太棒了|好极了|super/i.test(bt)))) {
             b.click(); claimed++; await sleep(450);
           }
         }
@@ -17802,6 +18013,7 @@
     const save = readSave();
     if (!save) return;
 
+    try { tbJournalTick(save, now); } catch {}
     tbUpdateTabTitle(save);
     try { tbCheckUnderShop(save); } catch {}
 
@@ -19083,6 +19295,38 @@
           <span class="pcopt-mut" style="font-size:11px">${esc(state.retryNote || ('已试 ' + loadTry.data.tries + '/' + LOAD_TRY_MAX + ' 次'))}</span>
         </div>` : '';
       const lastLogOne = state.tbLogs[0] ? state.tbLogs[0].slice(0, 38) : '看门狗运行中';
+      const jrAll = state.tbJournal || [];
+      const todayKey = parisDayStr(nowMs);
+      const jrDay = jrAll.filter(r => r && r.day === todayKey);
+      const jrFlt = state.tbJournalFilter || 'all';
+      const jrShown = jrAll.filter(r => {
+        if (!r) return false;
+        if (jrFlt === 'shiny') return r.kind === 'shiny-catch' || r.kind === 'shiny-fled';
+        if (jrFlt === 'stone') return r.kind === 'stone';
+        if (jrFlt === 'under') return r.kind === 'under';
+        return true;
+      }).slice(0, 60);
+      const jrSumTxt = `今日 ${jrDay.filter(r => r.kind === 'shiny-catch').length}闪 · ${jrDay.filter(r => r.kind === 'stone').length}石 · ${jrDay.filter(r => r.kind === 'under').length}地下`;
+      const fmtJrRow = r => {
+        const tm = hhmm(r.at);
+        if (r.kind === 'shiny-catch') {
+          return `<div class="pcopt-btl" style="padding:3px 0;gap:6px"><span style="display:inline-flex;align-items:center;gap:5px">${sprOf(r.id, 24, true)}<b style="color:#fde047">✨ ${esc(displayName(r.id))}</b> <span class="pcopt-mut">Lv.${r.level}</span></span><span class="pcopt-mut">${r.day === todayKey ? tm : r.day.slice(5) + ' ' + tm}</span></div>`;
+        }
+        if (r.kind === 'shiny-fled') {
+          return `<div class="pcopt-btl" style="padding:3px 0;gap:6px"><span style="display:inline-flex;align-items:center;gap:5px">${sprOf(r.id, 24, true)}<b style="color:#fb7185">💨 闪光逃跑 · ${esc(displayName(r.id))}</b> <span class="pcopt-mut">Lv.${r.level}</span></span><span class="pcopt-mut">${r.day === todayKey ? tm : r.day.slice(5) + ' ' + tm}</span></div>`;
+        }
+        if (r.kind === 'stone') {
+          return `<div class="pcopt-btl" style="padding:3px 0;gap:6px"><span><b style="color:${r.shiny ? '#fde047' : '#a78bfa'}">💎 ${r.shiny ? '异色' : ''}${esc(displayItem(r.key))}</b>${r.delta > 1 ? ' ×' + r.delta : ''}</span><span class="pcopt-mut">${r.day === todayKey ? tm : r.day.slice(5) + ' ' + tm}</span></div>`;
+        }
+        if (r.kind === 'under') {
+          const g = r.geodes || [0, 0, 0, 0, 0];
+          const gParts = [[4, '至尊'], [3, '传说'], [2, '稀有'], [1, '少见'], [0, '常见']].filter(([i]) => g[i] > 0).map(([i, n]) => `${n}×${g[i]}`);
+          return `<div class="pcopt-btl" style="padding:3px 0;gap:6px"><span>⛏️ <b>${esc(ZH_UG_THEME[r.theme] || r.theme || '地下')}</b> 第${r.floor}层 · 碎片+${r.shards}${gParts.length ? ' · ' + gParts.join('/') : ''}</span><span class="pcopt-mut">${r.day === todayKey ? tm : r.day.slice(5) + ' ' + tm}</span></div>`;
+        }
+        return `<div class="pcopt-btl" style="padding:3px 0;gap:6px"><span>🌠 <b>基拉祈每日许愿完成</b></span><span class="pcopt-mut">${r.day === todayKey ? tm : r.day.slice(5) + ' ' + tm}</span></div>`;
+      };
+      const jrHtml = jrShown.length ? jrShown.map(fmtJrRow).join('') : '<div class="pcopt-mut" style="font-size:11px">暂无匹配记录（挂机抓闪、掉超级石、地下收菜与基拉祈许愿会自动记入）</div>';
+      const jrFltBtn = (k, lbl) => `<button type="button" class="btn small ${jrFlt === k ? '' : 'ghost'}" data-jr-flt="${k}" style="padding:1px 6px;font-size:11px">${lbl}</button>`;
       tabContent = `
         <div class="pcopt-tb-card">
           <div class="pcopt-tb-h">
@@ -19100,6 +19344,19 @@
           ${retryRow}${errLine()}
         </div>
         <div class="pcopt-fold-stack">
+          <details class="pcopt-fold" data-det="tb-dex-journal">
+            <summary>
+              <span class="pcopt-fold-t">🏆 挂机出货与闪光实录 (${jrAll.length})</span>
+              <span class="pcopt-fold-m"><span>${jrSumTxt}</span></span>
+            </summary>
+            <div class="pcopt-fold-b">
+              <div class="pcopt-row" style="gap:4px;margin-bottom:4px;align-items:center">
+                ${jrFltBtn('all', '全部')}${jrFltBtn('shiny', '✨闪光')}${jrFltBtn('stone', '💎超级石')}${jrFltBtn('under', '⛏地下')}
+                <button type="button" class="btn small ghost" data-tb="jr-clear" style="margin-left:auto;padding:1px 6px;font-size:11px">清空</button>
+              </div>
+              <div style="max-height:175px;overflow:auto;font-size:11.5px">${jrHtml}</div>
+            </div>
+          </details>
           <details class="pcopt-fold" data-det="tb-dex-miss">
             <summary>
               <span class="pcopt-fold-t">📖 缺宠推荐</span>
@@ -19195,7 +19452,9 @@
       state.tbSafeHuman, state.tbSafeMaxHr, state.tbSafeRestOn, state.tbSafeWorkMin, state.tbSafeBreakMin,
       Math.floor((state.tbSafeWorkMs || 0) / 60000), safeBreaking ? Math.ceil((state.tbSafeBreakUntil - nowMs) / 10000) : 0,
       curTab === 'daily' ? huntPacing.state(nowMs).restartsLastHour : 0,
-      dexPlan.totalMissing, dexPlan.items.slice(0, 18).map(x => x.id).join(','), state.tbLogs[0] || '']);
+      dexPlan.totalMissing, dexPlan.items.slice(0, 18).map(x => x.id).join(','),
+      curTab === 'dex' ? [state.tbJournalFilter, (state.tbJournal || []).length, state.tbJournal?.[0]?.at || 0] : 0,
+      state.tbLogs[0] || '']);
 
     const el = mountBlock(host, 'toolbox', sig, html, el => {
       el.querySelectorAll('[data-tbtab]').forEach(b => b.onclick = () => {
@@ -19594,6 +19853,16 @@
         tbAddLog('已手动强制解锁');
         refreshUi();
       };
+      el.querySelectorAll('[data-jr-flt]').forEach(b => b.onclick = () => {
+        state.tbJournalFilter = b.dataset.jrFlt || 'all';
+        refreshUi();
+      });
+      const bJrClr = el.querySelector('[data-tb="jr-clear"]');
+      if (bJrClr) bJrClr.onclick = () => {
+        state.tbJournal = [];
+        tbSaveJournal();
+        refreshUi();
+      };
       // 超级石全自动中心事件绑定
       const selMStop = el.querySelector('[data-tb="mega-stop"]');
       if (selMStop) selMStop.onchange = () => {
@@ -19960,6 +20229,7 @@
     WILD_RANK_SLOTS, WILD_RANK_NODES, megaGemsHtml, gemChannels, gemMilestone, gemTueDetailHtml, tuesdayView,
     megaTuesdayInfo, dayFile, freshDayFile, parisDayStr, parseFormHours, pensionSlotsState,
     readFriendLentMap, friendLentOffers, friendPtsAndLevel, friendLootBonusOf, regionDoneBySave, raidLentPicks, markScores, markRecommended, currentPickerKey,
+    underBestOf, normalizeWeatherKey, tbUnderReceiptBtn, tbJournalSample, tbJournalDiff, tbJirachiWishDue,
     templateCandidates, runTemplateTest,
     eliteLeaguePlan, eliteLeagueFoes, summarizeEliteLeagueSim, runEliteLeagueOptimizer,
     buildFullBoxSnapshot, computeMissingDexPlan, tbGemReadable, tbGemLabel, tbCheckUnderShop, tbAutoEatBerries,
