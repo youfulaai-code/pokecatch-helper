@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.56
-// @description  精简稳定全能版 v56（适配游戏 v0.6.422）：① 修复地下通道频繁误推「1 层起步」的排序缺陷（解锁 25 层后直接排除无意义 1 层、同至尊数一律优先最高起跑层如 150 层、并计入挖墙耗时避免为 1 颗低层晶洞多挂 1~2 小时，弹窗新增预计耗时提示）；② 包含 v55 地下模拟器 0.90× 真实伤害修复与官方自动挑克制队友。
+// @version      1.20.9-lite.57
+// @description  精简稳定全能版 v57（适配游戏 v0.6.422）：① 新增手机端「📱 今日一屏」4卡片驾驶舱，全界面大白话减黑话；② 地下通道配队窗实时读取官方「约第N层」并叠加本地 K 值晶洞落点判定（稳拿✅/擦边⚠️/够不到）；③ 培育屋蓝靛果格直接贴「喂1颗必闪 / 免果已闪 / 非闪别喂」防浪费标签，并智能提示高稀有度闪亲换槽；④ 闪球雷达联动每日团战 150 次保底（安全荒漠 vs 短间隔撤出）+ 一键直达目标闪神✦；⑤ 新增盒内立即可升阶 / 吃神奇糖收尾 / 满级占位实时闹钟。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.56';
+  const SCRIPT_VER = '1.20.9-lite.57';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -8774,6 +8774,7 @@
     tbBossBrakeBusy: false,
     tbBossBrakeHitN: 0,
     tbBossBrakeLastTryAt: 0,
+    tbBossSniperTarget: (() => { try { return localStorage.getItem('pcopt-boss-target') || ''; } catch { return ''; } })(),
     tbTrainQueue: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-train-queue') || '[]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : []; } catch { return []; } })(),
     tbAutoTrainSwap: (() => { try { return localStorage.getItem('pcopt-auto-train-swap') === '1'; } catch { return false; } })(),
     tbLastTrainSwapAt: 0,
@@ -8882,7 +8883,17 @@
     tbUpdBusy: false,
     tbUpdStatus: '',
     tbUpdDismiss: (() => { try { return localStorage.getItem('pcopt-upd-dismiss') || ''; } catch { return ''; } })(),
-    tbTab: (() => { try { const v = localStorage.getItem('pcopt-tb-tab'); return ['sched', 'daily', 'elite', 'farm', 'mega', 'dex'].includes(v) ? v : 'sched'; } catch { return 'sched'; } })(),
+    tbTab: (() => {
+      try {
+        if (!localStorage.getItem('pcopt-tab-v57')) {
+          localStorage.setItem('pcopt-tab-v57', '1');
+          localStorage.setItem('pcopt-tb-tab', 'home');
+          return 'home';
+        }
+        const v = localStorage.getItem('pcopt-tb-tab');
+        return ['home', 'sched', 'daily', 'elite', 'farm', 'mega', 'dex'].includes(v) ? v : 'home';
+      } catch { return 'home'; }
+    })(),
     tbFarmFoldItems: (() => { try { return localStorage.getItem('pcopt-farm-fold-items') === '1'; } catch { return false; } })(),
     tbFarmFoldPoke: (() => { try { const v = localStorage.getItem('pcopt-farm-fold-poke'); return v == null ? true : v === '1'; } catch { return true; } })(),
     // 🛡️ 温和拟人节流 + 自动作息暂停（降频、自然随机停顿、定时休眠，不碰任何游戏检测逻辑）
@@ -11754,7 +11765,7 @@
           const br = bossCatchRadar(readSave(), state.data);
           if (!br?.nextShiny) return '';
           const col = br.nextShiny.dist <= 5 ? '#fde047' : (br.nextShiny.dist <= 20 ? '#fbbf24' : 'inherit');
-          return `<div class="pcopt-mut" style="font-size:11px;color:${col}">🎯 bosscatch 第 <b>${br.curN}</b> 球 · 下发 1% 异色必中：<b>+${br.nextShiny.dist}</b> 球(#${br.nextShiny.n})${br.nextLegend ? ` · 普神+${br.nextLegend.dist}` : ''}</div>`;
+          return `<div class="pcopt-mut" style="font-size:11px;color:${col}">🎯 闪球队列第 <b>#${br.curN}</b> 球 · 下发必闪还差 <b>${br.nextShiny.dist}</b> 球(#${br.nextShiny.n})${br.nextLegend ? ` · 普神+${br.nextLegend.dist}` : ''}</div>`;
         })()
       : '';
     const html = `
@@ -12588,7 +12599,7 @@
       if (r.nextEgg && (r.nextEgg.tier === 'miss' || r.nextEgg.tier === 'shiny_ditto')) showList.push(r.nextEgg);
       for (const h of r.hits.slice(0, 6)) if (!showList.includes(h)) showList.push(h);
       upHtml = showList.map(u => {
-        const pTxt = u.parent ? `槽${u.slotNo}·${u.parent.name}${u.parent.shiny ? '✦' : ''}` : (u.slotNo ? `槽${u.slotNo}` : '');
+        const pTxt = u.parent ? `第${u.slotNo}格·${u.parent.name}${u.parent.shiny ? '✦' : ''}` : (u.slotNo ? `第${u.slotNo}格` : '');
         const twinTxt = u.twin ? '👯' : '';
         if (u.tier === 'miss' || u.tier === 'shiny_ditto') {
           const dt = u.tier === 'shiny_ditto' ? '·需闪百变' : '';
@@ -12602,30 +12613,34 @@
         const st = isFree
           ? 'border-color:#facc15;color:#fde047;background:rgba(250,204,21,.12)'
           : 'border-color:#38bdf8;color:#7dd3fc;background:rgba(56,189,248,.12)';
-        return `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border:1px solid;border-radius:4px;font-size:11px;font-weight:600;${st}">#${u.k}(+${u.offset}) ${badge}${pTxt ? `·${esc(pTxt)}` : ''}${twinTxt}</span>`;
+        return `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border:1px solid;border-radius:4px;font-size:11px;font-weight:600;${st}">#${u.k}(第${u.offset}颗) ${badge}${pTxt ? `·${esc(pTxt)}` : ''}${twinTxt}</span>`;
       }).join('');
       if (!upHtml) upHtml = '<span class="pcopt-mut" style="font-size:11px">未来 16 颗蛋内无闪光窗口</span>';
     }
     const parSummary = r.parents.length
-      ? r.parents.map(p => `槽${p.slotNo}:${p.name}${p.shiny ? '✦' : ''}`).join(' / ')
+      ? r.parents.map(p => `第${p.slotNo}格:${p.name}${p.shiny ? '✦' : ''}`).join(' / ')
       : '暂无可生蛋寄放宠';
     const tipColor = r.nextEgg?.needBerryNow ? '#7dd3fc' : (r.nextEgg?.willShinyNow || r.curShinyCount > 0 ? '#fde047' : 'inherit');
+    const swapHtml = r.swapTip
+      ? `<div style="font-size:11.5px;color:#fde047;font-weight:600;padding:3px 7px;margin-bottom:4px;border:1px solid rgba(250,204,21,.45);border-radius:5px;background:rgba(250,204,21,.1)">${esc(r.swapTip)}</div>`
+      : '';
     const html = `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
         <b style="font-size:12.5px">🥚 培育屋蛋号与蓝靛果提示</b>
-        <span class="pcopt-mut" style="font-size:11px">下一蛋 <b>#${r.laid}</b> · 蓝靛果队列 ${r.bxQueued}/${r.bMax}（包 ${r.bxStock}）${r.sdMult > 1 ? ` · 闪百变×${r.sdMult}` : ''}</span>
+        <span class="pcopt-mut" style="font-size:11px">下一蛋 <b>#${r.laid}</b> · 已喂蓝靛果排队 ${r.bxQueued}/${r.bMax}（包 ${r.bxStock}）${r.sdMult > 1 ? ` · 闪百变×${r.sdMult}` : ''}</span>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
         <span class="pcopt-mut" style="font-size:11px">孵蛋中：</span>${curHtml}
       </div>
       <div style="font-size:11.5px;color:${tipColor};margin-bottom:${r.serverMode ? '0' : '4px'}">${esc(r.nextTip)}</div>
+      ${swapHtml}
       ${r.serverMode ? '' : `
         <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:3px">
           <span class="pcopt-mut" style="font-size:11px">后续窗口：</span>${upHtml}
         </div>
-        <div class="pcopt-mut" style="font-size:10.5px">可生蛋槽位(${r.parents.length})：${esc(parSummary)}（不含神兽/百变怪；蓝靛果按顺序消耗在接下来的蛋上）</div>
+        <div class="pcopt-mut" style="font-size:10.5px">可生蛋位置(${r.parents.length})：${esc(parSummary)}（不含神兽/百变怪；蓝靛果按顺序消耗在接下来的蛋上）</div>
       `}`;
-    const sig = JSON.stringify([r.laid, r.serverMode, r.bxQueued, r.bxStock, r.sdMult, r.curShinyCount, r.nextTip, parSummary, r.currentEggs.map(e => `${e.k}:${e.isShiny}:${e.label}`).join('|'), r.hits.slice(0, 6).map(h => `${h.k}:${h.tier}:${h.slotNo}:${h.hasBerryQueued}`).join('|')]);
+    const sig = JSON.stringify([r.laid, r.serverMode, r.bxQueued, r.bxStock, r.sdMult, r.curShinyCount, r.nextTip, r.swapTip || '', parSummary, r.currentEggs.map(e => `${e.k}:${e.isShiny}:${e.label}`).join('|'), r.hits.slice(0, 6).map(h => `${h.k}:${h.tier}:${h.slotNo}:${h.hasBerryQueued}`).join('|')]);
     let el = oldEl;
     if (!el) {
       el = document.createElement('div');
@@ -12639,6 +12654,30 @@
     if (el.dataset.sig !== sig) {
       el.dataset.sig = sig;
       el.innerHTML = html;
+    }
+    // v57 升级 3：在官方蓝靛果格旁挂防浪费贴标（严格挂在 .pension-berry-slot 同级，绝不插入 button[data-berry] 内部以免干扰官方更新数量）
+    const belueBtn = scr.querySelector('button[data-berry="belue-berry"]');
+    const slotWrap = belueBtn?.closest('.pension-berry-slot') || belueBtn?.parentElement;
+    if (slotWrap && r.belueTag) {
+      const bt = r.belueTag;
+      const bSig = bt.tone + '|' + bt.short + '|' + bt.detail;
+      let tag = slotWrap.querySelector(':scope > [data-pcopt="belue-tag"]');
+      if (!tag) {
+        tag = document.createElement('span');
+        tag.dataset.pcopt = 'belue-tag';
+        slotWrap.appendChild(tag);
+      }
+      if (tag.dataset.sig !== bSig) {
+        tag.dataset.sig = bSig;
+        const st = bt.tone === 'ok'
+          ? 'background:rgba(34,197,94,.22);border-color:#22c55e;color:#86efac;font-weight:700'
+          : (bt.tone === 'warn'
+            ? 'background:rgba(245,158,11,.2);border-color:#f59e0b;color:#fde68a;font-weight:700'
+            : 'background:rgba(244,63,94,.14);border-color:rgba(244,63,94,.55);color:#fda4af;font-weight:600');
+        tag.style.cssText = 'display:block;margin-top:3px;padding:1px 5px;border:1px solid;border-radius:4px;font-size:10px;line-height:1.25;text-align:center;white-space:nowrap;pointer-events:none;' + st;
+        tag.textContent = bt.short;
+        tag.title = bt.detail;
+      }
     }
   }
   function mountDaycare() {
@@ -13485,6 +13524,7 @@
     state.busy = false;
     refreshUi();
   }
+  let ugFuseObsEl = null, ugFuseTimer = null;
   function mountUndergroundBox(ctx) {
     const save = readSave();
     const foes = state.data ? undergroundFoes(ctx.theme, state.data, save) : [];
@@ -13494,6 +13534,29 @@
     const linkNote = save?.link ? `（连接 ${esc(capText(save.link.to))}：${save.link.side === 'to' ? '身在该侧，神奥侧才可派' : '已返回，神奥侧可派'}）` : '';
     const plan = state.ugTeamKey === ctx.theme.key ? state.ugPlan : null;
     const kr = state.ugKResult?.key === ctx.theme.key ? state.ugKResult : null;
+    // v57 升级 1：绑定轻量级 #evt-fuse 观察器，官方「约第N层」跳字完成时立刻联动刷新本地 K 值晶洞落点
+    const fuseEl = typeof document !== 'undefined' ? document.querySelector('#evt-fuse') : null;
+    if (fuseEl && ugFuseObsEl !== fuseEl && typeof MutationObserver === 'function') {
+      ugFuseObsEl = fuseEl;
+      try {
+        new MutationObserver(() => {
+          if (ugFuseTimer) clearTimeout(ugFuseTimer);
+          ugFuseTimer = setTimeout(() => { ugFuseTimer = null; try { refreshUi(); } catch {} }, 180);
+        }).observe(fuseEl, { childList: true, subtree: true, characterData: true });
+      } catch {}
+    }
+    const offFloor = tbReadOfficialUnderFloor();
+    const liveV = (offFloor && state.data) ? underKLiveVerdict(save, state.data, ctx.theme, offFloor) : null;
+    const liveLine = liveV?.best ? (() => {
+      const b = liveV.best;
+      const border = b.status === 'sure' ? 'rgba(34,197,94,.55)' : (b.status === 'edge' ? 'rgba(245,158,11,.55)' : 'rgba(148,163,184,.4)');
+      const bg = b.status === 'sure' ? 'rgba(34,197,94,.11)' : (b.status === 'edge' ? 'rgba(245,158,11,.1)' : 'rgba(148,163,184,.08)');
+      const col = b.status === 'sure' ? '#86efac' : (b.status === 'edge' ? '#fde68a' : 'inherit');
+      return `<div class="pcopt-lent-tip" style="border-color:${border};background:${bg};display:block;margin-bottom:4px">
+        <div style="color:${col}">⚡ <b>对照官方「约第 ${liveV.estFloor} 层」实时晶洞判定</b>：选 <b>${b.startFloor} 层起跑</b>（约 ${b.estMin} 分）</div>
+        <div style="margin-top:2px;font-size:11.5px">${esc(b.verdictText)}</div>
+      </div>`;
+    })() : '';
     const eqNote = plan?.eqShards ? ` · 约 <b>${Math.round(plan.realShards || 0)}</b> 真碎片 + 晶洞折算 ≈ <b>${Math.round(plan.eqShards).toLocaleString()}</b> 碎片等值` : '';
     const kLine = kr ? (() => {
       const g = kr.geodes || [0, 0, 0, 0, 0];
@@ -13528,7 +13591,8 @@
     const curGoal = state.ugKGoal || 'supreme';
     const html = `
       <div class="rp-side"><h4>地下配队助手${state.busy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
-        ${rows || '<div class="pcopt-mut">点上方「⛏ 优化+」自动算出最优 3 人队与起跑层</div>'}
+        ${liveLine}
+        ${rows || '<div class="pcopt-mut">点上方「一键优化」可实时看晶洞落点，或点「⛏ 优化+」自动算最优 3 人与起跑层</div>'}
         ${kLine}
         ${planLine}
         ${renderLentTipHtml(state.ugLentTip, key)}
@@ -13548,6 +13612,7 @@
         ${errLine()}
       </div>`;
     const sig = JSON.stringify([ctx.theme.key, state.busy, !!state.ugUseLent, curGoal, !!state.ugServerSeedDetected,
+      offFloor || 0, liveV?.best ? `${liveV.best.startFloor}:${liveV.best.verdictText}` : '',
       team && team.map(t => t.mon.uid).join(','),
       plan && `${plan.bestStart}:${Math.round(plan.avgFloor)}:${Math.round(plan.eqShards || 0)}`,
       kr && `${kr.k}:${kr.startFloor}:${kr.safeFloor}:${(kr.geodes || []).join(',')}`,
@@ -15470,6 +15535,9 @@
       +(save.stats?.hatched || 0), (save.adv?.badges || []).length,
       (save.pension?.mons || []).length, (save.pension?.eggs || []).length,
       !!save.adv?.gifts?.['egg:490:shiny'], (save.team || []).join(','),
+      Object.values(save.under?.gems || {}).reduce((a, n) => a + (+n || 0), 0),
+      +(save.items?.['rare-candy'] || 0),
+      (save.mons || []).filter(m => (m.level || 0) >= 100).length,
       Math.floor(now / 15000),
     ].join('|');
     if (sprintTipsCache.sig === cacheSig && now - sprintTipsCache.at < 15000) return sprintTipsCache.tips;
@@ -15573,6 +15641,13 @@
           id: 'pension-shiny-ditto-slot', tone: 'warn', screen: 'pension',
           text: '✨ 异色百变怪需放入培育屋辅助位才生效闪蛋加成（当前未在辅助位）'
         });
+      }
+      // 5. v57 盒内「立即可升阶 / 吃神奇糖收尾 / 满级占位」实时闹钟（置顶最多 2 条，避免拥挤）
+      if (typeof tbBoxActionAlarms === 'function') {
+        const alarms = tbBoxActionAlarms(save, data).slice(0, 2);
+        for (const al of alarms) {
+          tips.push({ id: al.id, tone: al.tone, screen: al.screen, tab: al.tab, text: al.text });
+        }
       }
     } catch {}
     sprintTipsCache = { sig: cacheSig, at: now, tips };
@@ -16209,8 +16284,10 @@
     const pLegend = +((cfg.LEGENDARY_CAPTURE_RATE ?? 3) / 255);
     const pLegRazz = +(pLegend * (cfg.BUFF_BERRIES?.['golden-razz-berry']?.mult ?? 1.5));
     const pRoam = +(cfg.ROAMING?.CATCH ?? 0.04);
+    const raidSt = typeof tbDailyRaidStatus === 'function' ? tbDailyRaidStatus(save, Date.now()) : { done: false, drawn: false, pity: 0, reg: '' };
+    const raidRem = raidSt.done ? 0 : Math.max(0, 150 - (+raidSt.pity || 0));
     const salt = Array.isArray(data?.fixedRollSalt) ? data.fixedRollSalt.join(',') : 'def';
-    const sig = [save.trainer.since ?? '', save.trainer.id ?? '', curN, pShiny, pLegend.toFixed(6), pLegRazz.toFixed(6), pRoam, scanLimit, salt].join('|');
+    const sig = [save.trainer.since ?? '', save.trainer.id ?? '', curN, pShiny, pLegend.toFixed(6), pLegRazz.toFixed(6), pRoam, scanLimit, salt, raidSt.done ? 1 : 0, raidSt.pity || 0, raidSt.reg || ''].join('|');
     if (bossCatchCache.sig === sig && bossCatchCache.res) return bossCatchCache.res;
     const tShiny = Math.pow(pShiny, 0.25);
     const tLegend = Math.pow(pLegend, 0.25);
@@ -16236,20 +16313,32 @@
     let action = 'grind', advice = '';
     if (!nextShiny) {
       action = 'grind';
-      advice = `前 ${scanLimit} 球内无 1% 异色必中，先刷每日团战/好打神兽顺路推进 bossN`;
+      advice = `前 ${scanLimit} 球内无 1% 闪球，可放开刷每日团战或易打神兽顺路推进`;
     } else if (nextShiny.dist <= 5) {
       action = 'sniper';
-      advice = `🔥 仅差 ${nextShiny.dist} 球必中 1% 异色！立刻切去打最难刷的异色神兽✦，勿在团战或软柿子上浪费`;
+      advice = `🔥 只差 ${nextShiny.dist} 球必中 1% 闪球！立刻停手团战/普神，切去收目标闪神✦`;
     } else if (nextShiny.dist <= 20) {
       action = 'near';
-      advice = `⚡ 距下发 1% 异色必中剩 ${nextShiny.dist} 球（#${nextShiny.n}），留意别在每日团战或普神上冲过头`;
+      advice = `⚡ 距下发 1% 闪球还剩 ${nextShiny.dist} 球（#${nextShiny.n}），别在团战或普神上冲过头`;
     } else {
       action = 'grind';
-      advice = `⛏ 距下发 1% 异色必中还差 ${nextShiny.dist} 球，可先刷每日团战/极速软柿子把 bossN 垫到临近再切主力闪神`;
+      advice = `⛏ 距下发 1% 闪球还差 ${nextShiny.dist} 球，可先打每日团战或极速神兽垫球`;
+    }
+    let raidStrategy;
+    if (!nextShiny) {
+      raidStrategy = { kind: 'desert', badge: '🟢 放开打满150团战', raidRem, text: '前方暂无闪球，安心打满今日 150 次团战白嫖保底闪' };
+    } else if (nextShiny.dist <= 5) {
+      raidStrategy = { kind: 'sniper', badge: '🔴 立刻收目标闪神', raidRem, text: `只差 ${nextShiny.dist} 球必中闪！立刻停打团战，直达目标闪神✦收网` };
+    } else if (!raidSt.done && nextShiny.dist > raidRem + 5) {
+      raidStrategy = { kind: 'desert', badge: '🟢 荒漠安全 · 放开打150团战', raidRem, text: `距闪球 ${nextShiny.dist} 球 > 团战剩 ${raidRem} 次，放心打满 150 次白嫖今日保底闪（不会撞上闪球）` };
+    } else if (!raidSt.done) {
+      raidStrategy = { kind: 'short', badge: '🟡 短间隔 · 垫到刹车线先收闪神', raidRem, text: `距闪球 ${nextShiny.dist} 球 ≤ 团战剩 ${raidRem} 次！边打团战垫球，到刹车线自动撤出先收目标闪神，再回团战补满 150` };
+    } else {
+      raidStrategy = { kind: 'grind', badge: '✅ 今日团战已毕业', raidRem: 0, text: `距下发闪球还差 ${nextShiny.dist} 球，可刷易打神兽或等明日团战继续垫` };
     }
     const res = {
       curN, scanLimit, pShiny, pLegend, pLegRazz, pRoam,
-      nextShiny, shinyHits, nextLegend, nextLegRazz, nextRoam, action, advice
+      nextShiny, shinyHits, nextLegend, nextLegRazz, nextRoam, action, advice, raidStrategy
     };
     bossCatchCache = { sig, res };
     return res;
@@ -16296,7 +16385,7 @@
       const tier = data ? tradeTier(data, famHead) : 0;
       if (tier >= 3 && lays[id] == null) continue;
       const eggId = lays[id] ?? famHead;
-      out.push({ mon: m, slotIdx: out.length, slotNo: out.length + 1, id, eggId, name: displayName(id), eggName: displayName(eggId), shiny: !!m.shiny });
+      out.push({ mon: m, slotIdx: out.length, slotNo: out.length + 1, id, eggId, tier, name: displayName(id), eggName: displayName(eggId), shiny: !!m.shiny });
     }
     return out;
   }
@@ -16414,26 +16503,83 @@
     } else if (!nextEgg) {
       nextTip = '暂无后续蛋号数据';
     } else if (nextEgg.needBerryNow) {
-      const pTxt = nextEgg.parent ? `（槽${nextEgg.slotNo}·${nextEgg.parent.name}${nextEgg.parent.shiny ? '✦' : ''}）` : '';
-      nextTip = `🫐 下颗 #${nextEgg.k}${pTxt} 喂 1 颗蓝靛果即必闪✦！`;
+      const pTxt = nextEgg.parent ? `（第 ${nextEgg.slotNo} 格·${nextEgg.parent.name}${nextEgg.parent.shiny ? '✦' : ''}）` : '';
+      nextTip = `🫐 下颗 #${nextEgg.k}${pTxt} 喂 1 颗蓝靛果立刻变必闪✦！`;
     } else if (nextEgg.willShinyNow) {
-      const pTxt = nextEgg.parent ? `（槽${nextEgg.slotNo}·${nextEgg.parent.name}${nextEgg.parent.shiny ? '✦' : ''}）` : '';
-      const bxTxt = nextEgg.hasBerryQueued ? '已覆盖蓝靛果队列' : '免喂蓝靛果';
+      const pTxt = nextEgg.parent ? `（第 ${nextEgg.slotNo} 格·${nextEgg.parent.name}${nextEgg.parent.shiny ? '✦' : ''}）` : '';
+      const bxTxt = nextEgg.hasBerryQueued ? '已用蓝靛果保底' : '不用喂蓝靛果';
       nextTip = `✨ 下颗 #${nextEgg.k}${pTxt} 已锁必闪✦（${bxTxt}）`;
     } else if (nextEgg.tier === 'shiny_free' || nextEgg.tier === 'shiny_berry') {
-      const needB = nextEgg.tier === 'shiny_berry' && !nextEgg.hasBerryQueued ? '并喂蓝靛果' : '（免喂果）';
-      nextTip = `⚡ 下颗 #${nextEgg.k} 落在槽${nextEgg.slotNo || 1}，把闪亲移到该槽${needB}即可必闪✦`;
+      const needB = nextEgg.tier === 'shiny_berry' && !nextEgg.hasBerryQueued ? '并喂蓝靛果' : '（不用喂果）';
+      nextTip = `⚡ 下颗 #${nextEgg.k} 落在第 ${nextEgg.slotNo || 1} 格，把闪亲拖到第 ${nextEgg.slotNo || 1} 格${needB}即可必闪✦`;
     } else {
       const p1 = nextAnyShiny
-        ? `最近闪蛋 #${nextAnyShiny.k}(+${nextAnyShiny.offset}，${(nextAnyShiny.tier === 'shiny_berry' || nextAnyShiny.tier === 'plain_berry') ? '需喂蓝靛果' : '免果必闪'}${nextAnyShiny.slotNo ? `·槽${nextAnyShiny.slotNo}` : ''})`
+        ? `最近闪蛋 #${nextAnyShiny.k}（再过 ${nextAnyShiny.offset} 颗，${(nextAnyShiny.tier === 'shiny_berry' || nextAnyShiny.tier === 'plain_berry') ? '需喂蓝靛果' : '免果必闪'}${nextAnyShiny.slotNo ? `·第 ${nextAnyShiny.slotNo} 格` : ''}）`
         : `前 ${lookAhead} 蛋内无闪`;
-      nextTip = `下颗 #${nextEgg.k} 非闪（暂勿喂蓝靛果）· ${p1}`;
+      nextTip = `下颗 #${nextEgg.k} 普通（先别喂蓝靛果）· ${p1}`;
+    }
+
+    // v57：培育屋蓝靛果防浪费贴标（精确检查「现在再点 1 颗蓝靛果」会覆盖的那颗蛋 laid + bxQueued！）
+    let belueTag = { tone: 'no', short: '⛔ 非闪别喂', detail: '喂了也不闪，先别浪费蓝靛果' };
+    if (serverMode) {
+      belueTag = { tone: 'no', short: '🌐 服务端验蛋', detail: '服务端验蛋模式，无法预判' };
+    } else if (bxQueued >= bMax) {
+      belueTag = { tone: 'warn', short: `已排满 ${bxQueued}/${bMax}`, detail: '蓝靛果排队已满，无需再喂' };
+    } else {
+      const targetSlot = upcoming[bxQueued] || null;
+      if (targetSlot) {
+        const tBase = targetSlot.parent ? (targetSlot.parent.shiny ? rShiny : rPlain) : rShiny;
+        const alreadyFree = targetSlot.roll < tBase * sdMult;
+        const berrySaves = !alreadyFree && targetSlot.roll < tBase * bMult * sdMult;
+        if (berrySaves) {
+          belueTag = {
+            tone: 'ok',
+            short: bxQueued === 0 ? '✅ 喂1颗必闪' : `✅ 喂1颗救#${targetSlot.k}`,
+            detail: bxQueued === 0
+              ? `下一颗 #${targetSlot.k} 喂 1 颗蓝靛果立刻变必闪✦`
+              : `已排队 ${bxQueued} 颗，再喂 1 颗刚好救回第 ${bxQueued + 1} 颗蛋 #${targetSlot.k} 变必闪✦`
+          };
+        } else if (alreadyFree) {
+          belueTag = {
+            tone: 'warn',
+            short: '⛔ 免果已闪',
+            detail: `第 ${bxQueued + 1} 颗待覆蛋 #${targetSlot.k} 不用喂蓝靛果也必闪，别浪费`
+          };
+        } else {
+          belueTag = {
+            tone: 'no',
+            short: '⛔ 非闪别喂',
+            detail: `第 ${bxQueued + 1} 颗待覆蛋 #${targetSlot.k} 喂了也不闪，先别喂`
+          };
+        }
+      }
+    }
+
+    // v57：培育屋换槽提档直觉提示（闪蛋落到普通亲本或低稀有度闪亲，而其他格有更高稀有度闪亲时点名提醒）
+    let swapTip = '';
+    if (!serverMode && parents.length >= 2) {
+      const shinyParents = parents.filter(p => p.shiny).sort((a, b) => (b.tier - a.tier) || (a.slotNo - b.slotNo));
+      const focusHit = (nextEgg && (nextEgg.willShinyNow || nextEgg.needBerryNow || nextEgg.tier === 'shiny_free' || nextEgg.tier === 'shiny_berry'))
+        ? nextEgg : nextAnyShiny;
+      if (focusHit && focusHit.parent && shinyParents.length) {
+        const whenTxt = focusHit.offset === 1 ? '下颗' : `第 ${focusHit.offset} 颗`;
+        if (!focusHit.parent.shiny) {
+          const bestSh = shinyParents[0];
+          const needB = (focusHit.tier === 'shiny_berry' && !focusHit.hasBerryQueued) ? '（再喂1颗蓝靛果）' : '';
+          swapTip = `💡 把「${bestSh.name}✦」拖到第 ${focusHit.slotNo} 格${needB} → ${whenTxt} #${focusHit.k} 直接出闪光${bestSh.eggName}✦！`;
+        } else {
+          const higherSh = shinyParents.find(p => p.slotIdx !== focusHit.slotIdx && p.tier > focusHit.parent.tier);
+          if (higherSh) {
+            swapTip = `💡 把更稀有的「${higherSh.name}✦」拖到第 ${focusHit.slotNo} 格 → ${whenTxt} #${focusHit.k} 直接出闪光${higherSh.eggName}✦（替代${focusHit.parent.eggName}✦）`;
+          }
+        }
+      }
     }
 
     const res = {
       laid, serverMode, sdMult, bMax, bxQueued, bxStock, twinPct,
       parents, currentEggs, curShinyCount, upcoming, hits,
-      nextEgg, nextFreeShiny, nextBerryShiny, nextAnyShiny, nextTip
+      nextEgg, nextFreeShiny, nextBerryShiny, nextAnyShiny, nextTip, belueTag, swapTip
     };
     pensionEggCache = { sig, res };
     return res;
@@ -17059,6 +17205,291 @@
     const res = { k, best, rr, rerollCost, shards, rows, rerollAdvice };
     ugKScanCache = { sig, res };
     return res;
+  }
+
+  // v57 升级 1：读取官方 #evt-fuse .evt-win 实时估算层数（如「约第250层」/「Étage ~250」/「Floor ~250」），并与本地 K 值晶洞表合体
+  function tbReadOfficialUnderFloor() {
+    if (typeof document === 'undefined') return null;
+    const fuse = document.querySelector('#evt-fuse');
+    const winEl = fuse?.querySelector('.evt-win');
+    if (!fuse || !winEl) return null;
+    const txt = (winEl.textContent || '').trim();
+    if (!txt || txt.includes('?') || txt.includes('%')) return null;
+    if (fuse.dataset?.win && fuse.dataset.win !== 'deep') return null;
+    const m = txt.match(/(\d+)/);
+    const n = m ? +m[1] : 0;
+    return n >= 1 && n <= 999 ? n : null;
+  }
+  function underKLiveVerdict(save, data, theme, estFloor) {
+    if (!save || !data || !theme || !(estFloor > 0) || !underKModeAvailable(save, data)) return null;
+    const U = data.cfg?.UNDERGROUND || {};
+    const k = underKCurrentN(save);
+    const bestEver = underBestOf(save);
+    const rawStarts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
+    const poolStarts = (bestEver >= 25 ? rawStarts.filter(f => f > 1) : rawStarts).slice().reverse();
+    const validStarts = poolStarts.filter(st => st <= estFloor);
+    const starts = validStarts.length ? validStarts : [rawStarts[0] || 1];
+    const maxF = Math.max(estFloor + 30, 320);
+    const wallFrom = U.WALL_FROM || { 25: 28000, 50: 25000, 75: 22000, 100: 18000, 150: 10000 };
+    const wallDeepFrom = U.WALL_DEEP?.FROM ?? 250, wallDeepMs = U.WALL_DEEP?.MS ?? 5000;
+    const evalSt = st => {
+      const tbl = underKLootTable(save, data, theme, st, k, maxF);
+      const supSure = tbl.supremeFloors.filter(f => f <= estFloor - 4);
+      const supEdge = tbl.supremeFloors.filter(f => f > estFloor - 4 && f <= estFloor + 12);
+      const supMiss = tbl.supremeFloors.find(f => f > estFloor + 12) || null;
+      const legSure = tbl.legendFloors.filter(f => f <= estFloor - 2);
+      const baseWallMs = wallFrom[st] ?? (U.WALL_MS ?? 30000);
+      const walked = Math.max(0, estFloor - st + 1);
+      const deep = Math.max(0, estFloor - Math.max(st, wallDeepFrom) + 1);
+      const estMin = Math.max(1, Math.round(((walked - deep) * (baseWallMs + 4000) + deep * (wallDeepMs + 5500)) / 60000));
+      const score = supSure.length * 1e6 + st * 2000 + supEdge.length * 500 + legSure.length * 10;
+      const status = supSure.length ? 'sure' : (supEdge.length ? 'edge' : (legSure.length ? 'legend' : 'none'));
+      const parts = [];
+      for (const fl of supSure) parts.push(`👑 第 ${fl} 层稳拿 ✅`);
+      for (const fl of supEdge) parts.push(fl <= estFloor ? `👑 第 ${fl} 层擦边 ⚠️` : `👑 第 ${fl} 层差 ${fl - estFloor} 层 ⚠️`);
+      if (!supSure.length && !supEdge.length && supMiss) parts.push(`👑 第 ${supMiss} 层够不到（差 ${supMiss - estFloor} 层）`);
+      if (legSure.length) parts.push(`💎 传说×${legSure.length}`);
+      const verdictText = parts.length ? parts.join(' ｜ ') : '本通道这趟无至尊/传说晶洞';
+      return { startFloor: st, estMin, supSure, supEdge, supMiss, legSure, status, score, verdictText };
+    };
+    const rows = starts.map(evalSt).sort((a, b) => b.score - a.score);
+    return { k, estFloor, best: rows[0], rows };
+  }
+
+  // v57 升级 4：闪球狙击目标清单（已通精英 V 且未捕异色的神兽✦ + 已解锁未捕普通神兽）与一键直达开刷
+  function tbBossChromaTargets(save, data = state.data) {
+    const zones = state.legends?.zones || data?.legends?.zones || [];
+    if (!save || !data?.species || !zones.length) return [];
+    const dex = save.dex || {};
+    const chromaList = [];
+    const normalList = [];
+    const prioOrder = [64602, 483, 487, 383, 382, 250, 150, 384, 484, 643, 644, 64601, 485, 716, 717, 486, 385];
+    const prioOf = id => { const i = prioOrder.indexOf(+id); return i >= 0 ? i : 99; };
+    for (const z of zones) {
+      if (!z || z.mega || +z.id === 493 || !data.species[z.id]) continue;
+      const cleared = tbEliteCleared(save, { kind: 'Z', id: z.id });
+      const hasBase = !!dex[z.id];
+      const hasShiny = !!dex[z.id]?.shiny;
+      if (cleared >= 5 && !hasShiny) {
+        chromaList.push({
+          key: 'C:' + z.id, kind: 'chroma', id: z.id, region: z.region,
+          name: displayName(z.id), label: `✦ ${displayName(z.id)}（异色试炼）`, prio: prioOf(z.id)
+        });
+      } else if (!hasBase) {
+        const ch0 = firstChapterOf(data, z.region);
+        if (ch0 >= 0 && (save.adv?.unlocked ?? 0) >= ch0) {
+          normalList.push({
+            key: 'N:' + z.id, kind: 'normal', id: z.id, region: z.region,
+            name: displayName(z.id), label: `${displayName(z.id)}（普通捕获）`, prio: prioOf(z.id) + 100
+          });
+        }
+      }
+    }
+    chromaList.sort((a, b) => a.prio - b.prio || a.id - b.id);
+    normalList.sort((a, b) => a.prio - b.prio || a.id - b.id);
+    return chromaList.concat(normalList);
+  }
+  async function tbEnterBossSniperTarget(targetKey) {
+    const key = String(targetKey || state.tbBossSniperTarget || '');
+    if (!key) return false;
+    if (key.startsWith('N:')) return tbEnterLegendZone(+key.slice(2));
+    if (!key.startsWith('C:')) return false;
+    const zoneId = +key.slice(2);
+    const zone = (state.legends?.zones || []).find(z => +z.id === zoneId);
+    const save0 = readSave();
+    if (!zone || !save0 || !state.data) return false;
+    const label = displayName(zoneId) + ' 异色✦';
+    let entered = false;
+    state.tbEliteBusy = true;
+    try {
+      await tbWithLock('⚡ 直达闪神 ' + label, async () => {
+        if (!await gotoMapScreen(18)) {
+          tbAddLog('⚠️ 切往进度页直达「' + label + '」失败');
+          return;
+        }
+        await tbWaitFor(() => document.querySelector('#screen-map button.mp-row, #map-root .pg-regions'), 2800, 100);
+        if (zone.region) {
+          const regZh = capText(zone.region);
+          let rBtn = document.querySelector('#map-root .pg-regions button[data-rg="' + zone.region + '"], #screen-map [data-rg="' + zone.region + '"]');
+          if (!rBtn) {
+            const regBtns = $$('#map-root .pg-regions button, #screen-map [data-region]').filter(b => !b.closest('[data-pcopt], .pcopt-det, .pcopt-card'));
+            rBtn = regBtns.find(b => b.dataset?.region === zone.region || (b.textContent || '').includes(regZh)) || null;
+          }
+          if (rBtn && !rBtn.classList.contains('active')) {
+            rBtn.click();
+            await tbWaitFor(() => !!document.querySelector('#screen-map button.mp-row[data-ch="Z' + zoneId + '"]'), 1800, 80);
+            await sleep(140);
+          }
+        }
+        const row = await tbWaitFor(() => document.querySelector('#screen-map button.mp-row[data-ch="Z' + zoneId + '"]'), 2400, 100);
+        if (!row || !tbVisible(row)) {
+          tbAddLog('⚠️ 未找到「' + label + '」入口（请确认该地区已解锁）');
+          return;
+        }
+        const alreadyOpen = row.classList.contains('sel') && !!document.querySelector('#screen-map button.mp-go[data-zone="' + zoneId + '"]');
+        if (!alreadyOpen) {
+          row.click();
+          await tbWaitFor(() => document.querySelector('#screen-map button.mp-go[data-zone="' + zoneId + '"], #screen-map button[data-lz-team="' + zoneId + '"]'), 1800, 80);
+        }
+        const curSave = readSave();
+        if (state.tbLegAutoOpt !== false && tbEventTeamNeedsFill(curSave, 'zone:' + zoneId, 6)) {
+          const editBtn = document.querySelector('#screen-map button[data-lz-team="' + zoneId + '"]');
+          if (editBtn && tbClickable(editBtn)) {
+            editBtn.click();
+            const pickReady = await tbWaitFor(() => document.querySelector('#evt-pick.open #evt-team .slot, #evt-pop #evt-opt'), 2400, 80);
+            if (pickReady) {
+              const prevOnlyMax = state.legOnlyMaxLv;
+              state.legOnlyMaxLv = true;
+              let optPlan = null;
+              try { optPlan = state.engine ? tbPickFastStableLegendTeam(activeZoneFoe(zone), curSave, 6) : null; }
+              finally { state.legOnlyMaxLv = prevOnlyMax; }
+              let applied = 0;
+              if (optPlan?.team?.length) applied = await applyToEventPicker(optPlan.team);
+              if (applied < 6) {
+                const optBtn = document.querySelector('#evt-pick.open #evt-opt, #evt-pop #evt-opt');
+                if (optBtn && tbClickable(optBtn)) { optBtn.click(); await sleep(350); }
+              }
+              const closeBtn = document.querySelector('#evt-pick.open [data-evt-close], #evt-pop [data-evt-close], #evt-pop .close, #evt-pop .dc-x');
+              if (closeBtn) closeBtn.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+              await tbWaitFor(() => !document.querySelector('#evt-pick.open'), 1800, 80);
+              await sleep(160);
+            }
+          }
+        }
+        try { tbTryDismissPopups(true); } catch {}
+        const goBtn = await tbWaitFor(() => document.querySelector('#screen-map button.mp-go[data-zone="' + zoneId + '"][data-tier="6"]:not([disabled])'), 1800, 100);
+        if (!goBtn || !tbClickable(goBtn)) {
+          tbAddLog('⚠️ 「' + label + '」挑战按钮暂不可用（请确认已通关精英 V 且未捕获异色）');
+          return;
+        }
+        goBtn.click();
+        const okIn = await tbWaitFor(() => {
+          try { tbTryDismissPopups(true); } catch {}
+          const s = readSave();
+          return tbOnAdv() && !!(s?.adv?.zone && +s.adv.zone.id === zoneId && (s.adv.zone.chroma || +(s.adv.zone.elite || 0) >= 6));
+        }, 3200, 120);
+        if (okIn) {
+          tbAddLog('⚡ 已一键直达目标闪神「' + label + '」，开始收闪球！', { cat: 'elite', lvl: 'ok', ctx: { zoneId } });
+          entered = true;
+        } else {
+          tbAddLog('⚠️ 点击进入「' + label + '」后未检测到进战，请手动点一下开始');
+        }
+      }, 32000);
+      return entered;
+    } finally {
+      state.tbEliteBusy = false;
+      refreshUi();
+    }
+  }
+
+  // v57 升级 5：盒内「立即可升阶 / 吃神奇糖收尾 / 满级占位」实时闹钟（100% 对齐游戏 Underground.rankKeys 与 Mega 跳档，绝不误推未进化宠升阶）
+  function tbBoxActionAlarms(save, data = state.data) {
+    if (!save || !data?.species) return [];
+    const cap = data.cfg?.MAX_LEVEL ?? 100;
+    const rankMax = data.cfg?.UNDERGROUND?.RANK_MAX ?? 5;
+    const gems = save.under?.gems || {};
+    const rareStock = Math.max(0, Math.floor(+(save.items?.['rare-candy'] || 0)));
+    const inTeam = new Set((save.team || []).map(String));
+    const away = awayUids(save);
+    const byUid = new Map((save.mons || []).map(m => [String(m.uid), m]));
+    const gemTierOf = id => {
+      const t = tradeTier(data, id);
+      return t === 5 ? 4 : Math.max(0, Math.min(3, t));
+    };
+    const gemHaveFor = id => {
+      const sp = data.species[id];
+      if (!sp?.types?.length) return 0;
+      const gt = gemTierOf(id);
+      const keys = [...new Set(sp.types.map(tp => tp + ':' + gt))];
+      return keys.reduce((a, k) => a + (+gems[k] || 0), 0);
+    };
+    const stillEvolves = id => (data.evo?.[id] || []).some(e => e?.to && data.species[e.to]);
+    const readyMegaOf = mon => {
+      const inv = save.mega?.[mon.shiny ? 's' : 'g'] || {};
+      const ownedMegas = new Set((save.mons || []).filter(m => data.species[m.id]?.mega && !!m.shiny === !!mon.shiny).map(m => +m.id));
+      for (const g of data.megaGems || []) {
+        const sp = data.species[g.mega];
+        if (!sp || !sp.mega || ownedMegas.has(+g.mega)) continue;
+        const base = data.forms?.[g.mega]?.base ?? sp.base;
+        if (+base !== +mon.id) continue;
+        const rec = inv[g.key];
+        const ready = Array.isArray(rec) ? (+rec[0] || 0) : (+rec || 0);
+        if (ready > 0) return { megaId: +g.mega, stoneKey: g.key };
+      }
+      return null;
+    };
+    const alarms = [];
+    const seenUid = new Set();
+
+    // 1. 冒险队满级白吃经验占位闹钟（仅在常见刷级章或托管运行中检查，且排除带队核心）
+    const adv = save.adv || {};
+    const inNormalFarm = !adv.event && !adv.league && !adv.tower && !adv.zone && ([101, 83, 30, 9].includes(+adv.chapter) || state.tbFarmRunning);
+    if (inNormalFarm && Array.isArray(save.team) && save.team.length >= 2) {
+      const maxCarry = state.tbFarmMode === '2v4' ? 2 : (state.tbFarmMode === '6all' ? 0 : 1);
+      const maxTeamMons = save.team.map(u => byUid.get(String(u))).filter(m => m && (m.level || 0) >= cap);
+      if (maxTeamMons.length > maxCarry) {
+        const extra = maxTeamMons.slice(maxCarry);
+        const names = extra.slice(0, 2).map(m => displayName(m.id) + (m.shiny ? '✦' : '')).join('、') + (extra.length > 2 ? '等' : '');
+        alarms.push({
+          id: 'alarm-team-max', kind: 'swap', prio: 180, tone: 'hot', screen: 'team',
+          text: `⚠️ 冒险队有 ${extra.length} 只满级宠占位白吃经验（${names}），建议换未满级老板上场`
+        });
+      }
+    }
+
+    // 2. 盒内高优宠：已达神奇糖起吃线且宝石已够升阶 / 已满 Lv.100 且宝石已够升阶（或可先 Mega 升阶）
+    const candAlarms = [];
+    for (const m of save.mons || []) {
+      if (!m || m.lent || m.wbt) continue;
+      const uid = String(m.uid);
+      if (seenUid.has(uid) || away.has(uid)) continue;
+      const sp = data.species[m.id];
+      if (!sp || m.id === DITTO_ID) continue;
+      const rk = Math.max(0, Math.floor(+m.rank || 0));
+      if (rk >= rankMax) continue;
+      const lv = Math.max(1, Math.floor(+m.level || 1));
+      const isTeam = inTeam.has(uid);
+      const isPrio = isTeam || m.shiny || legendSp(sp) || rk >= 1;
+      if (!isPrio || stillEvolves(m.id)) continue;
+      const need = rk + 1;
+      const have = gemHaveFor(m.id);
+      const megaReady = readyMegaOf(m);
+      const megaHave = megaReady ? gemHaveFor(megaReady.megaId) : 0;
+      const name = displayName(m.id) + (m.shiny ? '✦' : '');
+      if (lv >= cap) {
+        if (megaReady && megaHave >= need) {
+          seenUid.add(uid);
+          candAlarms.push({
+            id: 'alarm-mega-rk-' + uid, kind: 'rankup',
+            prio: 140 + (isTeam ? 35 : 0) + rk * 18 + (m.shiny ? 20 : 0),
+            tone: 'gold', screen: 'pc',
+            text: `💎 ${name} R${rk} 已满级且有${displayItem(megaReady.stoneKey).replace(/进化石$/, '石')}：可先 Mega 再直接升 R${rk + 1}（宝石 ${megaHave}/${need}）`
+          });
+        } else if (have >= need && (m.shiny || rk >= 1 || isTeam)) {
+          seenUid.add(uid);
+          candAlarms.push({
+            id: 'alarm-rk-' + uid, kind: 'rankup',
+            prio: 110 + (isTeam ? 35 : 0) + rk * 20 + (m.shiny ? 20 : 0) + (legendSp(sp) ? 15 : 0),
+            tone: rk >= 3 || isTeam ? 'gold' : 'warn', screen: 'pc',
+            text: `💎 ${name} R${rk} 已满级，宝石够直接升 R${rk + 1}（需 ${need} / 现有 ${have}）`
+          });
+        }
+      } else if (typeof tbRareCandyStartLv === 'function' && (isTeam || rk >= 2)) {
+        const startLv = tbRareCandyStartLv(rk, save);
+        const rareNeed = cap - lv;
+        if (startLv != null && lv >= startLv && rareStock >= rareNeed && have >= need) {
+          seenUid.add(uid);
+          candAlarms.push({
+            id: 'alarm-candy-' + uid, kind: 'candy',
+            prio: 130 + (isTeam ? 40 : 0) + rk * 18 + (m.shiny ? 15 : 0),
+            tone: 'gold', screen: 'pc',
+            text: `🍬 ${name} R${rk} Lv.${lv} 喂 ${rareNeed} 颗神奇糖即可升 R${rk + 1}（宝石已够 ${have}/${need}）`
+          });
+        }
+      }
+    }
+    candAlarms.sort((a, b) => b.prio - a.prio);
+    return alarms.concat(candAlarms.slice(0, 4)).slice(0, 5);
   }
 
   // 地下通道真实 1v1 车轮战模拟器 2.0：支持 360 层深层（含 FOE_RANKS + EXTRA_FIGHTS 250~400 + 预编译 1v1 缓存 + CRN 确定性种子，速度提升 4×）
@@ -20938,13 +21369,14 @@
     const summaryPills = activePills.slice(0, 5).map(p => '<span class="pcopt-tb-pill">' + esc(p) + '</span>').join('')
       + (activePills.length > 5 ? '<span class="pcopt-tb-pill">+' + (activePills.length - 5) + '</span>' : '');
 
-    // 统一 6 页签（彻底整合原「进阶仪表盘」所有能力！）
+    // 统一 7 页签（新增手机端首屏「📱 今日一屏」4 卡片驾驶舱 + 原有 6 专业页签完整保留）
     const schedRows = state.tbSchedItems.map((it, idx) => ({ ...it, rank: idx + 1, meta: TB_SCHED_META[it.id] || { icon: '•', name: it.id, cfgTab: 'daily', tip: '' }, st: tbSchedStatusOf(it.id, save, nowMs) }));
     const tabDailyOn = !!(state.tbDailyAuto || state.tbFarmRunning || state.tbAutoUnder || state.tbAutoHatch || state.tbAutoBuddy || state.tbAutoTrainSwap || state.tbAutoBerryPinap || state.tbAutoBerryRazz || activeFarm.length);
     const tabEliteOn = !!(state.tbEliteRunning || state.tbLegRunning || state.tbRoamAuto || state.hunt?.running);
     const tabFarmOn = !!(loopRunningItem || state.poke?.running);
     const tabMegaOn = !!(state.tbMegaRaidAuto || state.tbMegaStoneRunning || loopRunningGem || save.adv?.zone?.mch);
     const tbTabs = [
+      ['home', '📱 今日一屏', false],
       ['sched', '🎛️ 总控队列', !!state.tbSchedRunning],
       ['daily', '🏠 日常与练级', tabDailyOn],
       ['elite', '⚔️ 精英与神兽', tabEliteOn],
@@ -20952,10 +21384,17 @@
       ['mega', '💎 超级石', tabMegaOn],
       ['dex', '📖 缺宠与诊断' + (state.errors.length ? ` (${state.errors.length})` : ''), !!(state.tbLock || state.busy || state.errors.length)]
     ];
-    const curTab = tbTabs.some(t => t[0] === state.tbTab) ? state.tbTab : (hasData ? 'sched' : 'dex');
+    const curTab = tbTabs.some(t => t[0] === state.tbTab) ? state.tbTab : (hasData ? 'home' : 'dex');
     const tbTabBar = '<div class="pcopt-tb-tabs">' + tbTabs.map(([id, lbl, on]) =>
       '<button type="button" data-tbtab="' + id + '" class="' + (id === curTab ? 'on' : '') + '">' + lbl + (on ? ' <span style="color:#4ade80">●</span>' : '') + '</button>'
     ).join('') + '</div>';
+    const sniperTargets = hasData ? tbBossChromaTargets(save, state.data) : [];
+    const sniperSelKey = sniperTargets.some(t => t.key === state.tbBossSniperTarget)
+      ? state.tbBossSniperTarget
+      : (sniperTargets[0]?.key || '');
+    const sniperOptsHtml = sniperTargets.length
+      ? sniperTargets.map(t => `<option value="${esc(t.key)}"${t.key === sniperSelKey ? ' selected' : ''}>${esc(t.label)}</option>`).join('')
+      : '<option value="">暂无待捕目标闪神</option>';
 
     const homeChoices = [
       [101, 'Ch101 打败联盟后(最优)'],
@@ -20978,7 +21417,118 @@
 
     let tabContent = '';
     try {
-    if (curTab === 'sched') {
+    if (curTab === 'home') {
+      const bossR = hasData ? bossCatchRadar(save, state.data) : null;
+      const bossBr = hasData ? tbBossBrakeCheck(save, state.data) : { active: false, mode: -1, thr: 0 };
+      const eggR = hasData ? pensionEggRadar(save, state.data, 12) : null;
+      const psR = hasData ? pensionSlotsState(save, state.data) : null;
+      const ugQ = hasData ? underQuota(save, nowMs) : null;
+      const ugScan = (hasData && ugQ?.open && underKModeAvailable(save, state.data)) ? underKScanIdleSummary(save, state.data) : null;
+      const ugReady = (ugQ?.slots || []).filter(s => s && s.end <= nowMs).length;
+      const shardsNow = itemCount(save, 'event-shard');
+      const wishSt = hasData ? tbJirachiWishDue(save, nowMs) : { has: false, due: false };
+      const alarms = hasData ? tbBoxActionAlarms(save, state.data) : [];
+
+      // 卡 1：🎯 闪球策略 & 每日团战联动
+      const rs = bossR?.raidStrategy;
+      const rsTone = (bossBr.active || rs?.kind === 'sniper') ? 'hot' : (rs?.kind === 'short' ? 'warn' : (rs?.kind === 'desert' ? 'ok' : ''));
+      const rsBorder = (bossBr.active || rs?.kind === 'sniper') ? '#f43f5e' : (rs?.kind === 'short' ? '#f59e0b' : (rs?.kind === 'desert' ? '#22c55e' : 'var(--line)'));
+      const brLine = bossBr.mode === -1
+        ? (bossR?.nextShiny ? `随机刹车：本发提前 ${bossBr.thr} 球自动停` : '随机刹车已开启')
+        : (bossBr.mode > 0 ? `固定刹车：差 ${bossBr.thr} 球停` : '自动刹车已关');
+      const card1 = bossR ? `
+        <div class="pcopt-tb-card" style="border-color:${rsBorder}">
+          <div class="pcopt-tb-h">
+            <span>🎯 闪球策略 &amp; 每日团战</span>
+            <span class="pcopt-tag ${rsTone}">${esc(bossBr.active ? `🛑 刹车触发(差${bossBr.dist}球)` : (rs?.badge || `当前 #${bossR.curN}`))}</span>
+          </div>
+          <div style="font-size:12px;line-height:1.5">
+            当前第 <b>#${bossR.curN}</b> 球 · ${bossR.nextShiny ? `下发 1% 闪球还差 <b style="color:${bossR.nextShiny.dist <= 15 ? '#fde047' : 'inherit'}">${bossR.nextShiny.dist}</b> 球（#${bossR.nextShiny.n}）` : '前方暂无闪球'}
+            <span class="pcopt-mut" style="font-size:11px"> · ${esc(brLine)}</span>
+          </div>
+          ${rs?.text ? `<div style="font-size:11.5px;color:${rsTone === 'hot' ? '#fb7185' : (rsTone === 'warn' ? '#fbbf24' : (rsTone === 'ok' ? '#4ade80' : 'inherit'))};margin-top:2px">${esc(rs.text)}</div>` : ''}
+          <div class="pcopt-farm-acts" style="margin-top:5px">
+            <select data-tb="boss-target" style="flex:1 1 130px;max-width:210px;font-size:11.5px">${sniperOptsHtml}</select>
+            <button type="button" class="btn small" data-tb="boss-go-target" ${!sniperSelKey || state.tbEliteBusy || state.busy ? 'disabled' : ''}>⚡ 直达开刷</button>
+            <button type="button" class="btn small ghost" data-home-go="raid">⚔ 去团战</button>
+          </div>
+        </div>` : '';
+
+      // 卡 2：🥚 培育屋蛋号与换槽
+      const bt = eggR?.belueTag;
+      const btTone = bt?.tone === 'ok' ? 'ok' : (bt?.tone === 'warn' ? 'warn' : '');
+      const card2 = eggR ? `
+        <div class="pcopt-tb-card" style="border-color:${eggR.swapTip || bt?.tone === 'ok' ? '#eab308' : 'var(--line)'}">
+          <div class="pcopt-tb-h">
+            <span>🥚 培育屋蛋号与蓝靛果</span>
+            <span class="pcopt-tag ${btTone}">${esc(bt?.short || `下一蛋 #${eggR.laid}`)}</span>
+          </div>
+          <div style="font-size:11.5px;line-height:1.5">${esc(eggR.nextTip)}</div>
+          ${eggR.swapTip ? `<div style="font-size:11.5px;color:#fde047;font-weight:600;margin-top:3px">${esc(eggR.swapTip)}</div>` : ''}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:4px">
+            <span class="pcopt-mut" style="font-size:11px">孵蛋 ${(save.pension?.eggs || []).length}/${psR?.openEggs || 4}${eggR.curShinyCount ? `（含 ✨${eggR.curShinyCount} 必闪）` : ''} · 已喂蓝靛果 ${eggR.bxQueued}/${eggR.bMax}</span>
+            <button type="button" class="btn small ghost" data-home-go="pension" style="padding:1px 7px;font-size:11px">🏠 前往培育屋</button>
+          </div>
+        </div>` : '';
+
+      // 卡 3：⛏ 地下通道空槽与换通道
+      const idleCnt = ugQ ? Math.max(0, ugQ.bays - (ugQ.slots || []).length) : 0;
+      const ugTag = ugReady > 0 ? `<span class="pcopt-tag hot">🎁 可领 ${ugReady} 个</span>`
+        : (idleCnt > 0 ? `<span class="pcopt-tag warn">空槽 ${idleCnt} 个</span>` : '<span class="pcopt-tag ok">全部挖掘中</span>');
+      let ugBody = '';
+      if (!ugQ?.open) {
+        ugBody = '<div class="pcopt-mut" style="font-size:11.5px">地下通道尚未解锁。</div>';
+      } else if (idleCnt === 0) {
+        ugBody = `<div style="font-size:11.5px">当前 ${ugQ.slots.length}/${ugQ.bays} 槽挖掘中${ugReady ? `，<b style="color:#fde047">有 ${ugReady} 趟已完成可直接领奖</b>` : ''}。</div>`;
+      } else if (ugScan?.rows?.length) {
+        const adv = ugScan.rerollAdvice;
+        const advCol = adv?.action === 'reroll' ? '#4ade80' : (adv?.action === 'keep' ? '#fde047' : 'inherit');
+        ugBody = ugScan.rows.slice(0, 3).map(r => `<div style="font-size:11.5px;line-height:1.45">• <b>${esc(r.label)}</b>：${r.hitText}</div>`).join('')
+          + (adv?.text ? `<div style="font-size:11px;color:${advCol};margin-top:2px">${esc(adv.text)}</div>` : '');
+      } else {
+        ugBody = '<div style="font-size:11.5px">当前有空槽可发车，前往地下通道一键配队。</div>';
+      }
+      const card3 = `
+        <div class="pcopt-tb-card" style="border-color:${ugReady > 0 ? '#f43f5e' : (ugScan?.rows?.some(r => r.supCount > 0) ? '#eab308' : 'var(--line)')}">
+          <div class="pcopt-tb-h">
+            <span>⛏ 地下通道与换通道</span>
+            ${ugTag}
+          </div>
+          ${ugBody}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-top:4px">
+            <span class="pcopt-mut" style="font-size:11px">今日 ${ugQ ? `${ugQ.sent}/${ugQ.perDay}` : '-'} · 碎片 ${shardsNow.toLocaleString('en-US')}</span>
+            <button type="button" class="btn small ghost" data-home-go="underground" style="padding:1px 7px;font-size:11px">⛏ 前往地下通道</button>
+          </div>
+        </div>`;
+
+      // 卡 4：📅 今日必做 & 盒内实时闹钟
+      const pillBtn = (scr, txt, done) => `<button type="button" class="btn small ghost" data-home-go="${esc(scr)}" style="padding:2px 7px;font-size:11px;border-color:${done ? '#22c55e' : '#f59e0b'};color:${done ? '#4ade80' : '#fde68a'}">${esc(txt)}</button>`;
+      const dailyPills = [
+        pillBtn('raid', `🧊 方块 ${blocQ.done}/${blocQ.perDay}`, blocQ.done >= blocQ.perDay),
+        pillBtn('raid', `🍬 糖果 ${candyQ.done}/${candyQ.perDay}`, candyQ.done >= candyQ.perDay),
+        pillBtn('raid', raidSt.done ? '⚔ 团战 ✓' : (raidSt.drawn ? `⚔ 团战 ${raidSt.pity}/150` : '🎲 团战待抽'), !!raidSt.done),
+        ugQ ? pillBtn('underground', `⛏ 地下 ${ugQ.sent}/${ugQ.perDay}`, ugQ.left === 0) : '',
+        wishSt.has && wishSt.due ? pillBtn('map', '🌠 基拉祈许愿待领', false) : ''
+      ].filter(Boolean).join('');
+      const alarmHtml = alarms.length
+        ? `<div style="display:flex;flex-direction:column;gap:3px;margin-top:5px">${alarms.slice(0, 4).map(a =>
+            `<button type="button" class="btn small ghost" data-home-go="${esc(a.screen || 'pc')}" style="text-align:left;justify-content:flex-start;padding:3px 7px;font-size:11.5px;white-space:normal;line-height:1.4;border-color:${a.tone === 'hot' ? '#f43f5e' : (a.tone === 'gold' ? '#eab308' : 'var(--line)')};color:${a.tone === 'hot' ? '#fda4af' : (a.tone === 'gold' ? '#fde047' : 'inherit')}">${esc(a.text)}</button>`
+          ).join('')}</div>`
+        : '<div class="pcopt-mut" style="font-size:11px;margin-top:4px">✅ 盒内暂无待升阶 / 吃糖收尾 / 满级占位提醒</div>';
+      const card4 = `
+        <div class="pcopt-tb-card">
+          <div class="pcopt-tb-h">
+            <span>📅 今日必做 &amp; 盒内提醒</span>
+            <span class="pcopt-mut" style="font-size:11px;font-weight:400">点条目直达</span>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">${dailyPills}</div>
+          ${alarmHtml}
+        </div>`;
+
+      tabContent = hasData
+        ? `<div style="display:flex;flex-direction:column;gap:6px">${card1}${card2}${card3}${card4}</div>`
+        : '<div class="pcopt-mut">游戏数据加载中…</div>';
+    } else if (curTab === 'sched') {
       const schedListHtml = schedRows.map((r, i) => {
         const isCur = state.tbSchedRunning && state.tbSchedCur === r.id;
         return `<div class="pcopt-sched-row${isCur ? ' cur' : ''}${r.on ? '' : ' off'}" title="${esc(r.meta.tip)}">
@@ -21331,22 +21881,29 @@
       const bossBrMode = bossBr.mode;
       const bossBrHit = !!bossBr.active;
       const bossCardHtml = bossR ? (() => {
-        const bCol = (bossBrHit || bossR.action === 'sniper') ? '#fb7185' : (bossR.action === 'near' ? '#fbbf24' : '#94a3b8');
+        const rs = bossR.raidStrategy;
+        const bCol = (bossBrHit || bossR.action === 'sniper') ? '#fb7185' : (bossR.action === 'near' || rs?.kind === 'short' ? '#fbbf24' : (rs?.kind === 'desert' ? '#4ade80' : '#94a3b8'));
         const fmtHit = h => h ? `<b style="color:${h.dist <= 5 ? '#fde047' : 'inherit'}">+${h.dist}</b><span class="pcopt-mut">(#${h.n})</span>` : '—';
         const sh3 = bossR.shinyHits.map(h => `#${h.n}(+${h.dist})`).join(' / ') || '无';
         const brSub = bossBrMode === -1
-          ? (bossR.nextShiny ? `本发 #${bossR.nextShiny.n} 已随机锁定提前 ${bossBr.thr} 球停（每发闪球独立 5~30 随机，不打断异色✦与周二Mega）` : '5~30 球随机防异常，仅拦每日团战/普神/游走')
+          ? (bossR.nextShiny ? `本发 #${bossR.nextShiny.n} 已随机锁定提前 ${bossBr.thr} 球停（每发独立 5~30 随机，不打断异色✦与周二Mega）` : '5~30 球随机防异常，仅拦每日团战/普神/游走')
           : (bossBrMode > 0 ? '仅拦每日团战/普神/游走，不打断异色✦与周二Mega' : '已关闭（垫刀不会自动停手）');
-        return `<div class="pcopt-tb-card" style="border-color:${(bossBrHit || bossR.action === 'sniper') ? '#f43f5e' : (bossR.action === 'near' ? '#f59e0b' : 'var(--line)')}">
+        return `<div class="pcopt-tb-card" style="border-color:${(bossBrHit || bossR.action === 'sniper') ? '#f43f5e' : (bossR.action === 'near' || rs?.kind === 'short' ? '#f59e0b' : (rs?.kind === 'desert' ? '#22c55e' : 'var(--line)'))}">
           <div class="pcopt-tb-h">
-            <span>🎯 bossN 捕获狙击雷达</span>
-            <span class="pcopt-tag ${(bossBrHit || bossR.action === 'sniper') ? 'hot' : (bossR.action === 'near' ? 'warn' : '')}">${bossBrHit ? `🛑 刹车触发(≤${bossBr.thr}) · #${bossR.curN}` : `当前 #${bossR.curN}`}</span>
+            <span>🎯 闪球狙击与每日团战联动</span>
+            <span class="pcopt-tag ${(bossBrHit || bossR.action === 'sniper') ? 'hot' : (bossR.action === 'near' || rs?.kind === 'short' ? 'warn' : (rs?.kind === 'desert' ? 'ok' : ''))}">${bossBrHit ? `🛑 刹车触发(≤${bossBr.thr}) · #${bossR.curN}` : esc(rs?.badge || `当前 #${bossR.curN}`)}</span>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;line-height:1.5">
+            <span>当前第 <b>#${bossR.curN}</b> 球</span>
             <span>异色✦/团战(1%)：${fmtHit(bossR.nextShiny)}</span>
             <span>普神(1.18%)：${fmtHit(bossR.nextLegend)}</span>
             <span>普神+金蔓莓(1.76%)：${fmtHit(bossR.nextLegRazz)}</span>
             <span>游走(4%)：${fmtHit(bossR.nextRoam)}</span>
+          </div>
+          ${rs?.text ? `<div style="font-size:11.5px;color:${bCol};margin-top:3px;font-weight:600">${esc(rs.text)}</div>` : ''}
+          <div class="pcopt-farm-acts" style="margin-top:4px">
+            <select data-tb="boss-target" style="flex:1 1 130px;max-width:220px;font-size:11.5px">${sniperOptsHtml}</select>
+            <button type="button" class="btn small" data-tb="boss-go-target" ${!sniperSelKey || state.tbEliteBusy || state.busy ? 'disabled' : ''}>⚡ 直达目标闪神</button>
           </div>
           <div class="pcopt-tb-opts" style="gap:6px 10px;align-items:center;margin-top:4px">
             <label title="距下一发 1% 闪球达到设定球数时，自动叫停并撤出每日团体战(保留保底)、普通传说洞窟与游走追猎，防止误吃闪球；推荐 5~30 球随机防异常（每发目标球独立锁定随机提前量，不跳变）；绝不打断异色✦、周二Mega、世界首领或Ch101挂机">🛑 防吃闪球刹车：
@@ -21356,7 +21913,6 @@
             </label>
             <span class="pcopt-mut" style="font-size:10.5px">${esc(brSub)}</span>
           </div>
-          <div style="font-size:11.5px;color:${bCol};margin-top:2px">${esc(bossR.advice)}</div>
           <div class="pcopt-mut" style="font-size:10.5px;margin-top:2px">后续 1% 闪球：${esc(sh3)} · 共用队列：异色✦/普神/周二Mega/每日团战/游走/定点怪（普通野外与天气超级石不推进）</div>
         </div>`;
       })() : '';
@@ -21621,7 +22177,8 @@
       inLegNoRazz, state.tbAutoDismiss, state.tbAutoReturnAdv, state.tbIdleReturnSec, state.tbAutoUnder, state.tbAutoUnderOpt, state.tbAutoHatch, state.tbAutoBuddy, state.tbBuddyMode,
       state.tbDailyAuto, state.tbDailyBloc, state.tbDailyCandy, state.tbDailyRaid, state.tbDailyActive?.kind, blocQ.done, candyQ.done, raidSt.drawn, raidSt.done, raidSt.pity,
       state.tbAutoBerryRazz, state.tbAutoBerryPinap, state.tbAutoBerryLansat, state.tbAutoBerryStarf, state.tbAutoBerryRowap, state.tbAutoBerryPomeg, state.tbBerryMinStock,
-      (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key, elActFails, elMaxF, state.tbEliteSkipCoolMin, elCooledCnt, +(save.bossN || 0), state.tbBossBrakeN,
+      (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key, elActFails, elMaxF, state.tbEliteSkipCoolMin, elCooledCnt, +(save.bossN || 0), state.tbBossBrakeN, sniperSelKey,
+      curTab === 'home' ? [save.pension?.laid || 0, save.pension?.bx || 0, (save.pension?.eggs || []).length, (save.pension?.mons || []).length, save.under?.n || 0, save.under?.rr || 0, (save.under?.slots || []).length, itemCount(save, 'event-shard'), +(save.items?.['rare-candy'] || 0), Object.keys(save.under?.gems || {}).length, Math.floor(nowMs / 15000)] : 0,
       state.tbEliteMinesBusy, state.tbEliteMinesProg, state.tbEliteMines?.at, state.tbEliteMinesFilter, state.tbEliteMinesType,
       state.tbAutoTrainSwap, state.tbTrainQueue.join(','),
       state.tbFarmRunning, state.tbFarmBusy, state.tbFarmMode, state.tbFarmCh, state.tbFarmCarry1, state.tbFarmCarry2,
@@ -21650,6 +22207,28 @@
         state.tbTab = b.dataset.tbtab;
         try { localStorage.setItem('pcopt-tb-tab', state.tbTab); } catch {}
         refreshUi();
+      });
+      el.querySelectorAll('[data-home-go]').forEach(b => b.onclick = () => {
+        const [scr, tab] = String(b.dataset.homeGo || '').split('|');
+        if (tab) {
+          state.tbTab = tab;
+          try { localStorage.setItem('pcopt-tb-tab', tab); } catch {}
+          refreshUi();
+        }
+        if (scr) tbJumpScreen(scr);
+      });
+      el.querySelectorAll('[data-tb="boss-target"]').forEach(sel => sel.onchange = () => {
+        state.tbBossSniperTarget = sel.value || '';
+        try { localStorage.setItem('pcopt-boss-target', state.tbBossSniperTarget); } catch {}
+        refreshUi();
+      });
+      el.querySelectorAll('[data-tb="boss-go-target"]').forEach(btn => btn.onclick = () => {
+        const sel = btn.parentElement?.querySelector('[data-tb="boss-target"]');
+        const key = sel?.value || state.tbBossSniperTarget || sniperSelKey;
+        if (!key) return;
+        state.tbBossSniperTarget = key;
+        try { localStorage.setItem('pcopt-boss-target', key); } catch {}
+        tbEnterBossSniperTarget(key).catch(err => logError('boss-sniper: go', err));
       });
       el.querySelectorAll('img[data-fb-ico]').forEach(img => { img.onerror = () => { img.style.display = 'none'; }; });
       el.querySelectorAll('.pcopt-stop-tog').forEach(node => node.addEventListener('click', e => {
@@ -22492,8 +23071,8 @@
     megaTuesdayInfo, dayFile, freshDayFile, parisDayStr, parseFormHours, pensionSlotsState,
     readFriendLentMap, friendLentOffers, friendPtsAndLevel, friendLootBonusOf, regionDoneBySave, raidLentPicks, markScores, markRecommended, currentPickerKey,
     underBestOf, normalizeWeatherKey, tbUnderReceiptBtn, tbJournalSample, tbJournalDiff, tbJirachiWishDue,
-    underFixedRoll, underAwayDice, underKCurrentN, underKVerifyServerSeed, underKModeAvailable, underKLootTable, underKFloorPlan, underKOptimizeBay, underKScanIdleSummary,
-    bossCatchCheck, bossCatchRadar, tbBossBrakeCheck, tbIsBossBrakeFodderBattle, tbExecuteBossBrake, arceusPlateFormId,
+    underFixedRoll, underAwayDice, underKCurrentN, underKVerifyServerSeed, underKModeAvailable, underKLootTable, underKFloorPlan, underKOptimizeBay, underKScanIdleSummary, tbReadOfficialUnderFloor, underKLiveVerdict,
+    bossCatchCheck, bossCatchRadar, tbBossBrakeCheck, tbIsBossBrakeFodderBattle, tbExecuteBossBrake, tbBossChromaTargets, tbEnterBossSniperTarget, tbBoxActionAlarms, arceusPlateFormId,
     pensionLayableParents, pensionShinyDittoMult, pensionEggRadar, mountDaycare, mountUndergroundScreen,
     tbSelectBestMegaStone, tbSimTuesdayBoss,
     templateCandidates, runTemplateTest,
