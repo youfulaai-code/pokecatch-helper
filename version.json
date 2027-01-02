@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.54",
-  "updatedAt": "2027-01-02T10:57:29.534Z",
-  "note": "v54: 顶部雷达芯片重排(闪球/闪蛋前置，商店与联盟待选后置) + 地下通道发车与一键换通道助手卡片 + 选人弹窗通俗改版",
+  "version": "1.20.9-lite.55",
+  "updatedAt": "2027-01-02T13:28:44.541Z",
+  "note": "v55: 修复地下通道K值模拟器敌人伤害0.45→0.90严重Bug + 补齐官方自动挑克制队友与暴击模拟 + 适配v0.6.422",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/version.json"
 }
