@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.59
-// @description  精简稳定全能版 v59（适配游戏 v0.6.422）：① 新增交换页「🔄 异色交换优先助手」（自动从 T0~T2 梯度榜反推未闪终阶对应的可交换初阶、联动 game tradeWish 心愿置顶、实时显示常见/少见/稀有剩余配额、内置撮合热度 R 速算器，并在今日一屏仅占 1 个小芯片）；② 「📱 今日一屏」补齐活体执行板最后两块拼图：闪球卡内置可折叠「未来 8 发闪球滚动路线」（自动标短间隔/大荒漠/周二超梦）+ 自动消失的阶段里程碑芯片（糖果工厂冲 90 层 / 未通精英联盟 / 周一周二传说Mega）；③ 完整包含 v58 分赛道梯度排位（默认仅推 T0~T1 闪光✦）、红蓝方块/洗口味推荐与大后期界面自动瘦身。
+// @version      1.20.9-lite.60
+// @description  精简稳定全能版 v60（适配游戏 v0.6.422）：① 修复「刷经验·钱·糖」神奇糖黄条未跟随梯度筛选/仅推闪光/忽略的问题（不再误推 T3 诅咒娃娃，补齐 ✦ 与梯队标签）；② 新增全库存扫描 allOwnedMons，同时修复梯度排位榜与交换页漏扫地下通道(under.slots)/培育屋/挂单中宠的问题（挖矿中的闪光水晶灯火灵✦正确计入「我已有的」并标⛏地下中），并补齐阿尔宙斯形态宝石键读取(49307读poison:4)、已有闪光Mega不再重复推普通本体、神兽蹭级不进交换弹药池；③ 梯度排位榜改为「Mega 与 非Mega 分开排位」，避免唯一 Mega 位挤压常规主力。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.59';
+  const SCRIPT_VER = '1.20.9-lite.60';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -1640,6 +1640,26 @@
     if (save.tradeOut?.mon) out.add(save.tradeOut.mon.uid);
     if (save.tradeIn?.mon) out.add(save.tradeIn.mon.uid);
     if (opts.linkStash !== false && save.link?.stash?.team) for (const u of save.link.stash.team) out.add(u);
+    return out;
+  }
+  // 扫描玩家真实拥有的全部宝可梦（含电脑、地下通道挖掘中、培育屋、挂单/交换中），排除借宠
+  function allOwnedMons(save) {
+    const out = [];
+    const seen = new Set();
+    const push = m => {
+      if (!m || m.lent || m.wbt) return;
+      const u = m.uid != null ? String(m.uid) : '';
+      if (u && seen.has(u)) return;
+      if (u) seen.add(u);
+      out.push(m);
+    };
+    for (const m of save?.mons || []) push(m);
+    for (const slot of save?.under?.slots || []) for (const m of slot?.mons || []) push(m);
+    for (const p of save?.pension?.mons || []) if (p?.mon) push(p.mon);
+    for (const row of save?.mktOut || []) if (row?.mon) push(row.mon);
+    for (const row of save?.worldOuts || []) if (row?.mon) push(row.mon);
+    if (save?.tradeOut?.mon) push(save.tradeOut.mon);
+    if (save?.tradeIn?.mon) push(save.tradeIn.mon);
     return out;
   }
   function regAlias(reg) { return reg === 'kanto2' ? 'johto' : (reg || 'kanto'); }
@@ -8788,6 +8808,7 @@
     tbTierFilter: (() => { try { const v = localStorage.getItem('pcopt-tier-filter'); return ['T0', 'T01', 'T012', 'all'].includes(v) ? v : 'T01'; } catch { return 'T01'; } })(),
     tbTierScope: (() => { try { const v = localStorage.getItem('pcopt-tier-scope'); return v === 'want' ? 'want' : 'owned'; } catch { return 'owned'; } })(),
     tbTierTrack: (() => { try { const v = localStorage.getItem('pcopt-tier-track'); return ['all', '4', '3', '2', '1'].includes(v) ? v : 'all'; } catch { return 'all'; } })(),
+    tbTierForm: (() => { try { const v = localStorage.getItem('pcopt-tier-form'); return ['all', 'base', 'mega'].includes(v) ? v : 'all'; } catch { return 'all'; } })(),
     tbTierDim: (() => { try { const v = localStorage.getItem('pcopt-tier-dim'); return ['all', 'rank', 'block'].includes(v) ? v : 'all'; } catch { return 'all'; } })(),
     tbTierLegShinyOnly: (() => { try { const v = localStorage.getItem('pcopt-tier-leg-sh'); return v == null ? true : v === '1'; } catch { return true; } })(),
     tbTierIgnored: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-tier-ignored') || '[]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : []; } catch { return []; } })(),
@@ -17512,6 +17533,7 @@
     68101: { tier: 'avoid', note: '盾形态禁喂稀有石' },
     555: { tier: 'avoid', note: '改养蓝色达摩模式(特攻真神)' },
     // 机制与实战核心保底梯队
+    493: { note: '18系石板免Mega位，后期慢叠' },
     385: { minTier: 'T0', note: '每日R5心愿发动机(先拉R5 Lv.5)' },
     589: { minTier: 'T0', note: '虫钢低速高防真神' },
     55501: { minTier: 'T0', note: '蓝色达摩特攻真神' },
@@ -17524,11 +17546,16 @@
     72081: { minTier: 'T1', note: '高物防钢地Mega核心' },
     143: { minTier: 'T1', note: '一般稀有高耐久核心' }
   };
+  // Mega（每队限 1 只）与 非Mega 常规（填满其余坑位）独立切档，杜绝 Mega 面板霸榜挤压常规主力
   const TB_TIER_CUTS = {
-    4: { T0: 5, T1: 99, T2: 99 },
-    3: { T0: 10, T1: 22, T2: 38 },
-    2: { T0: 10, T1: 24, T2: 48 },
-    1: { T0: 10, T1: 24, T2: 48 }
+    '4:m': { T0: 5, T1: 8, T2: 8 },
+    '4:n': { T0: 1, T1: 1, T2: 1 },
+    '3:m': { T0: 4, T1: 8, T2: 12 },
+    '3:n': { T0: 10, T1: 22, T2: 38 },
+    '2:m': { T0: 6, T1: 14, T2: 26 },
+    '2:n': { T0: 8, T1: 20, T2: 40 },
+    '1:m': { T0: 4, T1: 10, T2: 16 },
+    '1:n': { T0: 10, T1: 24, T2: 48 }
   };
   const tbTierMatchesFilter = (tier, flt = state.tbTierFilter || 'T01') => {
     if (flt === 'T0') return tier === 'T0';
@@ -17592,6 +17619,7 @@
       const blockStat = mainCat === 'spec' ? 'spa' : 'atk';
       const entry = {
         id: sp.id, name: displayName(sp.id), track, trackName: TB_TIER_TRACK_ZH[track],
+        subTrack: isMega ? 'mega' : 'base', subTrackName: isMega ? 'Mega' : '常规',
         rankInTrack: 0, tier: 'T3', score: Math.round(score),
         mainCat, blockStat,
         blockKey: blockStat === 'spa' ? 'taste-dry' : 'taste-spicy',
@@ -17607,24 +17635,28 @@
     const all = [];
     for (const tr of [4, 3, 2, 1]) {
       const list = tracks[tr];
-      list.sort((a, b) => b.score - a.score || a.id - b.id);
-      const cuts = TB_TIER_CUTS[tr] || { T0: 10, T1: 24, T2: 48 };
-      let idx = 0;
-      for (const e of list) {
-        const ov = TB_TIER_OVERRIDES[e.id];
-        if (ov?.tier === 'avoid') {
-          e.tier = 'avoid';
-          e.note = ov.note || '建议停投';
-          continue;
+      for (const flag of [true, false]) {
+        const sub = list.filter(e => e.isMega === flag);
+        sub.sort((a, b) => b.score - a.score || a.id - b.id);
+        const cuts = TB_TIER_CUTS[tr + (flag ? ':m' : ':n')] || { T0: 6, T1: 14, T2: 28 };
+        let idx = 0;
+        for (const e of sub) {
+          const ov = TB_TIER_OVERRIDES[e.id];
+          if (ov?.tier === 'avoid') {
+            e.tier = 'avoid';
+            e.note = ov.note || '建议停投';
+            continue;
+          }
+          idx++;
+          e.tier = idx <= cuts.T0 ? 'T0' : (idx <= cuts.T1 ? 'T1' : (idx <= cuts.T2 ? 'T2' : 'T3'));
+          if (ov?.minTier && TB_TIER_ORDER[ov.minTier] < TB_TIER_ORDER[e.tier]) e.tier = ov.minTier;
+          if (ov?.note) e.note = ov.note;
         }
-        idx++;
-        e.tier = idx <= cuts.T0 ? 'T0' : (idx <= cuts.T1 ? 'T1' : (idx <= cuts.T2 ? 'T2' : 'T3'));
-        if (ov?.minTier && TB_TIER_ORDER[ov.minTier] < TB_TIER_ORDER[e.tier]) e.tier = ov.minTier;
-        if (ov?.note) e.note = ov.note;
+        sub.sort((a, b) => (TB_TIER_ORDER[a.tier] - TB_TIER_ORDER[b.tier]) || (b.score - a.score) || (a.id - b.id));
+        let rk = 1;
+        for (const e of sub) e.rankInTrack = e.tier === 'avoid' ? 0 : rk++;
       }
       list.sort((a, b) => (TB_TIER_ORDER[a.tier] - TB_TIER_ORDER[b.tier]) || (b.score - a.score) || (a.id - b.id));
-      let rk = 1;
-      for (const e of list) e.rankInTrack = e.tier === 'avoid' ? 0 : rk++;
       all.push(...list);
     }
     const cat = { byId, tracks, all };
@@ -17657,6 +17689,7 @@
     const cat = tbBuildTierCatalog(data);
     const flt = opts.filter || state.tbTierFilter || 'T01';
     const trackFlt = String(opts.track ?? state.tbTierTrack ?? 'all');
+    const formFlt = String(opts.form ?? state.tbTierForm ?? 'all');
     const dim = opts.dim || state.tbTierDim || 'all';
     const onlyShiny = opts.legShinyOnly !== undefined ? !!opts.legShinyOnly : (state.tbTierLegShinyOnly !== false);
     const ignSet = new Set(Array.isArray(opts.ignored) ? opts.ignored : (state.tbTierIgnored || []));
@@ -17665,17 +17698,46 @@
     const gems = save.under?.gems || {};
     const rareStock = Math.max(0, Math.floor(+(save.items?.['rare-candy'] || 0)));
     const away = awayUids(save);
-    const gemHaveFor = entry => {
-      const sp = data.species[entry.id];
+    // 记录外派容器标签（按对象引用 WeakMap + uid 双索引），即使旧存档或测试项缺 uid 也不把外派宠误判成在电脑里
+    const awayLoc = new Map();
+    const awayObjLoc = new WeakMap();
+    const markAway = (m, lbl) => {
+      if (!m || typeof m !== 'object') return;
+      awayObjLoc.set(m, lbl);
+      if (m.uid != null) awayLoc.set(String(m.uid), lbl);
+    };
+    for (const slot of save.under?.slots || []) for (const m of slot?.mons || []) markAway(m, '地下中');
+    for (const p of save.pension?.mons || []) if (p?.mon) markAway(p.mon, '培育中');
+    for (const row of save.mktOut || []) if (row?.mon) markAway(row.mon, '交换中');
+    for (const row of save.worldOuts || []) if (row?.mon) markAway(row.mon, '交换中');
+    if (save.tradeOut?.mon) markAway(save.tradeOut.mon, '交换中');
+    if (save.tradeIn?.mon) markAway(save.tradeIn.mon, '交换中');
+    const ownAll = allOwnedMons(save);
+    const gemHaveFor = (entry, mon) => {
+      // 阿尔宙斯 49301~49318 折叠在 #493 条目下，升阶宝石键必须按实际持有形态的属性查询（如 49307 查 poison:4）
+      const sp = data.species[mon?.id || entry.id];
       if (!sp?.types?.length) return 0;
       const keys = [...new Set(sp.types.map(tp => tp + ':' + entry.track))];
       return keys.reduce((a, k) => a + (+gems[k] || 0), 0);
     };
     const passTrack = e => trackFlt === 'all' || String(e.track) === trackFlt;
+    const passForm = e => formFlt === 'all' || (formFlt === 'mega' ? e.isMega : !e.isMega);
     const passTier = e => tbTierMatchesFilter(e.tier, flt);
+    const ownedMegasSh = new Set(ownAll.filter(m => data.species[m.id]?.mega && !!m.shiny).map(m => +m.id));
+    const ownedMegasNm = new Set(ownAll.filter(m => data.species[m.id]?.mega && !m.shiny).map(m => +m.id));
+    const ownedMegaBaseSh = new Set();
+    const ownedMegaBaseAny = new Set();
+    for (const m of ownAll) {
+      const spM = data.species[m.id];
+      if (!spM?.mega) continue;
+      const bId = data.forms?.[m.id]?.base ?? spM.base;
+      if (!bId) continue;
+      ownedMegaBaseAny.add(+bId);
+      if (m.shiny) ownedMegaBaseSh.add(+bId);
+    }
     const megaReadyOf = mon => {
       const inv = save.mega?.[mon.shiny ? 's' : 'g'] || {};
-      const ownedMegas = new Set((save.mons || []).filter(m => data.species[m.id]?.mega && !!m.shiny === !!mon.shiny).map(m => +m.id));
+      const ownedMegas = mon.shiny ? ownedMegasSh : ownedMegasNm;
       const out = [];
       for (const g of data.megaGems || []) {
         const sp = data.species[g.mega];
@@ -17717,7 +17779,7 @@
       if ((a.rank || 0) !== (b.rank || 0)) return (a.rank || 0) > (b.rank || 0);
       return (a.level || 0) > (b.level || 0);
     };
-    for (const m of save.mons || []) {
+    for (const m of ownAll) {
       if (!m || m.lent || m.wbt) continue;
       const sp = data.species[m.id];
       if (!sp || m.id === DITTO_ID) continue;
@@ -17748,7 +17810,7 @@
       const { mon, entry, viaMega } = rec;
       coveredIds.add(eid);
       if (ignSet.has('id:' + eid) || ignSet.has('uid:' + mon.uid)) continue;
-      if (!passTier(entry) || !passTrack(entry)) continue;
+      if (!passTier(entry) || !passTrack(entry) || !passForm(entry)) continue;
       const rk = Math.max(0, Math.floor(+mon.rank || 0));
       const lv = Math.max(1, Math.floor(+mon.level || 1));
       const rankFull = rk >= rankMax && lv >= cap;
@@ -17758,7 +17820,7 @@
       if (dim === 'rank' && rankFull) continue;
       if (dim === 'block' && blockFull) continue;
       const need = rk < rankMax ? rk + 1 : 0;
-      const gemHave = need ? gemHaveFor(entry) : 0;
+      const gemHave = need ? gemHaveFor(entry, mon) : 0;
       const gemReady = need > 0 && gemHave >= need;
       const startLv = (need > 0 && typeof tbRareCandyStartLv === 'function') ? tbRareCandyStartLv(rk, save) : null;
       const candyReady = !!(need > 0 && lv < cap && startLv != null && lv >= startLv && gemReady && rareStock >= (cap - lv));
@@ -17771,7 +17833,9 @@
       if (block && !block.isFull && !block.needsWash && !block.noTaste && block.stock >= 5) actionPrio += 70;
       actionPrio += (entry.track * 5) + (4 - TB_TIER_ORDER[entry.tier]) * 22 + (mon.shiny ? 12 : 0) + rk * 4;
       owned.push({
-        kind: 'owned', entry, mon, uid: String(mon.uid), inAway: away.has(String(mon.uid)),
+        kind: 'owned', entry, mon, uid: mon.uid != null ? String(mon.uid) : '',
+        inAway: awayObjLoc.has(mon) || (mon.uid != null && away.has(String(mon.uid))),
+        awayLabel: awayObjLoc.get(mon) || (mon.uid != null ? (awayLoc.get(String(mon.uid)) || '') : ''),
         viaMega, rank: rk, level: lv, rankFull, blockFull,
         needGems: need, gemHave, gemReady, canRankNow, candyReady,
         block, ignoreKey: 'id:' + eid, actionPrio
@@ -17783,10 +17847,12 @@
     const want = [];
     for (const entry of cat.all) {
       if (coveredIds.has(entry.id) || ignSet.has('id:' + entry.id)) continue;
-      if (!passTier(entry) || !passTrack(entry)) continue;
+      if (!passTier(entry) || !passTrack(entry) || !passForm(entry)) continue;
+      // 若已持有该基础形态的 Mega 形态（如已有超级班基拉斯✦ R5），不再催玩家重复去换/孵普通班基拉斯
+      if (!entry.isMega && (onlyShiny ? ownedMegaBaseSh.has(entry.id) : ownedMegaBaseAny.has(entry.id))) continue;
       // 若基础形态已在 owned 中覆盖了 Mega 形态（如已有闪光巨金怪 R5，但没有超级巨金石），仍应留在 want 提醒刷超级石
-      const hasBaseSh = (save.mons || []).some(m => !m.lent && +m.id === entry.baseId && !!m.shiny);
-      const hasBaseAny = (save.mons || []).some(m => !m.lent && +m.id === entry.baseId);
+      const hasBaseSh = ownAll.some(m => +m.id === entry.baseId && !!m.shiny);
+      const hasBaseAny = ownAll.some(m => +m.id === entry.baseId);
       const dexSh = !!save.dex?.[entry.id]?.shiny || !!save.dex?.[entry.baseId]?.shiny;
       const dexAny = !!save.dex?.[entry.id] || !!save.dex?.[entry.baseId];
       let acqTag = '';
@@ -17847,6 +17913,7 @@
     const board = tbBuildTierBoard(save, data, {
       filter: state.tbTierFilter || 'T01',
       track: 'all',
+      form: 'all',
       dim: 'all',
       legShinyOnly: state.tbTierLegShinyOnly !== false,
       ignored: state.tbTierIgnored || []
@@ -17855,7 +17922,7 @@
     for (const r of board.owned) {
       if (r.inAway) continue;
       const e = r.entry;
-      const name = (r.viaMega ? displayName(r.mon.id) : e.name) + (r.mon.shiny ? '✦' : '');
+      const name = (r.viaMega ? displayName(r.mon.id) : (e.id === 493 && r.mon.id !== 493 ? displayName(r.mon.id) : e.name)) + (r.mon.shiny ? '✦' : '');
       const tag = `[${e.tier}·${e.trackName}]`;
       const tierBonus = (4 - TB_TIER_ORDER[e.tier]) * 20 + e.track * 5;
       if (r.canRankNow) {
@@ -17958,11 +18025,11 @@
     const cat = tbBuildTierCatalog(data);
     const ignSet = new Set(Array.isArray(state.tbTierIgnored) ? state.tbTierIgnored : []);
     const questSet = new Set(data.cfg?.ONLINE_TRADE_QUEST || [442, 479, 47901, 47902, 47903, 47904, 47905, 636, 637, 610, 611, 612, 17201]);
-    // 统计已拥有闪光的家族（同时扫描电脑 save.mons 与培育屋 save.pension.mons，避免把已在培育屋产蛋的闪光大钢蛇✦/黏美龙✦重复推去换）
+    // 统计已拥有闪光的家族（全库存扫描：电脑 + 地下通道挖掘中 + 培育屋 + 挂单/交换中，防把外派闪宠重复推去换）
     const shinyFam = new Set();
     const ammoMap = [[], [], []];
     const penMons = (save.pension?.mons || []).filter(r => r?.mon && !r.sup && !r.lay).map(r => r.mon);
-    const allOwnMons = [...(save.mons || []), ...(save.pension?.mons || []).map(r => r?.mon).filter(Boolean)];
+    const allOwnMons = allOwnedMons(save);
     for (const m of allOwnMons) {
       if (!m || m.lent || !m.shiny || !data.species[m.id]) continue;
       const base = data.forms?.[m.id]?.base ?? data.species[m.id]?.baseId ?? +m.id;
@@ -17970,6 +18037,8 @@
     }
     for (const pm of penMons) {
       if (!pm?.shiny || pm.id === DITTO_ID || !data.species[pm.id]) continue;
+      // 神兽/幻兽（如在培育屋蹭级的基拉祈）不能正常生蛋交易，除非在 PENSION.LAYS 白名单里（如玛纳霏/霏欧纳）
+      if (legendSp(data.species[pm.id]) && !data.cfg?.PENSION?.LAYS?.[pm.id]) continue;
       const base = data.forms?.[pm.id]?.base ?? data.species[pm.id]?.baseId ?? +pm.id;
       const fam = candyFamily(data, base);
       const eggId = data.cfg?.PENSION?.LAYS?.[pm.id] ?? fam[0] ?? base;
@@ -19426,26 +19495,67 @@
     }
     return false;
   }
-  // 高阶宠神奇糖果省钱雷达（按等阶等值起吃线精准触发：R5≥79 / R4≥85 / R3≥92 甜点档，随库存自适应）
+  // 高阶宠神奇糖果省钱雷达（v60：严格跟随梯度筛选 / 仅推闪光 / 单只忽略，识别已有超级石未 Mega 的本体，并标注 ✦ 与梯队）
   function tbHighRankRareCandyTips(save = readSave()) {
     if (!save || !state.data) return [];
-    const cap = state.data.cfg?.MAX_LEVEL ?? 100;
-    const bigXp = Math.max(1, candyXpFor(state.data, save, 'exp-candy-big'));
-    const price = tbFarmCandyPrice(state.data);
+    const data = state.data;
+    const cap = data.cfg?.MAX_LEVEL ?? 100;
+    const bigXp = Math.max(1, candyXpFor(data, save, 'exp-candy-big'));
+    const price = tbFarmCandyPrice(data);
     const pol = tbRareCandyPolicy(save);
     const inTeam = new Set((save.team || []).map(String));
+    const away = awayUids(save);
+    const cat = typeof tbBuildTierCatalog === 'function' ? tbBuildTierCatalog(data) : null;
+    const flt = state.tbTierFilter || 'T01';
+    const onlyShiny = state.tbTierLegShinyOnly !== false;
+    const ignSet = new Set(Array.isArray(state.tbTierIgnored) ? state.tbTierIgnored : []);
+    const ownedMegasSh = new Set(allOwnedMons(save).filter(x => data.species[x.id]?.mega && !!x.shiny).map(x => +x.id));
+    const ownedMegasNm = new Set(allOwnedMons(save).filter(x => data.species[x.id]?.mega && !x.shiny).map(x => +x.id));
+    const bestEntryFor = m => {
+      if (!cat) return null;
+      const id = (m.id >= 49301 && m.id <= 49318) ? 493 : +m.id;
+      let best = cat.byId.get(id) || null;
+      const inv = save.mega?.[m.shiny ? 's' : 'g'] || {};
+      const ownedMegas = m.shiny ? ownedMegasSh : ownedMegasNm;
+      for (const g of data.megaGems || []) {
+        const sp = data.species[g.mega];
+        if (!sp || !sp.mega || ownedMegas.has(+g.mega)) continue;
+        const base = data.forms?.[g.mega]?.base ?? sp.base;
+        if (+base !== +m.id) continue;
+        const rec = inv[g.key];
+        const ready = Array.isArray(rec) ? (+rec[0] || 0) : (+rec || 0);
+        if (ready <= 0) continue;
+        const mEnt = cat.byId.get(+g.mega);
+        if (mEnt && (!best || TB_TIER_ORDER[mEnt.tier] < TB_TIER_ORDER[best.tier] || (mEnt.tier === best.tier && mEnt.score > best.score))) {
+          best = mEnt;
+        }
+      }
+      return best;
+    };
     const list = [];
     for (const m of save.mons || []) {
+      if (!m || m.lent || m.wbt) continue;
+      const uid = String(m.uid);
+      if (away.has(uid) || ignSet.has('uid:' + uid)) continue;
+      if (onlyShiny && !m.shiny) continue;
       const rk = m.rank || 0, lv = m.level || 0;
       const startLv = pol.lvByRank[rk];
       if (startLv == null || lv < startLv || lv >= cap) continue;
-      const remXp = xpToCap(state.data, save, m, cap);
+      let entry = null;
+      if (cat) {
+        entry = bestEntryFor(m);
+        if (!entry || ignSet.has('id:' + entry.id)) continue;
+        if (!tbTierMatchesFilter(entry.tier, flt)) continue;
+      }
+      const remXp = xpToCap(data, save, m, cap);
       const eqBig = Math.ceil(remXp / bigXp);
       const rareNeed = cap - lv;
       list.push({
-        uid: String(m.uid), id: m.id, name: displayName(m.id),
+        uid, id: m.id, name: displayName(m.id),
         rank: rk, level: lv, shiny: !!m.shiny, startLv, policy: pol.label,
-        inTeam: inTeam.has(String(m.uid)),
+        tier: entry?.tier || '', trackName: entry?.trackName || '',
+        viaMegaName: entry && entry.id !== m.id && entry.isMega ? entry.name : '',
+        inTeam: inTeam.has(uid),
         rareNeed, remXp, eqBig, eqMoney: eqBig * price
       });
     }
@@ -22142,6 +22252,7 @@
       const tierFlt = state.tbTierFilter || 'T01';
       const tierScope = state.tbTierScope === 'want' ? 'want' : 'owned';
       const tierTrack = String(state.tbTierTrack || 'all');
+      const tierForm = ['all', 'base', 'mega'].includes(state.tbTierForm) ? state.tbTierForm : 'all';
       const tierDim = state.tbTierDim || 'all';
       const tierLegSh = state.tbTierLegShinyOnly !== false;
       const tierIgn = state.tbTierIgnored || [];
@@ -22197,7 +22308,7 @@
 
       // 卡 5（默认折叠防拉长手机首屏）：🏆 梯度排位榜（我已有的 / 建议抓换 · 自动除外已满 · 升级+方块）
       const tBoard = hasData ? tbBuildTierBoard(save, state.data, {
-        filter: tierFlt, track: tierTrack, dim: tierDim, legShinyOnly: tierLegSh, ignored: tierIgn
+        filter: tierFlt, track: tierTrack, form: tierForm, dim: tierDim, legShinyOnly: tierLegSh, ignored: tierIgn
       }) : { owned: [], want: [], allOwnedCount: 0, allWantCount: 0, ignoredCount: 0 };
       const tierChipStyle = tr => tr === 'T0'
         ? 'color:#fde047;border-color:#eab308;background:rgba(234,179,8,.16)'
@@ -22214,7 +22325,7 @@
             const b = r.block;
             const showRank = tierDim !== 'block';
             const showBlock = tierDim !== 'rank';
-            const nameTxt = (r.viaMega ? `${displayName(r.mon.id)}→${e.name}` : e.name) + (r.mon.shiny ? '✦' : '');
+            const nameTxt = (r.viaMega ? `${displayName(r.mon.id)}→${e.name}` : (e.id === 493 && r.mon.id !== 493 ? displayName(r.mon.id) : e.name)) + (r.mon.shiny ? '✦' : '');
             const segs = [];
             if (showRank) {
               if (r.rankFull) segs.push('<span style="color:#4ade80">R5满级✓</span>');
@@ -22229,9 +22340,11 @@
               else segs.push(`${b.emoji}${b.colorName} ${Math.round(b.curLv)}/${b.maxLv}(包${b.stock})`);
             }
             const noteLine = e.note ? `<span class="pcopt-mut" style="font-size:10.5px"> · ${esc(e.note)}</span>` : '';
+            const awayTag = r.inAway && r.awayLabel ? `<span style="font-size:10px;padding:0 4px;border-radius:3px;border:1px solid rgba(56,189,248,.45);color:#7dd3fc;margin-left:3px">${esc(r.awayLabel === '地下中' ? '⛏地下中' : (r.awayLabel === '培育中' ? '🥚培育中' : '🔄挂单中'))}</span>` : '';
+            const subTag = `${e.trackName}${e.isMega ? '·Mega' : '·常规'}`;
             return `<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:5px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;font-size:11px;line-height:1.4">
               <div style="min-width:0;flex:1">
-                <div><span style="display:inline-block;padding:0 4px;border:1px solid;border-radius:3px;font-size:10px;font-weight:700;margin-right:3px;${tierChipStyle(e.tier)}">${e.tier}</span><span class="pcopt-mut" style="font-size:10px;margin-right:3px">${e.trackName}</span><b>${esc(nameTxt)}</b>${noteLine}</div>
+                <div><span style="display:inline-block;padding:0 4px;border:1px solid;border-radius:3px;font-size:10px;font-weight:700;margin-right:3px;${tierChipStyle(e.tier)}">${e.tier}</span><span class="pcopt-mut" style="font-size:10px;margin-right:3px">${subTag}</span><b>${esc(nameTxt)}</b>${awayTag}${noteLine}</div>
                 <div style="margin-top:1px">${segs.join(' ｜ ')}</div>
               </div>
               <button type="button" class="btn small ghost" data-tier-ignore="${esc(r.ignoreKey)}" title="忽略这只" style="flex:0 0 auto;padding:1px 5px;font-size:10.5px;opacity:.7">×</button>
@@ -22242,9 +22355,10 @@
         return tBoard.want.slice(0, 30).map(r => {
           const e = r.entry;
           const noteLine = e.note ? ` · ${esc(e.note)}` : '';
+          const subTag = `${e.trackName}${e.isMega ? '·Mega' : '·常规'}`;
           return `<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:5px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;font-size:11px;line-height:1.4">
             <div style="min-width:0;flex:1">
-              <div><span style="display:inline-block;padding:0 4px;border:1px solid;border-radius:3px;font-size:10px;font-weight:700;margin-right:3px;${tierChipStyle(e.tier)}">${e.tier}</span><span class="pcopt-mut" style="font-size:10px;margin-right:3px">${e.trackName}</span><b>${esc(e.name)}</b> <span class="pcopt-mut">${e.blockEmoji}${e.blockName}</span></div>
+              <div><span style="display:inline-block;padding:0 4px;border:1px solid;border-radius:3px;font-size:10px;font-weight:700;margin-right:3px;${tierChipStyle(e.tier)}">${e.tier}</span><span class="pcopt-mut" style="font-size:10px;margin-right:3px">${subTag}</span><b>${esc(e.name)}</b> <span class="pcopt-mut">${e.blockEmoji}${e.blockName}</span></div>
               <div class="pcopt-mut" style="font-size:10.5px;margin-top:1px">${esc(r.acqTag)}${noteLine}</div>
             </div>
             <button type="button" class="btn small ghost" data-tier-ignore="${esc(r.ignoreKey)}" title="忽略这只" style="flex:0 0 auto;padding:1px 5px;font-size:10.5px;opacity:.7">×</button>
@@ -22269,6 +22383,12 @@
               ${segBtn('tier-track', '3', tierTrack, '传说')}
               ${segBtn('tier-track', '2', tierTrack, '稀有')}
               ${segBtn('tier-track', '1', tierTrack, '少见')}
+            </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+              ${segBtn('tier-form', 'all', tierForm, '全形态')}
+              ${segBtn('tier-form', 'base', tierForm, '非Mega')}
+              ${segBtn('tier-form', 'mega', tierForm, 'Mega')}
+              <span class="pcopt-mut" style="font-size:10px">· 两者独立切档</span>
             </div>
             <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
               ${tierScope === 'owned' ? `${segBtn('tier-dim', 'all', tierDim, '升阶+方块')}${segBtn('tier-dim', 'rank', tierDim, '只看升阶')}${segBtn('tier-dim', 'block', tierDim, '只看方块')}` : ''}
@@ -22372,7 +22492,7 @@
       const rareRadarHtml = (() => {
         const tips = hasData ? tbHighRankRareCandyTips(save).slice(0, 2) : [];
         if (!tips.length) return '';
-        const items = tips.map(t => `${t.name}(R${t.rank} Lv.${t.level}) 喂${t.rareNeed}颗省<b>${(t.remXp / 1e8).toFixed(2)}亿</b>`).join(' · ');
+        const items = tips.map(t => `${t.tier ? `[${t.tier}] ` : ''}${t.name}${t.shiny ? '✦' : ''}${t.viaMegaName ? `(→${t.viaMegaName})` : ''}(R${t.rank} Lv.${t.level}) 喂${t.rareNeed}颗省<b>${(t.remXp / 1e8).toFixed(2)}亿</b>`).join(' · ');
         return `<div style="font-size:11px;padding:3px 6px;border-radius:5px;background:rgba(250,204,21,.1);border:1px solid rgba(250,204,21,.35);color:#fde047" title="按阶起吃线(${rarePol.label}·存${farmRareStock}颗)：${rarePol.short}（每升1阶提前6级）">⚡ 神奇糖(${rarePol.label}·${rarePol.short})：${items}</div>`;
       })();
       const farmStatusPill = state.tbFarmBusy
@@ -22930,7 +23050,7 @@
       state.tbDailyAuto, state.tbDailyBloc, state.tbDailyCandy, state.tbDailyRaid, state.tbDailyActive?.kind, blocQ.done, candyQ.done, raidSt.drawn, raidSt.done, raidSt.pity,
       state.tbAutoBerryRazz, state.tbAutoBerryPinap, state.tbAutoBerryLansat, state.tbAutoBerryStarf, state.tbAutoBerryRowap, state.tbAutoBerryPomeg, state.tbBerryMinStock,
       (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key, elActFails, elMaxF, state.tbEliteSkipCoolMin, elCooledCnt, +(save.bossN || 0), state.tbBossBrakeN, sniperSelKey,
-      curTab === 'home' ? [save.pension?.laid || 0, save.pension?.bx || 0, (save.pension?.eggs || []).length, (save.pension?.mons || []).length, save.under?.n || 0, save.under?.rr || 0, (save.under?.slots || []).length, itemCount(save, 'event-shard'), +(save.items?.['rare-candy'] || 0), +(save.items?.['taste-spicy'] || 0), +(save.items?.['taste-dry'] || 0), +(save.items?.['mystery-candy'] || 0), Object.keys(save.under?.gems || {}).length, save.worldDay?.d || '', (save.worldDay?.ns || []).join(','), save.candy?.best || 0, Object.values(save.eliteLeague || {}).map(x => x?.t || 0).join(','), state.tbTierFilter, state.tbTierScope, state.tbTierTrack, state.tbTierDim, state.tbTierLegShinyOnly ? 1 : 0, (state.tbTierIgnored || []).join(','), state.tbTierBoardOpen ? 1 : 0, Math.floor(nowMs / 15000)] : 0,
+      curTab === 'home' ? [save.pension?.laid || 0, save.pension?.bx || 0, (save.pension?.eggs || []).length, (save.pension?.mons || []).length, save.under?.n || 0, save.under?.rr || 0, (save.under?.slots || []).length, itemCount(save, 'event-shard'), +(save.items?.['rare-candy'] || 0), +(save.items?.['taste-spicy'] || 0), +(save.items?.['taste-dry'] || 0), +(save.items?.['mystery-candy'] || 0), Object.keys(save.under?.gems || {}).length, save.worldDay?.d || '', (save.worldDay?.ns || []).join(','), save.candy?.best || 0, Object.values(save.eliteLeague || {}).map(x => x?.t || 0).join(','), state.tbTierFilter, state.tbTierScope, state.tbTierTrack, state.tbTierForm, state.tbTierDim, state.tbTierLegShinyOnly ? 1 : 0, (state.tbTierIgnored || []).join(','), state.tbTierBoardOpen ? 1 : 0, Math.floor(nowMs / 15000)] : 0,
       state.tbEliteMinesBusy, state.tbEliteMinesProg, state.tbEliteMines?.at, state.tbEliteMinesFilter, state.tbEliteMinesType,
       state.tbAutoTrainSwap, state.tbTrainQueue.join(','),
       state.tbFarmRunning, state.tbFarmBusy, state.tbFarmMode, state.tbFarmCh, state.tbFarmCarry1, state.tbFarmCarry2,
@@ -22938,7 +23058,7 @@
       state.tbFarmAutoBuyBig, state.tbFarmBuyReserve, state.tbFarmNote,
       state.tbFarmSession ? [state.tbFarmSession.startedAt, state.tbFarmSession.boughtBig, state.tbFarmSession.swapped, Math.floor(nowMs / 30000)] : 0,
       state.tbFarmLastBackup ? state.tbFarmLastBackup.at : 0,
-      curTab === 'daily' ? [Math.floor((+save.money || 0) / 10000), +(save.items?.['exp-candy-big'] || 0), +(save.items?.['rare-candy'] || 0), (save.team || []).join(',')] : 0,
+      curTab === 'daily' ? [Math.floor((+save.money || 0) / 10000), +(save.items?.['exp-candy-big'] || 0), +(save.items?.['rare-candy'] || 0), (save.team || []).join(','), state.tbTierFilter, state.tbTierLegShinyOnly ? 1 : 0, (state.tbTierIgnored || []).join(',')] : 0,
       state.tbMegaStopMode, state.tbMegaRaidAuto, (state.tbMegaRaidFilter || []).join(','), state.tbMegaStoneRunning, state.tbMegaStoneQueue.join(','), state.tbMegaStoneCur,
       state.tbLegAutoOpt, state.tbLegBeep, state.tbOnlyNow, state.tbNote, state.tbLock, state.busy,
       state.tbLegRunning, state.tbLegQueue.join(','), state.tbLegLastOpt?.id, state.tbLegLastOpt?.win,
@@ -23001,6 +23121,11 @@
       el.querySelectorAll('[data-tier-track]').forEach(b => b.onclick = () => {
         state.tbTierTrack = ['all', '4', '3', '2', '1'].includes(b.dataset.tierTrack) ? b.dataset.tierTrack : 'all';
         try { localStorage.setItem('pcopt-tier-track', state.tbTierTrack); } catch {}
+        refreshUi();
+      });
+      el.querySelectorAll('[data-tier-form]').forEach(b => b.onclick = () => {
+        state.tbTierForm = ['all', 'base', 'mega'].includes(b.dataset.tierForm) ? b.dataset.tierForm : 'all';
+        try { localStorage.setItem('pcopt-tier-form', state.tbTierForm); } catch {}
         refreshUi();
       });
       el.querySelectorAll('[data-tier-dim]').forEach(b => b.onclick = () => {
@@ -23851,7 +23976,7 @@
     gotoMapScreen, restartChapterViaMap,
     wHash, weatherAt, nextWindow, specialSpawns, pokeDecision, startPokemonHunt, PokemonHunter,
     undergroundContext, undergroundFoes, pickVsFoes, roamerBoss, zoneCounterMove, mountHeaderButton, setScores, banContext, banEval, optimizeBans, gameAttackValue,
-    awayUids, regAlias, canUseForRegion, undergroundBlocked, UNDERGROUND_REGION,
+    awayUids, allOwnedMons, regAlias, canUseForRegion, undergroundBlocked, UNDERGROUND_REGION,
     undergroundLock, undergroundLockedRows, lockedScoreRows, parisDayEnds, storyStaticLevel,
     underDay, underQuota, underFloor, underLevelCap, underWallMs, underFloorMs, underMult, underBand,
     underExpect, underTaken, underProgress, underUiSig, underExpHtml, zhUgTheme,
