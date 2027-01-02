@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.55",
-  "updatedAt": "2027-01-02T13:28:44.541Z",
-  "note": "v55: 修复地下通道K值模拟器敌人伤害0.45→0.90严重Bug + 补齐官方自动挑克制队友与暴击模拟 + 适配v0.6.422",
+  "version": "1.20.9-lite.56",
+  "updatedAt": "2027-01-02T13:36:40.297Z",
+  "note": "v56: 修复地下通道误推1层起步缺陷(解锁25层排除1层/同至尊优先最高起跑层/显示预计耗时)",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/version.json"
 }
