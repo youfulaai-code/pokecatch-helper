@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.52",
-  "updatedAt": "2027-01-02T07:51:50.388Z",
-  "note": "v52: 阿尔宙斯三属性精英战(WorldBoss.trio)精准模拟 + bossN捕获狙击雷达与防吃闪球自动刹车",
+  "version": "1.20.9-lite.53",
+  "updatedAt": "2027-01-02T08:07:38.851Z",
+  "note": "v53: 新增培育屋蛋号与蓝靛果提示 + 闪球刹车升级5~30球随机防异常",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/version.json"
 }
