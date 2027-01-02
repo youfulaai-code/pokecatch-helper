@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.53",
-  "updatedAt": "2027-01-02T08:07:38.851Z",
-  "note": "v53: 新增培育屋蛋号与蓝靛果提示 + 闪球刹车升级5~30球随机防异常",
+  "version": "1.20.9-lite.54",
+  "updatedAt": "2027-01-02T10:57:29.534Z",
+  "note": "v54: 顶部雷达芯片重排(闪球/闪蛋前置，商店与联盟待选后置) + 地下通道发车与一键换通道助手卡片 + 选人弹窗通俗改版",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/version.json"
 }
