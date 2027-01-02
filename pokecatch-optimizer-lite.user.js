@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.53
-// @description  精简稳定全能版 v53（适配游戏 v0.6.421）：① 新增「🥚 培育屋蛋号与蓝靛果提示」（在培育屋顶部卡片与日常雷达直显当前孵蛋闪光预览、后续免果/喂果必闪蛋号及命中槽位，支持服务端验蛋自动降级）；② 闪球自动刹车升级「🎲 5~30 球随机防异常」（按每发目标闪球独立锁定 5~30 球提前量，避免固定球数特征，默认推荐）；③ 包含阿尔宙斯三属性精英战精准模拟与 bossN 捕获狙击雷达。
+// @version      1.20.9-lite.54
+// @description  精简稳定全能版 v54（适配游戏 v0.6.421）：① 优化顶部日常雷达芯片顺序（闪球、闪蛋/孵蛋置顶，商店宝石与联盟待选移至末尾，手机竖屏更易扫读）；② 地下通道优化器全面通俗化，并在地下通道页新增「⛏ 发车与换通道助手」顶部卡片（直显空槽有无至尊晶洞、推荐起跑层、换一次命中率与一键「🔄 换通道」按钮）；③ 完整包含培育屋蛋号提示、bossN 5~30随机刹车与阿尔宙斯三态模拟。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.53';
+  const SCRIPT_VER = '1.20.9-lite.54';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -10478,7 +10478,7 @@
         ? `<div style="margin-top:3px;padding-top:3px;border-top:1px dashed rgba(250,204,21,.28);color:${advColor}">${esc(adv.text)}</div>`
         : '';
       return `<div style="margin:4px 0;padding:5px 7px;border-radius:6px;border:1px solid rgba(250,204,21,.35);background:rgba(250,204,21,.08);font-size:11.5px;line-height:1.5">
-        <div><b>🎯 本地 K 值至尊晶洞雷达</b>（当前 <code>k=${scan.k}</code> · 最高纪录 ${scan.best} 层 · 洗主题 ${scan.rerollCost} 碎片）</div>
+        <div><b>⛏ 地下空槽至尊晶洞与换通道提示</b>（最深纪录 ${scan.best} 层 · 换通道需 ${scan.rerollCost} 碎片）</div>
         ${scan.rows.map(x => `<div>• ${esc(x.label)}：${x.hitText}</div>`).join('')}
         ${advHtml}
       </div>`;
@@ -12668,6 +12668,95 @@
     if (el.textContent !== text) el.textContent = text;
     layRow = row; layText = text;
   }
+  // v54：地下通道主页面顶部「⛏ 发车与换通道助手」卡片（通俗直显空槽至尊晶洞、推荐起跑层、换通道命中率与一键「🔄 换通道」入口）
+  function mountUndergroundScreen() {
+    const scr = document.querySelector('#screen-underground');
+    if (!scr || !state.data) return;
+    const save = readSave();
+    if (!save) return;
+    const q = underQuota(save, Date.now());
+    const oldEl = scr.querySelector('[data-pcopt="ug-radar"]');
+    if (!q || !q.open) { oldEl?.remove(); return; }
+    const now = Date.now();
+    const shards = itemCount(save, 'event-shard');
+    const readyCnt = (q.slots || []).filter(s => s && s.end <= now).length;
+    const kAvail = underKModeAvailable(save, state.data);
+    const scan = kAvail ? underKScanIdleSummary(save, state.data) : null;
+    const U = state.data?.cfg?.UNDERGROUND || {};
+    const todayKey = parisDayStr(now);
+    const rr = (save?.under?.day === todayKey) ? Math.max(0, Math.floor(+(save?.under?.rr || 0))) : 0;
+    const rerollCost = scan ? scan.rerollCost : ((+(U.THEME_REROLL ?? 20) || 20) * (rr + 1));
+    const idleCnt = Math.max(0, q.bays - (q.slots || []).length);
+    const offBtn = scr.querySelector('[data-ug-themes]');
+    const canReroll = idleCnt > 0 && shards >= rerollCost && (!offBtn || !offBtn.disabled);
+
+    let bodyHtml = '';
+    if (idleCnt === 0) {
+      bodyHtml = `<div style="font-size:11.5px;opacity:.85">当前 ${q.slots.length}/${q.bays} 槽正在挖掘中${readyCnt ? `（<b style="color:#fde047">有 ${readyCnt} 个已完成可领</b>）` : ''}；腾出空槽后这里会显示每个通道能否挖到至尊晶洞，并可一键换通道。</div>`;
+    } else if (!kAvail) {
+      bodyHtml = `<div style="font-size:11.5px;color:#fbbf24">当前地下通道走在线随机掉落（无法预判晶洞），直接按克制最强阵容发车即可。</div>`;
+    } else if (scan?.rows?.length) {
+      const rowsHtml = scan.rows.map(r => `<div style="font-size:11.5px;line-height:1.55">• <b>${esc(r.label)}</b>：${r.hitText}</div>`).join('');
+      const adv = scan.rerollAdvice;
+      const advCol = adv?.action === 'reroll' ? '#4ade80' : (adv?.action === 'keep' ? '#fde047' : (adv?.action === 'caution' ? '#fbbf24' : 'var(--mut,#9ca3af)'));
+      bodyHtml = `${rowsHtml}${adv?.text ? `<div style="font-size:11.5px;color:${advCol};margin-top:3px">${esc(adv.text)}</div>` : ''}`;
+    } else {
+      bodyHtml = `<div style="font-size:11.5px;opacity:.8">暂无空闲通道数据。</div>`;
+    }
+
+    const advAct = scan?.rerollAdvice?.action || '';
+    const btnTone = advAct === 'reroll'
+      ? 'border-color:#22c55e;color:#4ade80;background:rgba(34,197,94,.14);font-weight:700'
+      : (advAct === 'caution' ? 'border-color:#f59e0b;color:#fbbf24' : '');
+    const btnLabel = advAct === 'reroll'
+      ? `🔄 立即换通道（花 ${rerollCost} 碎片）`
+      : (advAct === 'keep' ? `🔄 仍要换通道（${rerollCost} 碎片）` : `🔄 换通道（${rerollCost} 碎片）`);
+    const rerollBarHtml = idleCnt > 0
+      ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:5px;padding-top:4px;border-top:1px dashed var(--line)">
+          <button type="button" class="btn small ${advAct === 'reroll' ? '' : 'ghost'}" data-ug-reroll-go="1" ${canReroll ? '' : 'disabled'} style="padding:2px 8px;font-size:11.5px;${btnTone}">${esc(btnLabel)}</button>
+          <span class="pcopt-mut" style="font-size:10.5px">${canReroll ? '随机更换所有空闲槽位的通道主题（调用游戏官方按钮，不改档；每日首次 20 碎片，之后递增）' : (shards < rerollCost ? `碎片不足（需 ${rerollCost}，当前 ${shards}）` : '当前暂不可换通道')}</span>
+        </div>`
+      : '';
+
+    const html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+        <b style="font-size:12.5px">⛏ 地下通道发车与换通道助手</b>
+        <span class="pcopt-mut" style="font-size:11px">今日可派 <b>${q.left}/${q.perDay}</b> 次 · 碎片 ${shards.toLocaleString('en-US')} · 历史最深 ${underBestOf(save)} 层</span>
+      </div>
+      ${bodyHtml}
+      ${rerollBarHtml}`;
+    const sig = JSON.stringify([q.left, q.perDay, q.slots.length, q.bays, readyCnt, shards, rr, rerollCost, kAvail, canReroll,
+      scan?.rows?.map(r => `${r.bay}:${r.themeKey}:${r.supCount}:${r.legCount}:${r.bestStart}`).join('|') || '',
+      scan?.rerollAdvice?.action || '', scan?.rerollAdvice?.text || '']);
+    let el = oldEl;
+    if (!el) {
+      el = document.createElement('div');
+      el.dataset.pcopt = 'ug-radar';
+      el.className = 'pcopt-tb-card';
+      el.style.cssText = 'margin:0 0 8px 0;padding:7px 10px';
+    }
+    const anchor = scr.querySelector('.ug-pg-exp [data-ug-expbar], .ug-pg-exp [data-ug-bays]');
+    if (anchor?.parentElement) {
+      if (el.parentElement !== anchor.parentElement) anchor.parentElement.insertBefore(el, anchor);
+    } else if (!el.parentElement) {
+      scr.prepend(el);
+    }
+    if (el.dataset.sig !== sig) {
+      el.dataset.sig = sig;
+      el.innerHTML = html;
+      const rBtn = el.querySelector('[data-ug-reroll-go]');
+      if (rBtn) rBtn.onclick = () => {
+        const officialBtn = scr.querySelector('[data-ug-themes]');
+        if (officialBtn && !officialBtn.disabled) {
+          officialBtn.click();
+          setTimeout(() => { try { refreshUi(); } catch {} }, 350);
+          setTimeout(() => { try { refreshUi(); } catch {} }, 1150);
+        } else {
+          tbAddLog('未找到可用的官方「换通道」按钮（请确认处于远征页签且有空闲槽位）');
+        }
+      };
+    }
+  }
   function reassertLayTag() {
     const n = layRow?.isConnected ? layRow.querySelector('.n') : null;
     if (!n) { layRow = null; return; }             // row gone (or rewritten out of shape): the next pass re-finds it
@@ -12830,6 +12919,7 @@
         const mapActive = !!document.querySelector('#screen-map.active');
         const advActive = !!document.querySelector('#screen-adventure.active');
         const penActive = !!document.querySelector('#screen-pension.active');
+        const ugActive = !!document.querySelector('#screen-underground.active');
         const teamActive = !!document.querySelector('#screen-team.active');
         const hasDexCard = !!document.querySelector('.dexcard-modal');
         const hasPicker = !!pickHead();
@@ -12848,6 +12938,7 @@
           safeMount('poketimer', mountPokeTimer);
         }
         if (penActive) safeMount('daycare', mountDaycare);
+        if (ugActive) safeMount('under-screen', mountUndergroundScreen);
         if (teamActive) {
           safeMount('freeall', mountFreeAll);
           safeMount('chapter', mountChapter);
@@ -13407,41 +13498,52 @@
     const kLine = kr ? (() => {
       const g = kr.geodes || [0, 0, 0, 0, 0];
       const gTags = [];
-      if (g[4] > 0) gTags.push(`<b style="color:#fde047">👑至尊×${g[4]}</b>`);
-      if (g[3] > 0) gTags.push(`<b style="color:#c084fc">💎传说×${g[3]}</b>`);
+      if (g[4] > 0) gTags.push(`<b style="color:#fde047">👑 至尊晶洞×${g[4]}</b>`);
+      if (g[3] > 0) gTags.push(`<b style="color:#c084fc">💎 传说×${g[3]}</b>`);
       if (g[2] > 0) gTags.push(`稀有×${g[2]}`);
       if (g[1] > 0) gTags.push(`少见×${g[1]}`);
-      const supAt = kr.supremeHits?.length ? `（至尊落点：第 ${kr.supremeHits.join('、')} 层）`
-        : (kr.nextSupreme ? `（差 ${kr.nextSupreme - kr.safeFloor} 层可踩第 ${kr.nextSupreme} 层至尊）` : '');
+      const supAt = kr.supremeHits?.length ? ` · 至尊在第 <b>${kr.supremeHits.join('、')}</b> 层出`
+        : (kr.nextSupreme ? ` · 💡 再多撑 ${kr.nextSupreme - kr.safeFloor} 层可多拿第 ${kr.nextSupreme} 层至尊` : '');
       const nxtTxt = kr.nextK && (kr.nextK.supreme > 0 || kr.nextK.legend > 0)
-        ? ` · 下趟 k=${kr.nextK.k}（${kr.nextK.startFloor}层起）预告：${kr.nextK.supreme ? `👑至尊×${kr.nextK.supreme}` : ''}${kr.nextK.supreme && kr.nextK.legend ? '/' : ''}${kr.nextK.legend ? `传说×${kr.nextK.legend}` : ''}`
+        ? ` · 下趟预告：${kr.nextK.supreme ? `👑至尊×${kr.nextK.supreme}` : ''}${kr.nextK.supreme && kr.nextK.legend ? '/' : ''}${kr.nextK.legend ? `传说×${kr.nextK.legend}` : ''}`
         : '';
-      return `<div class="pcopt-lent-tip" style="border-color:rgba(250,204,21,.45);background:rgba(250,204,21,.1)"><span>🎯 <b>K值精准推演(k=${kr.k})</b>：起跑 <b>${kr.startFloor} 层</b> → 稳达 <b>${kr.safeFloor} 层</b>（中位 ${kr.medFloor} 层）· 锁定 ${gTags.join(' / ') || '无高阶晶洞'} · 碎片 +${Math.round(kr.shards)}${supAt}${nxtTxt}</span></div>`;
+      let rerollHint = '';
+      if (!(g[4] > 0) && underKModeAvailable(save, state.data)) {
+        const sc = underKScanIdleSummary(save, state.data);
+        const adv = sc?.rerollAdvice;
+        if (adv?.action === 'reroll') rerollHint = `<div style="margin-top:2px;color:#4ade80">💡 本通道这趟没至尊：可回地下主界面点「🔄 换通道（${adv.cost}碎片）」，换 1 次命中率约 ${adv.hitPct}%</div>`;
+        else if (adv?.action === 'skip') rerollHint = `<div style="margin-top:2px;opacity:.8">⏸ 这趟所有通道都没至尊，无需换通道，直接发车推进到下一趟即可</div>`;
+      }
+      return `<div class="pcopt-lent-tip" style="border-color:rgba(250,204,21,.45);background:rgba(250,204,21,.1);display:block">
+        <div>🎯 <b>本趟预计收获</b>：${gTags.join(' / ') || '普通晶洞'} · 碎片约 <b>+${Math.round(kr.shards)}</b></div>
+        <div style="margin-top:2px">📍 建议选「<b>${kr.startFloor} 层起跑</b>」→ 稳推至 <b>${kr.safeFloor} 层</b>（正常约 ${kr.medFloor} 层）${supAt}${nxtTxt}</div>
+        ${rerollHint}
+      </div>`;
     })() : '';
     const planLine = plan && !kLine
-      ? `<div class="pcopt-mut" style="color:#f5c518">⛏️ 推荐起跑：<b>${plan.bestStart} 层</b>（倍率 ×${plan.bonus}）· 预计打 <b>${plan.avgGuards.toFixed(1)}</b> 守卫冲至约 <b>${Math.round(plan.avgFloor)} 层</b>${eqNote}${plan.bestStart < 100 && plan.maxUnlocked >= 100 ? '（自动避开 100 层守卫暴毙）' : ''}</div>`
+      ? `<div class="pcopt-mut" style="color:#f5c518">📍 建议选「<b>${plan.bestStart} 层起跑</b>」（掉落倍率 ×${plan.bonus}）· 预计可打 <b>${plan.avgGuards.toFixed(1)}</b> 个守卫、推至约 <b>${Math.round(plan.avgFloor)} 层</b>${eqNote}${plan.bestStart < 100 && plan.maxUnlocked >= 100 ? '（自动避开 100 层防暴毙）' : ''}</div>`
       : '';
-    const seedWarn = state.ugServerSeedDetected ? '<div class="pcopt-mut" style="font-size:11px;color:#fbbf24">⚙️ 已检测到服务端种子，自动降级为蒙特卡洛期望引擎。</div>' : '';
+    const seedWarn = state.ugServerSeedDetected ? '<div class="pcopt-mut" style="font-size:11px;color:#fbbf24">⚙️ 当前地下走在线随机掉落，已自动切换为平均收益配队。</div>' : '';
     const curGoal = state.ugKGoal || 'supreme';
     const html = `
-      <div class="rp-side"><h4>优化器${state.busy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
-        ${rows || '<div class="pcopt-mut">运行优化器以获得队伍</div>'}
+      <div class="rp-side"><h4>地下配队助手${state.busy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
+        ${rows || '<div class="pcopt-mut">点上方「⛏ 优化+」自动算出最优 3 人队与起跑层</div>'}
         ${kLine}
         ${planLine}
         ${renderLentTipHtml(state.ugLentTip, key)}
         <div class="pcopt-row" style="margin:4px 0 2px;gap:8px;align-items:center">
-          <select data-act="ug-kgoal" style="padding:2px 6px;border-radius:4px;font-size:12px" title="本地 K 值确定性推演目标（当游戏服务端未开启随机种子时生效；开启服务端种子后自动退回蒙特卡洛）">
-            <option value="supreme"${curGoal === 'supreme' ? ' selected' : ''}>👑 K值·至尊优先</option>
-            <option value="legend"${curGoal === 'legend' ? ' selected' : ''}>💎 K值·传说+至尊</option>
-            <option value="shards"${curGoal === 'shards' ? ' selected' : ''}>⛏ K值·综合价值</option>
-            <option value="off"${curGoal === 'off' ? ' selected' : ''}>🎲 蒙特卡洛期望</option>
+          <select data-act="ug-kgoal" style="padding:2px 6px;border-radius:4px;font-size:12px" title="选择本趟地下远征的配队目标">
+            <option value="supreme"${curGoal === 'supreme' ? ' selected' : ''}>👑 优先挖至尊晶洞（推荐）</option>
+            <option value="legend"${curGoal === 'legend' ? ' selected' : ''}>💎 优先挖传说+至尊晶洞</option>
+            <option value="shards"${curGoal === 'shards' ? ' selected' : ''}>⛏ 碎片+晶洞总收益最高</option>
+            <option value="off"${curGoal === 'off' ? ' selected' : ''}>🎲 按平均预期稳妥配队</option>
           </select>
-          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer" title="勾选后「⛏ 优化+」会将好友借宠纳入 2 自有 + 1 借宠寻优（自动计入 +3%–15% 好友度碎片加成；后台自动地下巡检默认不消耗借宠额度）">
-            <input type="checkbox" data-act="ug-lent" ${state.ugUseLent ? 'checked' : ''}> 含好友借宠(最多1只)
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer" title="勾选后「⛏ 优化+」会挑 1 只最强好友借宠组 2+1 阵容（自动计入 +3%～15% 挚友战利品加成）">
+            <input type="checkbox" data-act="ug-lent" ${state.ugUseLent ? 'checked' : ''}> 借 1 只好友宠(+收益)
           </label>
         </div>
         ${seedWarn}
-        <div class="pcopt-mut">${esc(zhUgTheme(ctx.theme))}（${esc(zhTypes(ctx.theme.types))}）· ${foes.length} 只守卫（属性 ×${state.data?.cfg?.UNDERGROUND?.GUARD_MULT ?? 2}）· 真实 Lv.${state.data?.cfg?.MAX_LEVEL ?? 100} 优先 · ${ctx.size} 只队伍 · 与神奥同侧${linkNote}</div>
+        <div class="pcopt-mut">${esc(zhUgTheme(ctx.theme))}（敌方属性：${esc(zhTypes(ctx.theme.types))}）· 需配 ${ctx.size} 只满级主力${linkNote}</div>
         ${errLine()}
       </div>`;
     const sig = JSON.stringify([ctx.theme.key, state.busy, !!state.ugUseLent, curGoal, !!state.ugServerSeedDetected,
@@ -15944,64 +16046,7 @@
       return '<button type="button" class="pcopt-radar-chip" data-daily-go="' + screen + '" title="' + esc(tip) + '" style="' + (colors[tone] || colors.mut) + '">' + text + '</button>';
     };
     const parts = [];
-    if (q) {
-      const ugTone = ugReady ? 'hot' : (q.left > 0 && q.slots.length < q.bays ? 'warn' : 'ok');
-      const priceNote = q.price ? ('/' + q.price) : '';
-      parts.push(chip('underground', '⛏ 地下 ' + q.sent + '/' + q.perDay + (ugReady ? ' · 可领' + ugReady : '') + ' · 碎片 ' + shards + priceNote + (geodes ? ' · 晶洞' + geodes : ''), ugTone, '点击直达地下通道'));
-    }
-    if (shopHits.length) {
-      const prices = state.data?.cfg?.UNDERGROUND?.GEM_PRICE || [100, 170, 340, 1000, 5000];
-      const minP = Math.min(...shopHits.map(id => prices[+(String(id).split(':')[1] || 3)] ?? 1000));
-      const afford = shards >= minP;
-      const shopTail = afford ? '·够买!' : `(${shards}/${minP})`;
-      parts.push(chip('underground', '💎 商店: ' + esc(shopHits.map(tbGemLabel).join('/')) + shopTail, afford ? 'gold' : 'mut', afford ? '当前碎片充足，点此直达地下商店购买！' : `需 ${minP} 碎片，当前 ${shards} 碎片`));
-    }
-    const lgPendingN = Object.values(save.eliteLeague || {}).reduce((acc, rec) => acc + Object.values(rec?.gems || {}).filter(v => v === null).length, 0);
-    if (lgPendingN > 0) {
-      parts.push(chip('map', '💎 联盟待选×' + lgPendingN, 'gold', '精英联盟通关自选传说宝石已安全暂存，点击去进度页联盟栏手动挑属性领取'));
-    }
-    if (liveMraids.length) {
-      parts.push(chip('map', '🔥 超级团战: ' + esc(liveMraids.map(r => displayItem(r.key).replace(/进化石$/, '石')).slice(0, 2).join('/')), 'gold', '当前天气窗口正在开放未齐超级石的超级团战'));
-    }
-    parts.push(chip('raid', '🧊 方块 ' + blocQ.done + '/' + blocQ.perDay + (blocQ.left === 0 ? ' ✓' : ''), blocQ.left === 0 ? 'ok' : 'warn', '每日能量方块Boss（打~2分半，每次掉约20单色+4彩虹方块）'));
-    parts.push(chip('raid', '🍬 糖果 ' + candyQ.done + '/' + candyQ.perDay + (candyQ.running ? ' 进行中' : (candyQ.left === 0 ? ' ✓' : '')), candyQ.running ? 'gold' : (candyQ.left === 0 ? 'ok' : 'warn'), '每日糖果工厂（每次约20神奇糖+90经验糖）'));
-    const raidLbl = raidSt.done ? ('⚔ 团战(' + capText(raidSt.reg) + ') ✓')
-      : raidSt.drawn ? ('⚔ 团战(' + capText(raidSt.reg) + ' ' + raidSt.pity + '/150)')
-      : '🎲 团战待手动抽签';
-    parts.push(chip('raid', raidLbl, raidSt.done ? 'ok' : (raidSt.drawn ? 'warn' : 'mut'), raidSt.drawn ? '已确认今日团战地区，可由日常队列自动刷到出闪' : '请先手动去活动页抽签/重抽确认今日地区'));
-    const psR = pensionSlotsState(save, state.data);
-    const pOpenS = psR.openSlots, pUsedS = psR.usedSlots, pOpenSup = psR.openSupports, pUsedSup = psR.usedSupports;
-    const pSlotNote = (pOpenS >= 2 && pUsedS < pOpenS ? ` · 寄${pUsedS}/${pOpenS}` : '')
-      + (pOpenSup >= 1 && pUsedSup < pOpenSup ? ` · 辅${pUsedSup}/${pOpenSup}` : '');
-    const eggR = pensionEggRadar(save, state.data, 12);
-    const eggShNote = (eggR && !eggR.serverMode)
-      ? (eggR.curShinyCount > 0 ? ` · ✨${eggR.curShinyCount}闪` : (eggR.nextEgg?.needBerryNow ? ' · 🫐下蛋喂果闪' : ''))
-      : '';
-    const eggTone = eggsReady ? 'hot'
-      : ((eggR && !eggR.serverMode && (eggR.curShinyCount > 0 || eggR.nextEgg?.needBerryNow)) ? 'gold'
-        : ((eggs.length < psR.openEggs || pUsedS < pOpenS || pUsedSup < pOpenSup) ? 'warn' : 'ok'));
-    const eggTip = '点击直达培育屋'
-      + (pSlotNote ? `（寄放 ${pUsedS}/${pOpenS} · 辅助 ${pUsedSup}/${pOpenSup}）` : '')
-      + (eggR ? `｜${eggR.nextTip}` : '');
-    parts.push(chip('pension', (eggsReady ? ('🥚 ' + eggsReady + ' 蛋可孵！') : ('🥚 孵蛋 ' + eggs.length + '/' + psR.openEggs)) + eggShNote + pSlotNote, eggTone, eggTip));
-    if (buddyMissing) {
-      parts.push(chip('team', '❤️ 队内练级未设伙伴(+30%XP)', 'hot', '当前冒险队有未满级成员，但未设伙伴或伙伴已满100级'));
-    }
-    const tueNow = megaTuesdayInfo(state.data, save, now);
-    if (isTue) {
-      const grp = (tueNow?.officialGroup?.length ? tueNow.officialGroup : tueNow?.guessGroup) || [];
-      const grpTxt = grp.length ? grp.map(id => displayName(id).replace(/^超级/, '超').replace(/^原始/, '原')).join('/') : '传说Mega';
-      parts.push(chip('raid', '⚡ 周二:' + esc(grpTxt), 'gold', '每周二同组传说超级团战全天开放、自由切换'));
-    }
-    if (wbLive || isSat) parts.push(chip('raid', wbLive ? '👑 阿尔宙斯世界首领开启中！' : '👑 周六世界首领日', wbLive ? 'gold' : 'warn', '世界首领活动'));
-    const wishSt = tbJirachiWishDue(save, now);
-    const sysCalm = !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-    if (wishSt.has && wishSt.due) {
-      parts.push(chip('map', sysCalm ? '🌠 基拉祈许愿(手动)' : '🌠 基拉祈许愿待领', 'gold',
-        sysCalm
-          ? `箱内基拉祈最高 R${wishSt.rank}，检测到系统已开启减少动态效果，基拉祈不会飞过，请点开基拉祈资料页手动许愿`
-          : `箱内基拉祈最高 R${wishSt.rank}，今天尚未许愿（关闭游戏动画也会飞过，开启弹窗清理后将自动点击）`));
-    }
+    // 1. 最高频动态决策置顶（手机竖屏首行一眼可见）：闪球 → 孵蛋/闪蛋
     const bossR = (save.bossN != null || (save.adv?.unlocked ?? 0) >= 20) ? bossCatchRadar(save, state.data) : null;
     if (bossR?.nextShiny) {
       const d = bossR.nextShiny.dist;
@@ -16020,6 +16065,54 @@
         + `｜${bossR.advice}`;
       parts.push(chip('map|elite', bLbl, bTone, bTip));
     }
+    const psR = pensionSlotsState(save, state.data);
+    const pOpenS = psR.openSlots, pUsedS = psR.usedSlots, pOpenSup = psR.openSupports, pUsedSup = psR.usedSupports;
+    const pSlotNote = (pOpenS >= 2 && pUsedS < pOpenS ? ` · 寄${pUsedS}/${pOpenS}` : '')
+      + (pOpenSup >= 1 && pUsedSup < pOpenSup ? ` · 辅${pUsedSup}/${pOpenSup}` : '');
+    const eggR = pensionEggRadar(save, state.data, 12);
+    const eggShNote = (eggR && !eggR.serverMode)
+      ? (eggR.curShinyCount > 0 ? ` · ✨${eggR.curShinyCount}闪` : (eggR.nextEgg?.needBerryNow ? ' · 🫐下蛋喂果闪' : ''))
+      : '';
+    const eggTone = eggsReady ? 'hot'
+      : ((eggR && !eggR.serverMode && (eggR.curShinyCount > 0 || eggR.nextEgg?.needBerryNow)) ? 'gold'
+        : ((eggs.length < psR.openEggs || pUsedS < pOpenS || pUsedSup < pOpenSup) ? 'warn' : 'ok'));
+    const eggTip = '点击直达培育屋'
+      + (pSlotNote ? `（寄放 ${pUsedS}/${pOpenS} · 辅助 ${pUsedSup}/${pOpenSup}）` : '')
+      + (eggR ? `｜${eggR.nextTip}` : '');
+    parts.push(chip('pension', (eggsReady ? ('🥚 ' + eggsReady + ' 蛋可孵！') : ('🥚 孵蛋 ' + eggs.length + '/' + psR.openEggs)) + eggShNote + pSlotNote, eggTone, eggTip));
+    // 2. 日常进度与即时活动
+    if (q) {
+      const ugTone = ugReady ? 'hot' : (q.left > 0 && q.slots.length < q.bays ? 'warn' : 'ok');
+      const priceNote = q.price ? ('/' + q.price) : '';
+      parts.push(chip('underground', '⛏ 地下 ' + q.sent + '/' + q.perDay + (ugReady ? ' · 可领' + ugReady : '') + ' · 碎片 ' + shards + priceNote + (geodes ? ' · 晶洞' + geodes : ''), ugTone, '点击直达地下通道'));
+    }
+    const raidLbl = raidSt.done ? ('⚔ 团战(' + capText(raidSt.reg) + ') ✓')
+      : raidSt.drawn ? ('⚔ 团战(' + capText(raidSt.reg) + ' ' + raidSt.pity + '/150)')
+      : '🎲 团战待手动抽签';
+    parts.push(chip('raid', raidLbl, raidSt.done ? 'ok' : (raidSt.drawn ? 'warn' : 'mut'), raidSt.drawn ? '已确认今日团战地区，可由日常队列自动刷到出闪' : '请先手动去活动页抽签/重抽确认今日地区'));
+    parts.push(chip('raid', '🧊 方块 ' + blocQ.done + '/' + blocQ.perDay + (blocQ.left === 0 ? ' ✓' : ''), blocQ.left === 0 ? 'ok' : 'warn', '每日能量方块Boss（打~2分半，每次掉约20单色+4彩虹方块）'));
+    parts.push(chip('raid', '🍬 糖果 ' + candyQ.done + '/' + candyQ.perDay + (candyQ.running ? ' 进行中' : (candyQ.left === 0 ? ' ✓' : '')), candyQ.running ? 'gold' : (candyQ.left === 0 ? 'ok' : 'warn'), '每日糖果工厂（每次约20神奇糖+90经验糖）'));
+    if (liveMraids.length) {
+      parts.push(chip('map', '🔥 超级团战: ' + esc(liveMraids.map(r => displayItem(r.key).replace(/进化石$/, '石')).slice(0, 2).join('/')), 'gold', '当前天气窗口正在开放未齐超级石的超级团战'));
+    }
+    const wishSt = tbJirachiWishDue(save, now);
+    const sysCalm = !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (wishSt.has && wishSt.due) {
+      parts.push(chip('map', sysCalm ? '🌠 基拉祈许愿(手动)' : '🌠 基拉祈许愿待领', 'gold',
+        sysCalm
+          ? `箱内基拉祈最高 R${wishSt.rank}，检测到系统已开启减少动态效果，基拉祈不会飞过，请点开基拉祈资料页手动许愿`
+          : `箱内基拉祈最高 R${wishSt.rank}，今天尚未许愿（关闭游戏动画也会飞过，开启弹窗清理后将自动点击）`));
+    }
+    if (buddyMissing) {
+      parts.push(chip('team', '❤️ 队内练级未设伙伴(+30%XP)', 'hot', '当前冒险队有未满级成员，但未设伙伴或伙伴已满100级'));
+    }
+    const tueNow = megaTuesdayInfo(state.data, save, now);
+    if (isTue) {
+      const grp = (tueNow?.officialGroup?.length ? tueNow.officialGroup : tueNow?.guessGroup) || [];
+      const grpTxt = grp.length ? grp.map(id => displayName(id).replace(/^超级/, '超').replace(/^原始/, '原')).join('/') : '传说Mega';
+      parts.push(chip('raid', '⚡ 周二:' + esc(grpTxt), 'gold', '每周二同组传说超级团战全天开放、自由切换'));
+    }
+    if (wbLive || isSat) parts.push(chip('raid', wbLive ? '👑 阿尔宙斯世界首领开启中！' : '👑 周六世界首领日', wbLive ? 'gold' : 'warn', '世界首领活动'));
     const jrToday = (state.tbJournal || []).filter(r => r && r.day === todayStr);
     const jrSh = jrToday.filter(r => r.kind === 'shiny-catch').length;
     const jrFl = jrToday.filter(r => r.kind === 'shiny-fled').length;
@@ -16027,6 +16120,18 @@
     if (jrSh || jrFl || jrSt) {
       const jrTxt = [jrSh ? `${jrSh}闪` : '', jrSt ? `${jrSt}石` : '', jrFl ? `跑${jrFl}闪` : ''].filter(Boolean).join(' ');
       parts.push(chip('map|dex', '🏆 今日出货: ' + jrTxt, jrFl && !jrSh && !jrSt ? 'warn' : 'gold', '点击打开「缺宠与诊断 → 挂机出货实录」查看详细明细'));
+    }
+    // 3. 低频/静态提醒放后排：地下商店宝石 → 联盟待选宝石
+    if (shopHits.length) {
+      const prices = state.data?.cfg?.UNDERGROUND?.GEM_PRICE || [100, 170, 340, 1000, 5000];
+      const minP = Math.min(...shopHits.map(id => prices[+(String(id).split(':')[1] || 3)] ?? 1000));
+      const afford = shards >= minP;
+      const shopTail = afford ? '·够买!' : `(${shards}/${minP})`;
+      parts.push(chip('underground', '💎 商店: ' + esc(shopHits.map(tbGemLabel).join('/')) + shopTail, afford ? 'gold' : 'mut', afford ? '当前碎片充足，点此直达地下商店购买！' : `需 ${minP} 碎片，当前 ${shards} 碎片`));
+    }
+    const lgPendingN = Object.values(save.eliteLeague || {}).reduce((acc, rec) => acc + Object.values(rec?.gems || {}).filter(v => v === null).length, 0);
+    if (lgPendingN > 0) {
+      parts.push(chip('map', '💎 联盟待选×' + lgPendingN, 'gold', '精英联盟通关自选传说宝石已安全暂存，点击去进度页联盟栏手动挑属性领取'));
     }
     const updRadarAvail = !!(state.tbUpdInfo && tbCompareVer(state.tbUpdInfo.version, SCRIPT_VER) > 0 && state.tbUpdDismiss !== state.tbUpdInfo.version);
     if (updRadarAvail) {
@@ -16873,14 +16978,19 @@
       occupiedKeys.add(th.key);
       const bestHit = evalThemeBest(th);
       curIdleSup += bestHit.sup.length;
+      const thName = zhUgTheme(th);
       const hitText = bestHit.sup.length
-        ? `<b style="color:#fde047">👑 至尊×${bestHit.sup.length}</b>（${bestHit.st}层起 · 落点第 ${bestHit.sup.join('/')} 层${bestHit.leg.length ? ` · 传说×${bestHit.leg.length}` : ''}）`
-        : (bestHit.leg.length ? `💎 传说×${bestHit.leg.length}（${bestHit.st}层起，本趟无至尊）` : `本趟 k=${k} 暂无至尊/传说`);
-      rows.push({ bay: bi, themeKey: th.key, supCount: bestHit.sup.length, legCount: bestHit.leg.length, label: `空槽 ${bi + 1} · ${zhUgTheme(th)}`, hitText });
+        ? `<b style="color:#fde047">👑 可挖至尊晶洞×${bestHit.sup.length}</b>（选 <b>${bestHit.st} 层</b>起跑 · 第 ${bestHit.sup.join('/')} 层出${bestHit.leg.length ? ` · 附带传说×${bestHit.leg.length}` : ''}）`
+        : (bestHit.leg.length ? `💎 无至尊，可挖传说×${bestHit.leg.length}（选 ${bestHit.st} 层起跑）` : `这趟无高阶晶洞（普通收益）`);
+      rows.push({
+        bay: bi, themeKey: th.key, themeName: thName,
+        bestStart: bestHit.st, supFloors: bestHit.sup, supCount: bestHit.sup.length, legCount: bestHit.leg.length,
+        label: `空槽 ${bi + 1} · ${thName}`, hitText
+      });
     }
     let rerollAdvice = null;
     if (rows.length) {
-      // v51：对齐 v0.6.42 碎片换空闲槽主题规则（避开忙碌槽与当前空槽主题），评估洗主题是否划算
+      // v51/v54：对齐 v0.6.42 碎片换空闲槽通道规则（避开忙碌槽与当前空槽通道），精确算一换即中概率并给出大白话建议
       const poolThemes = U.THEMES.filter(t => !occupiedKeys.has(t.key));
       const supThemes = [];
       const legThemes = [];
@@ -16890,33 +17000,37 @@
         else if (hit.leg.length) legThemes.push({ key: th.key, name: zhUgTheme(th), count: hit.leg.length, st: hit.st });
       }
       supThemes.sort((a, b) => b.count - a.count || a.floors[0] - b.floors[0]);
+      const drawN = Math.min(rows.length, poolThemes.length);
+      let pMiss = 1;
+      for (let i = 0; i < drawN; i++) pMiss *= Math.max(0, poolThemes.length - supThemes.length - i) / Math.max(1, poolThemes.length - i);
+      const hitPct = supThemes.length ? Math.round((1 - pMiss) * 100) : 0;
       const topNames = supThemes.slice(0, 4).map(x => `${x.name}(×${x.count})`).join('、') + (supThemes.length > 4 ? '等' : '');
       if (curIdleSup > 0) {
         rerollAdvice = {
-          action: 'keep', cost: rerollCost, shards, poolCount: poolThemes.length, supThemes, legThemes,
-          text: `✅ 当前空槽已有至尊，切勿洗主题（按提示层发车；今日已洗 ${rr} 次，下次 ${rerollCost} 碎片）`
+          action: 'keep', cost: rerollCost, shards, poolCount: poolThemes.length, hitPct, supThemes, legThemes,
+          text: `✅ 当前空槽已有至尊晶洞，别换通道，直接按提示层发车！（今日已换 ${rr} 次，下次 ${rerollCost} 碎片）`
         };
       } else if (supThemes.length > 0) {
         if (shards < rerollCost) {
           rerollAdvice = {
-            action: 'no-shard', cost: rerollCost, shards, poolCount: poolThemes.length, supThemes, legThemes,
-            text: `ℹ️ 其余 ${poolThemes.length} 主题中有 ${supThemes.length} 个带至尊（${topNames}），但碎片不足（需 ${rerollCost}，现有 ${shards}）`
+            action: 'no-shard', cost: rerollCost, shards, poolCount: poolThemes.length, hitPct, supThemes, legThemes,
+            text: `ℹ️ 其余 ${poolThemes.length} 个通道里有 ${supThemes.length} 个带至尊（${topNames}，换 1 次中奖率约 ${hitPct}%），但碎片不足（需 ${rerollCost}，现有 ${shards}）`
           };
         } else if (rerollCost <= rerollBase * 3) {
           rerollAdvice = {
-            action: 'reroll', cost: rerollCost, shards, poolCount: poolThemes.length, supThemes, legThemes,
-            text: `💡 建议洗主题（${rerollCost} 碎片 · 背包 ${shards}）：其余 ${poolThemes.length} 主题中有 ${supThemes.length} 个带至尊（${topNames}）`
+            action: 'reroll', cost: rerollCost, shards, poolCount: poolThemes.length, hitPct, supThemes, legThemes,
+            text: `💡 建议换通道（花 ${rerollCost} 碎片 · 换 1 次命中率约 ${hitPct}%）：其余 ${poolThemes.length} 个通道里有 ${supThemes.length} 个带至尊（${topNames}）`
           };
         } else {
           rerollAdvice = {
-            action: 'caution', cost: rerollCost, shards, poolCount: poolThemes.length, supThemes, legThemes,
-            text: `⚖️ 洗主题已涨至 ${rerollCost} 碎片：其余 ${poolThemes.length} 主题中有 ${supThemes.length} 个带至尊（${topNames}），按需斟酌`
+            action: 'caution', cost: rerollCost, shards, poolCount: poolThemes.length, hitPct, supThemes, legThemes,
+            text: `⚖️ 换通道已涨到 ${rerollCost} 碎片（命中率约 ${hitPct}%）：其余 ${poolThemes.length} 个通道里有 ${supThemes.length} 个带至尊（${topNames}），按需决定`
           };
         }
       } else {
         rerollAdvice = {
-          action: 'skip', cost: rerollCost, shards, poolCount: poolThemes.length, supThemes, legThemes,
-          text: `⏸ 本趟 k=${k} 全主题均无至尊（下次洗需 ${rerollCost} 碎片），省碎片直接发车推 k`
+          action: 'skip', cost: rerollCost, shards, poolCount: poolThemes.length, hitPct: 0, supThemes, legThemes,
+          text: `⏸ 这趟所有通道都没至尊晶洞，别花 ${rerollCost} 碎片换了，直接发车推进到下一趟就行`
         };
       }
     }
@@ -22343,7 +22457,7 @@
     underBestOf, normalizeWeatherKey, tbUnderReceiptBtn, tbJournalSample, tbJournalDiff, tbJirachiWishDue,
     underFixedRoll, underAwayDice, underKCurrentN, underKVerifyServerSeed, underKModeAvailable, underKLootTable, underKFloorPlan, underKOptimizeBay, underKScanIdleSummary,
     bossCatchCheck, bossCatchRadar, tbBossBrakeCheck, tbIsBossBrakeFodderBattle, tbExecuteBossBrake, arceusPlateFormId,
-    pensionLayableParents, pensionShinyDittoMult, pensionEggRadar, mountDaycare,
+    pensionLayableParents, pensionShinyDittoMult, pensionEggRadar, mountDaycare, mountUndergroundScreen,
     tbSelectBestMegaStone, tbSimTuesdayBoss,
     templateCandidates, runTemplateTest,
     eliteLeaguePlan, eliteLeagueFoes, summarizeEliteLeagueSim, runEliteLeagueOptimizer,
