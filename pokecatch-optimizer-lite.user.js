@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.52
-// @description  精简稳定全能版 v52（适配游戏 v0.6.421）：① 接入阿尔宙斯三属性精英战（WorldBoss.trio）完整三阶段切形态模拟与专属 trioHp/power 系数（修正血量高估 33.4%、制裁光砾按石板切属性及阶段锁溢出伤害，推荐阵容与胜率对齐官方）；② 新增「🎯 bossN 捕获狙击雷达 + 🛑 防吃闪球自动刹车」（直读共享 bosscatch 队列预告下发 1%/1.18%/1.76%/4% 必中球号，临近设定球数自动叫停并撤出每日团战/普神洞窟/游走追猎，绝不误杀异色✦与周二Mega）。
+// @version      1.20.9-lite.53
+// @description  精简稳定全能版 v53（适配游戏 v0.6.421）：① 新增「🥚 培育屋蛋号与蓝靛果提示」（在培育屋顶部卡片与日常雷达直显当前孵蛋闪光预览、后续免果/喂果必闪蛋号及命中槽位，支持服务端验蛋自动降级）；② 闪球自动刹车升级「🎲 5~30 球随机防异常」（按每发目标闪球独立锁定 5~30 球提前量，避免固定球数特征，默认推荐）；③ 包含阿尔宙斯三属性精英战精准模拟与 bossN 捕获狙击雷达。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.52';
+  const SCRIPT_VER = '1.20.9-lite.53';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -1154,7 +1154,23 @@
         WORLDBOSS: cfg.WORLDBOSS || null,
         BLOC_BOSS: cfg.BLOC_BOSS || null,
         CANDY_RUN: cfg.CANDY_RUN || null,
-        PENSION: cfg.PENSION ? { SLOTS: cfg.PENSION.SLOTS, SUPPORT: cfg.PENSION.SUPPORT, INCUBATOR: cfg.PENSION.INCUBATOR, LEVELS: cfg.PENSION.LEVELS || null } : null,
+        SOLO: cfg.SOLO !== undefined ? !!cfg.SOLO : null,
+        PENSION: cfg.PENSION ? {
+          SLOTS: cfg.PENSION.SLOTS, SUPPORT: cfg.PENSION.SUPPORT, INCUBATOR: cfg.PENSION.INCUBATOR,
+          LEVELS: cfg.PENSION.LEVELS || null,
+          SHINY_RATE: cfg.PENSION.SHINY_RATE, SHINY_PARENT_RATE: cfg.PENSION.SHINY_PARENT_RATE,
+          SHINY_PARENT_RATE_OLD: cfg.PENSION.SHINY_PARENT_RATE_OLD,
+          SHINY_BERRY: cfg.PENSION.SHINY_BERRY || 'belue-berry',
+          SHINY_BERRY_MULT: cfg.PENSION.SHINY_BERRY_MULT ?? 2,
+          SHINY_BERRY_MAX: cfg.PENSION.SHINY_BERRY_MAX ?? 4,
+          NO_EGG: cfg.PENSION.NO_EGG || null, QUEST_EGG: cfg.PENSION.QUEST_EGG || null,
+          NO_EGG_FORMS: cfg.PENSION.NO_EGG_FORMS || null, SHINY_LOCK: cfg.PENSION.SHINY_LOCK || null,
+          LAYS: cfg.PENSION.LAYS || null,
+          SUPPORTS_EGGS_V: cfg.PENSION.SUPPORTS?.eggs?.v || null,
+          SUPPORTS_LIFT_V: cfg.PENSION.SUPPORTS?.lift?.v ?? 1,
+          SUPPORTS_HATCH_TWO: cfg.PENSION.SUPPORTS?.hatch?.two || null,
+          SUPPORTS_HATCH_MONS: cfg.PENSION.SUPPORTS?.hatch?.mons || null,
+        } : null,
         BUFF_TOPUP: cfg.BUFF_TOPUP ?? 5
       }
     };
@@ -8742,7 +8758,19 @@
     tbEliteSkipUntil: {},
     tbEliteMaxFails: (() => { try { const v = localStorage.getItem('pcopt-elite-max-fails'); if (v == null) return 10; const n = +v; return [0, 3, 5, 10, 15, 20, 30].includes(n) ? n : 10; } catch { return 10; } })(),
     tbEliteSkipCoolMin: (() => { try { const v = localStorage.getItem('pcopt-elite-skip-cool'); if (v == null) return 60; const n = +v; return [15, 30, 60, 180].includes(n) ? n : 60; } catch { return 60; } })(),
-    tbBossBrakeN: (() => { try { const v = localStorage.getItem('pcopt-boss-brake'); if (v == null) return 3; const n = Math.floor(+v); return Number.isFinite(n) && n >= 0 && n <= 20 ? n : 3; } catch { return 3; } })(),
+    tbBossBrakeN: (() => {
+      try {
+        if (!localStorage.getItem('pcopt-boss-brake-v53')) {
+          localStorage.setItem('pcopt-boss-brake-v53', '1');
+          const cur = localStorage.getItem('pcopt-boss-brake');
+          if (cur == null || cur === '3') { localStorage.setItem('pcopt-boss-brake', '-1'); return -1; }
+        }
+        const v = localStorage.getItem('pcopt-boss-brake');
+        if (v == null) return -1;
+        const n = Math.floor(+v);
+        return (n === -1 || (Number.isFinite(n) && n >= 0 && n <= 30)) ? n : -1;
+      } catch { return -1; }
+    })(),
     tbBossBrakeBusy: false,
     tbBossBrakeHitN: 0,
     tbBossBrakeLastTryAt: 0,
@@ -12542,10 +12570,83 @@
       .find(r => !r.matches('.myrte, .off, .warn, .pen-xp') && !r.querySelector('.xp-tag:not(.pcopt-lay)')) || null;
   }
   let layRow = null, layText = '';
+  function mountPensionEggRadar(scr, save) {
+    if (!scr || !save) return;
+    const r = pensionEggRadar(save, state.data, 16);
+    const oldEl = scr.querySelector('[data-pcopt="egg-radar"]');
+    if (!r) { oldEl?.remove(); return; }
+    const curHtml = r.currentEggs.length
+      ? r.currentEggs.map(e => {
+          const kTag = e.k != null ? `#${e.k} ` : '';
+          const cls = e.isShiny ? 'color:#fde047;font-weight:700;background:rgba(250,204,21,.15);border-color:#facc15' : 'opacity:.8;border-color:var(--line)';
+          return `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border:1px solid;border-radius:4px;font-size:11.5px;${cls}">${esc(kTag + e.name)} · ${esc(e.label)}</span>`;
+        }).join('')
+      : '<span class="pcopt-mut" style="font-size:11.5px">当前无正在孵化的蛋</span>';
+    let upHtml = '';
+    if (!r.serverMode) {
+      const showList = [];
+      if (r.nextEgg && (r.nextEgg.tier === 'miss' || r.nextEgg.tier === 'shiny_ditto')) showList.push(r.nextEgg);
+      for (const h of r.hits.slice(0, 6)) if (!showList.includes(h)) showList.push(h);
+      upHtml = showList.map(u => {
+        const pTxt = u.parent ? `槽${u.slotNo}·${u.parent.name}${u.parent.shiny ? '✦' : ''}` : (u.slotNo ? `槽${u.slotNo}` : '');
+        const twinTxt = u.twin ? '👯' : '';
+        if (u.tier === 'miss' || u.tier === 'shiny_ditto') {
+          const dt = u.tier === 'shiny_ditto' ? '·需闪百变' : '';
+          return `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border:1px solid var(--line);border-radius:4px;font-size:11px;opacity:.72">#${u.k} 普通${dt}${pTxt ? `(${esc(pTxt)})` : ''}${twinTxt}</span>`;
+        }
+        const isFree = u.tier === 'plain_free' || u.tier === 'shiny_free';
+        const isPlain = u.tier === 'plain_free' || u.tier === 'plain_berry';
+        const badge = isPlain
+          ? (isFree ? '🌟普亲必闪' : '🌟普亲喂果闪')
+          : (isFree ? '✨免果必闪' : (u.hasBerryQueued ? '🫐已含果必闪' : '🫐喂果必闪'));
+        const st = isFree
+          ? 'border-color:#facc15;color:#fde047;background:rgba(250,204,21,.12)'
+          : 'border-color:#38bdf8;color:#7dd3fc;background:rgba(56,189,248,.12)';
+        return `<span style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border:1px solid;border-radius:4px;font-size:11px;font-weight:600;${st}">#${u.k}(+${u.offset}) ${badge}${pTxt ? `·${esc(pTxt)}` : ''}${twinTxt}</span>`;
+      }).join('');
+      if (!upHtml) upHtml = '<span class="pcopt-mut" style="font-size:11px">未来 16 颗蛋内无闪光窗口</span>';
+    }
+    const parSummary = r.parents.length
+      ? r.parents.map(p => `槽${p.slotNo}:${p.name}${p.shiny ? '✦' : ''}`).join(' / ')
+      : '暂无可生蛋寄放宠';
+    const tipColor = r.nextEgg?.needBerryNow ? '#7dd3fc' : (r.nextEgg?.willShinyNow || r.curShinyCount > 0 ? '#fde047' : 'inherit');
+    const html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+        <b style="font-size:12.5px">🥚 培育屋蛋号与蓝靛果提示</b>
+        <span class="pcopt-mut" style="font-size:11px">下一蛋 <b>#${r.laid}</b> · 蓝靛果队列 ${r.bxQueued}/${r.bMax}（包 ${r.bxStock}）${r.sdMult > 1 ? ` · 闪百变×${r.sdMult}` : ''}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px">
+        <span class="pcopt-mut" style="font-size:11px">孵蛋中：</span>${curHtml}
+      </div>
+      <div style="font-size:11.5px;color:${tipColor};margin-bottom:${r.serverMode ? '0' : '4px'}">${esc(r.nextTip)}</div>
+      ${r.serverMode ? '' : `
+        <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:3px">
+          <span class="pcopt-mut" style="font-size:11px">后续窗口：</span>${upHtml}
+        </div>
+        <div class="pcopt-mut" style="font-size:10.5px">可生蛋槽位(${r.parents.length})：${esc(parSummary)}（不含神兽/百变怪；蓝靛果按顺序消耗在接下来的蛋上）</div>
+      `}`;
+    const sig = JSON.stringify([r.laid, r.serverMode, r.bxQueued, r.bxStock, r.sdMult, r.curShinyCount, r.nextTip, parSummary, r.currentEggs.map(e => `${e.k}:${e.isShiny}:${e.label}`).join('|'), r.hits.slice(0, 6).map(h => `${h.k}:${h.tier}:${h.slotNo}:${h.hasBerryQueued}`).join('|')]);
+    let el = oldEl;
+    if (!el) {
+      el = document.createElement('div');
+      el.dataset.pcopt = 'egg-radar';
+      el.className = 'pcopt-tb-card';
+      el.style.cssText = 'margin:0 0 8px 0;padding:7px 10px';
+      const anchor = scr.querySelector('#pen-tabs, .pen-cards, #pen-eggs');
+      if (anchor?.parentElement) anchor.parentElement.insertBefore(el, anchor);
+      else scr.prepend(el);
+    }
+    if (el.dataset.sig !== sig) {
+      el.dataset.sig = sig;
+      el.innerHTML = html;
+    }
+  }
   function mountDaycare() {
     const scr = document.querySelector('#screen-pension');
     if (!scr) { layRow = null; return; }
-    const pen = readSave()?.pension;
+    const save = readSave();
+    mountPensionEggRadar(scr, save);
+    const pen = save?.pension;
     const dit = pen?.mons?.find(m => m?.mon?.id === DITTO_ID);
     const tile = dit ? scr.querySelector(`.pen-res[data-uid="${String(dit.mon.uid).replace(/"/g, '\\"')}"]`) : null;
     const row = daycareEggRow(tile);
@@ -12786,7 +12887,7 @@
         for (let waited = 0; !url && waited < 30000; waited += 250) { await sleep(250); url = bundleUrl(); }
       }
       if (!url) { state.errors = ['游戏 bundle 尚未加载']; log('warn', 'data: the game bundle is not on the page yet'); return; }
-      const cacheKey = 'bundle:v46';
+      const cacheKey = 'bundle:v53';
       const cached = store.get(cacheKey, null);
       let data = null;
       if (cached && cached.url === url) {
@@ -15872,7 +15973,17 @@
     const pOpenS = psR.openSlots, pUsedS = psR.usedSlots, pOpenSup = psR.openSupports, pUsedSup = psR.usedSupports;
     const pSlotNote = (pOpenS >= 2 && pUsedS < pOpenS ? ` · 寄${pUsedS}/${pOpenS}` : '')
       + (pOpenSup >= 1 && pUsedSup < pOpenSup ? ` · 辅${pUsedSup}/${pOpenSup}` : '');
-    parts.push(chip('pension', (eggsReady ? ('🥚 ' + eggsReady + ' 蛋可孵！') : ('🥚 孵蛋 ' + eggs.length + '/' + psR.openEggs)) + pSlotNote, eggsReady ? 'hot' : ((eggs.length < psR.openEggs || pUsedS < pOpenS || pUsedSup < pOpenSup) ? 'warn' : 'ok'), '点击直达培育屋' + (pSlotNote ? `（寄放 ${pUsedS}/${pOpenS} · 辅助 ${pUsedSup}/${pOpenSup}）` : '')));
+    const eggR = pensionEggRadar(save, state.data, 12);
+    const eggShNote = (eggR && !eggR.serverMode)
+      ? (eggR.curShinyCount > 0 ? ` · ✨${eggR.curShinyCount}闪` : (eggR.nextEgg?.needBerryNow ? ' · 🫐下蛋喂果闪' : ''))
+      : '';
+    const eggTone = eggsReady ? 'hot'
+      : ((eggR && !eggR.serverMode && (eggR.curShinyCount > 0 || eggR.nextEgg?.needBerryNow)) ? 'gold'
+        : ((eggs.length < psR.openEggs || pUsedS < pOpenS || pUsedSup < pOpenSup) ? 'warn' : 'ok'));
+    const eggTip = '点击直达培育屋'
+      + (pSlotNote ? `（寄放 ${pUsedS}/${pOpenS} · 辅助 ${pUsedSup}/${pOpenSup}）` : '')
+      + (eggR ? `｜${eggR.nextTip}` : '');
+    parts.push(chip('pension', (eggsReady ? ('🥚 ' + eggsReady + ' 蛋可孵！') : ('🥚 孵蛋 ' + eggs.length + '/' + psR.openEggs)) + eggShNote + pSlotNote, eggTone, eggTip));
     if (buddyMissing) {
       parts.push(chip('team', '❤️ 队内练级未设伙伴(+30%XP)', 'hot', '当前冒险队有未满级成员，但未设伙伴或伙伴已满100级'));
     }
@@ -15894,15 +16005,18 @@
     const bossR = (save.bossN != null || (save.adv?.unlocked ?? 0) >= 20) ? bossCatchRadar(save, state.data) : null;
     if (bossR?.nextShiny) {
       const d = bossR.nextShiny.dist;
-      const brThr = Math.max(0, Math.floor(+(state.tbBossBrakeN || 0)));
-      const brArmed = brThr > 0 && d <= brThr;
+      const bossBr = tbBossBrakeCheck(save, state.data);
+      const brArmed = !!bossBr.active;
       const bTone = (brArmed || d <= 5) ? 'hot' : (d <= 15 ? 'warn' : 'mut');
       const bLbl = brArmed ? `🛑 闪球差${d}发(#${bossR.nextShiny.n})` : (d <= 5 ? `🎯 闪球差${d}发(#${bossR.nextShiny.n})` : `🎯 闪球+${d}`);
+      const brNote = bossBr.mode === -1
+        ? `｜🎲 随机刹车：本发 #${bossR.nextShiny.n} 差 ≤${bossBr.thr} 球停垫刀（5~30随机）`
+        : (bossBr.thr > 0 ? `｜🛑 自动刹车：差 ≤${bossBr.thr} 球停垫刀` : '｜自动刹车：已关闭');
       const bTip = `bosscatch 第 ${bossR.curN} 球｜下发必中：1%异色✦/团战 +${d}(#${bossR.nextShiny.n})`
         + (bossR.nextLegend ? ` · 1.18%普神 +${bossR.nextLegend.dist}` : '')
         + (bossR.nextLegRazz ? ` · 1.76%金蔓莓普神 +${bossR.nextLegRazz.dist}` : '')
         + (bossR.nextRoam ? ` · 4%游走 +${bossR.nextRoam.dist}` : '')
-        + (brThr > 0 ? `｜🛑 自动刹车：差 ≤${brThr} 球停垫刀` : '｜自动刹车：已关闭')
+        + brNote
         + `｜${bossR.advice}`;
       parts.push(chip('map|elite', bLbl, bTone, bTip));
     }
@@ -15926,7 +16040,7 @@
         + '</div>'
       : '';
     const html = '<div class="pcopt-radar-box"><span style="font-size:11px;font-weight:600;opacity:.8;flex:0 0 auto">📋 雷达</span>' + parts.join('') + '</div>' + sprintHtml;
-    const sig = JSON.stringify([updRadarAvail ? state.tbUpdInfo.version : '', q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, wishSt.has && wishSt.due, sysCalm, +(save.bossN || 0), bossR?.nextShiny?.n || 0, state.tbBossBrakeN, jrSh, jrFl, jrSt, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
+    const sig = JSON.stringify([updRadarAvail ? state.tbUpdInfo.version : '', q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, eggR?.laid || 0, eggShNote, eggR?.nextTip || '', buddyMissing, isTue, isSat, wbLive, wishSt.has && wishSt.due, sysCalm, +(save.bossN || 0), bossR?.nextShiny?.n || 0, state.tbBossBrakeN, jrSh, jrFl, jrSt, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
     mountBlock(host, 'dailybar', sig, html, el => {
       const bUpd = el.querySelector('[data-daily-upd]');
       if (bUpd) bUpd.onclick = () => {
@@ -16035,12 +16149,14 @@
     return res;
   }
   function tbBossBrakeCheck(save, data = state.data) {
-    const thr = Math.max(0, Math.min(20, Math.floor(+(state.tbBossBrakeN || 0))));
-    if (!thr || !save) return { active: false, thr, dist: Infinity, targetN: 0, radar: null };
+    const raw = Math.floor(+(state.tbBossBrakeN ?? -1));
+    const mode = raw === -1 ? -1 : Math.max(0, Math.min(30, Number.isFinite(raw) ? raw : 0));
+    if (mode === 0 || !save) return { active: false, mode, thr: 0, dist: Infinity, targetN: 0, isRandom: false, radar: null };
     const radar = bossCatchRadar(save, data);
     const ns = radar?.nextShiny;
-    if (!ns) return { active: false, thr, dist: Infinity, targetN: 0, radar };
-    return { active: ns.dist <= thr, thr, dist: ns.dist, targetN: ns.n, radar };
+    if (!ns) return { active: false, mode, thr: 0, dist: Infinity, targetN: 0, isRandom: mode === -1, radar };
+    const thr = mode === -1 ? (5 + Math.floor(underFixedRoll(save, data, 'pcopt-brake-jitter', ns.n, 0) * 26)) : mode;
+    return { active: ns.dist <= thr, mode, thr, dist: ns.dist, targetN: ns.n, isRandom: mode === -1, radar };
   }
   function tbIsBossBrakeFodderBattle(save) {
     if (!save?.adv) return '';
@@ -16048,6 +16164,173 @@
     const z = save.adv.zone;
     if (z && !z.chroma && !z.mcap && !z.mch && !z.elite && !z.wb && !z.riddle && +z.id !== 493) return 'legend';
     return '';
+  }
+  // ==================== v53：培育屋蛋号与蓝靛果确定性提示引擎（100% 对齐 app.f69a4c4cb9.js Pn()/fc()） ====================
+  function pensionLayableParents(save, data = state.data) {
+    const mons = Array.isArray(save?.pension?.mons) ? save.pension.mons : [];
+    const cfgP = data?.cfg?.PENSION || {};
+    const noEgg = new Set(cfgP.NO_EGG || [137, 442, 479, 47901, 47902, 47903, 47904, 47905, 556, 707]);
+    const questEgg = new Set(cfgP.QUEST_EGG || [442, 479, 47901, 47902, 47903, 47904, 47905]);
+    const noEggForms = new Set(cfgP.NO_EGG_FORMS || []);
+    const lays = cfgP.LAYS || { 490: 489 };
+    const dex = save?.dex || {};
+    const out = [];
+    for (const row of mons) {
+      if (!row?.mon || row.sup || row.lay) continue;
+      const m = row.mon;
+      const id = +m.id;
+      if (!id || id === DITTO_ID || m.noEgg) continue;
+      const baseId = data?.forms?.[id]?.base ?? id;
+      const famHead = data ? (candyFamily(data, baseId)[0] ?? baseId) : baseId;
+      if (noEggForms.has(id)) continue;
+      if (noEgg.has(famHead)) {
+        const questDone = questEgg.has(famHead) && !!(dex[id] && dex[famHead]);
+        if (!questDone) continue;
+      }
+      const tier = data ? tradeTier(data, famHead) : 0;
+      if (tier >= 3 && lays[id] == null) continue;
+      const eggId = lays[id] ?? famHead;
+      out.push({ mon: m, slotIdx: out.length, slotNo: out.length + 1, id, eggId, name: displayName(id), eggName: displayName(eggId), shiny: !!m.shiny });
+    }
+    return out;
+  }
+  function pensionShinyDittoMult(save, data = state.data) {
+    const mons = Array.isArray(save?.pension?.mons) ? save.pension.mons : [];
+    const cfgP = data?.cfg?.PENSION || {};
+    const sups = mons.filter(r => r?.mon && !!r.sup && !r.lay);
+    const dit = sups.find(r => +r.mon.id === DITTO_ID && !!r.mon.shiny);
+    if (!dit) return 1;
+    const hasLift = sups.some(r => r !== dit && +r.mon.id === 151);
+    const liftAdd = hasLift ? (+(cfgP.SUPPORTS_LIFT_V ?? 1) || 1) : 0;
+    const rank = Math.max(0, Math.min(6, Math.floor(+dit.mon.rank || 0) + liftAdd));
+    const table = Array.isArray(cfgP.SUPPORTS_EGGS_V) ? cfgP.SUPPORTS_EGGS_V : [1.05, 1.08, 1.1, 1.15, 1.2, 1.25, 1.3];
+    return +(table[rank] ?? table[table.length - 1] ?? 1);
+  }
+  let pensionEggCache = { sig: '', res: null };
+  function pensionEggRadar(save, data = state.data, lookAhead = 16) {
+    if (!save || !save.trainer) return null;
+    const pen = save.pension || {};
+    const cfgP = data?.cfg?.PENSION || {};
+    const eggs = Array.isArray(pen.eggs) ? pen.eggs.filter(Boolean) : [];
+    const parents = pensionLayableParents(save, data);
+    const sdMult = pensionShinyDittoMult(save, data);
+    const rPlain = +(cfgP.SHINY_RATE ?? (1 / 512));
+    const rShiny = +(cfgP.SHINY_PARENT_RATE ?? (1 / 16));
+    const rOld = +(cfgP.SHINY_PARENT_RATE_OLD ?? 0.1);
+    const bKey = cfgP.SHINY_BERRY || 'belue-berry';
+    const bMult = +(cfgP.SHINY_BERRY_MULT ?? 2);
+    const bMax = +(cfgP.SHINY_BERRY_MAX ?? 4);
+    const bxQueued = Math.max(0, Math.floor(+(pen.bx || 0)));
+    const bxStock = Math.max(0, Math.floor(+(save.items?.[bKey] || 0)));
+    const laid = Number.isFinite(pen.laid) ? Math.floor(pen.laid) : ((+save.stats?.hatched || 0) + eggs.length);
+    const serverMode = (data?.cfg?.SOLO === false) || eggs.some(e => Number.isInteger(e.so));
+    const shinyLock = new Set(cfgP.SHINY_LOCK || []);
+    const sups = (Array.isArray(pen.mons) ? pen.mons : []).filter(r => r?.mon && !!r.sup && !r.lay);
+    const hatchMons = new Set(cfgP.SUPPORTS_HATCH_MONS || [113, 440, 242]);
+    const hatchSup = sups.find(r => hatchMons.has(+(data?.forms?.[r.mon.id]?.base ?? r.mon.id)));
+    const twoTable = Array.isArray(cfgP.SUPPORTS_HATCH_TWO) ? cfgP.SUPPORTS_HATCH_TWO : [10, 12, 14, 16, 18, 20, 25];
+    const hasLift = sups.some(r => r !== hatchSup && +r.mon.id === 151);
+    const twinPct = hatchSup ? +(twoTable[Math.min(6, Math.max(0, Math.floor(+hatchSup.mon.rank || 0) + (hasLift ? (+(cfgP.SUPPORTS_LIFT_V ?? 1) || 1) : 0)))] || 0) : 0;
+    const salt = Array.isArray(data?.fixedRollSalt) ? data.fixedRollSalt.join(',') : 'def';
+    const sig = [
+      save.trainer.since ?? '', save.trainer.id ?? '', laid, bxQueued, bxStock, sdMult, twinPct, serverMode ? 1 : 0, lookAhead, salt,
+      parents.map(p => p.id + (p.shiny ? 's' : '')).join(','),
+      eggs.map(e => `${e.uid || ''}:${e.k ?? ''}:${e.id}:${e.sp ?? ''}:${e.bx ?? ''}:${e.sd ?? ''}:${e.so ?? ''}:${'shiny' in e ? (e.shiny ? 1 : 0) : ''}`).join('|')
+    ].join('#');
+    if (pensionEggCache.sig === sig && pensionEggCache.res) return pensionEggCache.res;
+
+    const currentEggs = eggs.map(e => {
+      const id = +e.id;
+      const name = displayName(id);
+      if ('shiny' in e) {
+        return { uid: e.uid, k: e.k, id, name, isShiny: !!e.shiny, known: true, fixed: true, savedByBerry: false, roll: null, label: e.shiny ? '必闪✦(赠蛋)' : '普通(赠蛋)' };
+      }
+      if (shinyLock.has(id)) {
+        return { uid: e.uid, k: e.k, id, name, isShiny: false, known: true, fixed: false, savedByBerry: false, roll: null, label: '锁闪' };
+      }
+      if (Number.isInteger(e.so)) {
+        return { uid: e.uid, k: e.k, id, name, isShiny: e.so === 1, known: true, fixed: false, savedByBerry: false, roll: null, label: e.so === 1 ? '闪光✦(服)' : '普通(服)' };
+      }
+      if (!serverMode && Number.isInteger(e.k)) {
+        const roll = underFixedRoll(save, data, 'egg', e.k, 0);
+        const base = e.sp ? (+e.sp === 2 ? rShiny : rOld) : rPlain;
+        const sd = +e.sd || 1;
+        const rateNoBx = base * sd;
+        const rate = rateNoBx * (e.bx ? bMult : 1);
+        const isShiny = roll < rate;
+        const savedByBerry = isShiny && !!e.bx && roll >= rateNoBx;
+        return {
+          uid: e.uid, k: e.k, id, name, isShiny, known: true, fixed: false, savedByBerry, roll, rate,
+          bx: !!e.bx, sp: +e.sp || 0,
+          label: isShiny ? (savedByBerry ? '必闪✦(蓝靛果救回)' : '必闪✦') : '普通'
+        };
+      }
+      return { uid: e.uid, k: e.k, id, name, isShiny: false, known: false, fixed: false, savedByBerry: false, roll: null, label: '未知(服)' };
+    });
+
+    const upcoming = [];
+    if (!serverMode) {
+      const scanN = Math.max(4, Math.min(40, lookAhead));
+      for (let i = 0; i < scanN; i++) {
+        const k = laid + i;
+        const roll = underFixedRoll(save, data, 'egg', k, 0);
+        const pRoll = underFixedRoll(save, data, 'egg', k, 1);
+        const slotIdx = parents.length ? Math.floor(pRoll * parents.length) : -1;
+        const parent = slotIdx >= 0 ? parents[slotIdx] : null;
+        const hasBerryQueued = i < bxQueued;
+        const twin = twinPct > 0 && underFixedRoll(save, data, 'two', k, 0) * 100 < twinPct;
+        let tier = 'miss';
+        if (roll < rPlain * sdMult) tier = 'plain_free';
+        else if (roll < rPlain * bMult * sdMult) tier = 'plain_berry';
+        else if (roll < rShiny * sdMult) tier = 'shiny_free';
+        else if (roll < rShiny * bMult * sdMult) tier = 'shiny_berry';
+        else if (sdMult <= 1 && roll < rShiny * bMult * 1.25) tier = 'shiny_ditto';
+        const curBase = parent ? (parent.shiny ? rShiny : rPlain) : rShiny;
+        const willShinyNow = roll < curBase * (hasBerryQueued ? bMult : 1) * sdMult;
+        const needBerryNow = !willShinyNow && !hasBerryQueued && (roll < curBase * bMult * sdMult);
+        upcoming.push({
+          k, offset: i + 1, roll, pRoll, slotIdx, slotNo: slotIdx >= 0 ? slotIdx + 1 : 0,
+          parent, hasBerryQueued, twin, tier, willShinyNow, needBerryNow
+        });
+      }
+    }
+
+    const curShinyCount = currentEggs.filter(e => e.known && e.isShiny).length;
+    const nextEgg = upcoming[0] || null;
+    const nextFreeShiny = upcoming.find(u => u.tier === 'plain_free' || u.tier === 'shiny_free') || null;
+    const nextBerryShiny = upcoming.find(u => u.tier === 'plain_berry' || u.tier === 'shiny_berry') || null;
+    const nextAnyShiny = upcoming.find(u => u.tier !== 'miss' && u.tier !== 'shiny_ditto') || null;
+    const hits = upcoming.filter(u => u.tier !== 'miss' && u.tier !== 'shiny_ditto');
+
+    let nextTip = '';
+    if (serverMode) {
+      nextTip = '🌐 当前已开启服务端验蛋模式，无法在本地预判蛋号';
+    } else if (!nextEgg) {
+      nextTip = '暂无后续蛋号数据';
+    } else if (nextEgg.needBerryNow) {
+      const pTxt = nextEgg.parent ? `（槽${nextEgg.slotNo}·${nextEgg.parent.name}${nextEgg.parent.shiny ? '✦' : ''}）` : '';
+      nextTip = `🫐 下颗 #${nextEgg.k}${pTxt} 喂 1 颗蓝靛果即必闪✦！`;
+    } else if (nextEgg.willShinyNow) {
+      const pTxt = nextEgg.parent ? `（槽${nextEgg.slotNo}·${nextEgg.parent.name}${nextEgg.parent.shiny ? '✦' : ''}）` : '';
+      const bxTxt = nextEgg.hasBerryQueued ? '已覆盖蓝靛果队列' : '免喂蓝靛果';
+      nextTip = `✨ 下颗 #${nextEgg.k}${pTxt} 已锁必闪✦（${bxTxt}）`;
+    } else if (nextEgg.tier === 'shiny_free' || nextEgg.tier === 'shiny_berry') {
+      const needB = nextEgg.tier === 'shiny_berry' && !nextEgg.hasBerryQueued ? '并喂蓝靛果' : '（免喂果）';
+      nextTip = `⚡ 下颗 #${nextEgg.k} 落在槽${nextEgg.slotNo || 1}，把闪亲移到该槽${needB}即可必闪✦`;
+    } else {
+      const p1 = nextAnyShiny
+        ? `最近闪蛋 #${nextAnyShiny.k}(+${nextAnyShiny.offset}，${(nextAnyShiny.tier === 'shiny_berry' || nextAnyShiny.tier === 'plain_berry') ? '需喂蓝靛果' : '免果必闪'}${nextAnyShiny.slotNo ? `·槽${nextAnyShiny.slotNo}` : ''})`
+        : `前 ${lookAhead} 蛋内无闪`;
+      nextTip = `下颗 #${nextEgg.k} 非闪（暂勿喂蓝靛果）· ${p1}`;
+    }
+
+    const res = {
+      laid, serverMode, sdMult, bMax, bxQueued, bxStock, twinPct,
+      parents, currentEggs, curShinyCount, upcoming, hits,
+      nextEgg, nextFreeShiny, nextBerryShiny, nextAnyShiny, nextTip
+    };
+    pensionEggCache = { sig, res };
+    return res;
   }
   function underAwayDice(save, data, label) {
     const y = [0, 1, 2, 3].map(H => Math.floor(underFixedRoll(save, data, 'away', label, H) * 4294967296) | 0);
@@ -20893,16 +21176,20 @@
         : '<div class="pcopt-mut" style="font-size:11px">扫描当前 Box 在全图未通精英关的真实胜率，按属性筛选一键覆盖入队。</div>';
       const activeRoamCnt = liveRoamList.filter(r => r.until > nowMs).length;
       const bossR = bossCatchRadar(save, state.data);
-      const bossBrThr = Math.max(0, Math.floor(+(state.tbBossBrakeN || 0)));
-      const bossBrHit = !!(bossBrThr > 0 && bossR?.nextShiny && bossR.nextShiny.dist <= bossBrThr);
+      const bossBr = tbBossBrakeCheck(save, state.data);
+      const bossBrMode = bossBr.mode;
+      const bossBrHit = !!bossBr.active;
       const bossCardHtml = bossR ? (() => {
         const bCol = (bossBrHit || bossR.action === 'sniper') ? '#fb7185' : (bossR.action === 'near' ? '#fbbf24' : '#94a3b8');
         const fmtHit = h => h ? `<b style="color:${h.dist <= 5 ? '#fde047' : 'inherit'}">+${h.dist}</b><span class="pcopt-mut">(#${h.n})</span>` : '—';
         const sh3 = bossR.shinyHits.map(h => `#${h.n}(+${h.dist})`).join(' / ') || '无';
+        const brSub = bossBrMode === -1
+          ? (bossR.nextShiny ? `本发 #${bossR.nextShiny.n} 已随机锁定提前 ${bossBr.thr} 球停（每发闪球独立 5~30 随机，不打断异色✦与周二Mega）` : '5~30 球随机防异常，仅拦每日团战/普神/游走')
+          : (bossBrMode > 0 ? '仅拦每日团战/普神/游走，不打断异色✦与周二Mega' : '已关闭（垫刀不会自动停手）');
         return `<div class="pcopt-tb-card" style="border-color:${(bossBrHit || bossR.action === 'sniper') ? '#f43f5e' : (bossR.action === 'near' ? '#f59e0b' : 'var(--line)')}">
           <div class="pcopt-tb-h">
             <span>🎯 bossN 捕获狙击雷达</span>
-            <span class="pcopt-tag ${(bossBrHit || bossR.action === 'sniper') ? 'hot' : (bossR.action === 'near' ? 'warn' : '')}">${bossBrHit ? `🛑 刹车触发 · #${bossR.curN}` : `当前 #${bossR.curN}`}</span>
+            <span class="pcopt-tag ${(bossBrHit || bossR.action === 'sniper') ? 'hot' : (bossR.action === 'near' ? 'warn' : '')}">${bossBrHit ? `🛑 刹车触发(≤${bossBr.thr}) · #${bossR.curN}` : `当前 #${bossR.curN}`}</span>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;line-height:1.5">
             <span>异色✦/团战(1%)：${fmtHit(bossR.nextShiny)}</span>
@@ -20911,12 +21198,12 @@
             <span>游走(4%)：${fmtHit(bossR.nextRoam)}</span>
           </div>
           <div class="pcopt-tb-opts" style="gap:6px 10px;align-items:center;margin-top:4px">
-            <label title="距下一发 1% 闪球达到设定球数时，自动叫停并撤出每日团体战(保留保底)、普通传说洞窟与游走追猎，防止误吃闪球；绝不打断异色✦、周二Mega、世界首领或Ch101挂机">🛑 防吃闪球刹车：
+            <label title="距下一发 1% 闪球达到设定球数时，自动叫停并撤出每日团体战(保留保底)、普通传说洞窟与游走追猎，防止误吃闪球；推荐 5~30 球随机防异常（每发目标球独立锁定随机提前量，不跳变）；绝不打断异色✦、周二Mega、世界首领或Ch101挂机">🛑 防吃闪球刹车：
               <select data-tb="boss-brake" style="padding:1px 4px;font-size:11.5px">
-                ${[[0, '关闭'], [1, '差1球停'], [2, '差2球停'], [3, '差3球停(推荐)'], [5, '差5球停']].map(([v, t]) => `<option value="${v}"${bossBrThr === v ? ' selected' : ''}>${t}</option>`).join('')}
+                ${[[-1, '🎲 5~30球随机(防异常·推荐)'], [0, '关闭'], [1, '差1球停'], [2, '差2球停'], [3, '差3球停'], [5, '差5球停'], [10, '差10球停']].map(([v, t]) => `<option value="${v}"${bossBrMode === v ? ' selected' : ''}>${t}</option>`).join('')}
               </select>
             </label>
-            <span class="pcopt-mut" style="font-size:10.5px">${bossBrThr > 0 ? '仅拦每日团战/普神/游走，不打断异色✦与周二Mega' : '已关闭（垫刀不会自动停手）'}</span>
+            <span class="pcopt-mut" style="font-size:10.5px">${esc(brSub)}</span>
           </div>
           <div style="font-size:11.5px;color:${bCol};margin-top:2px">${esc(bossR.advice)}</div>
           <div class="pcopt-mut" style="font-size:10.5px;margin-top:2px">后续 1% 闪球：${esc(sh3)} · 共用队列：异色✦/普神/周二Mega/每日团战/游走/定点怪（普通野外与天气超级石不推进）</div>
@@ -21559,11 +21846,15 @@
       bindCb('leg-beep', 'tbLegBeep', 'pcopt-leg-beep');
       const selBossBrake = el.querySelector('[data-tb="boss-brake"]');
       if (selBossBrake) selBossBrake.onchange = () => {
-        const v = Math.max(0, Math.min(20, Math.floor(+selBossBrake.value || 0)));
+        const rawV = Math.floor(+selBossBrake.value);
+        const v = rawV === -1 ? -1 : Math.max(0, Math.min(30, Number.isFinite(rawV) ? rawV : 0));
         state.tbBossBrakeN = v;
         state.tbBossBrakeHitN = 0;
-        try { localStorage.setItem('pcopt-boss-brake', String(v)); } catch {}
-        tbAddLog(v > 0 ? `🛑 防吃闪球自动刹车已设为：差 ≤${v} 球自动叫停每日团战/普神/游走` : '🛑 已关闭防吃闪球自动刹车（垫刀将不再自动停手）', { cat: 'elite', lvl: 'info' });
+        try { localStorage.setItem('pcopt-boss-brake', String(v)); localStorage.setItem('pcopt-boss-brake-v53', '1'); } catch {}
+        const brNow = tbBossBrakeCheck(readSave(), state.data);
+        tbAddLog(v === -1
+          ? `🎲 防吃闪球刹车已设为：5~30 球随机防异常（当前目标 #${brNow.targetN || '?'} 锁定提前 ${brNow.thr || '?'} 球停）`
+          : (v > 0 ? `🛑 防吃闪球自动刹车已设为：差 ≤${v} 球自动叫停每日团战/普神/游走` : '🛑 已关闭防吃闪球自动刹车（垫刀将不再自动停手）'), { cat: 'elite', lvl: 'info' });
         refreshUi();
       };
       const selIdle = el.querySelector('[data-tb="idle-sec"]');
@@ -22052,6 +22343,7 @@
     underBestOf, normalizeWeatherKey, tbUnderReceiptBtn, tbJournalSample, tbJournalDiff, tbJirachiWishDue,
     underFixedRoll, underAwayDice, underKCurrentN, underKVerifyServerSeed, underKModeAvailable, underKLootTable, underKFloorPlan, underKOptimizeBay, underKScanIdleSummary,
     bossCatchCheck, bossCatchRadar, tbBossBrakeCheck, tbIsBossBrakeFodderBattle, tbExecuteBossBrake, arceusPlateFormId,
+    pensionLayableParents, pensionShinyDittoMult, pensionEggRadar, mountDaycare,
     tbSelectBestMegaStone, tbSimTuesdayBoss,
     templateCandidates, runTemplateTest,
     eliteLeaguePlan, eliteLeagueFoes, summarizeEliteLeagueSim, runEliteLeagueOptimizer,
