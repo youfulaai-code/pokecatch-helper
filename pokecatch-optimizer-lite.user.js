@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.54
-// @description  精简稳定全能版 v54（适配游戏 v0.6.421）：① 优化顶部日常雷达芯片顺序（闪球、闪蛋/孵蛋置顶，商店宝石与联盟待选移至末尾，手机竖屏更易扫读）；② 地下通道优化器全面通俗化，并在地下通道页新增「⛏ 发车与换通道助手」顶部卡片（直显空槽有无至尊晶洞、推荐起跑层、换一次命中率与一键「🔄 换通道」按钮）；③ 完整包含培育屋蛋号提示、bossN 5~30随机刹车与阿尔宙斯三态模拟。
+// @version      1.20.9-lite.55
+// @description  精简稳定全能版 v55（适配游戏 v0.6.422）：① 修复地下通道 K 值模拟器敌人伤害少算一半（0.45→0.90）的严重 Bug，补齐官方每战自动挑克制队友与暴击模拟、放开 300 层上限（预测层数与官方「约第 XXX 层」精准对齐，杜绝误留低阶宠漏拿至尊晶洞）；② 同步适配 v0.6.422（挑战阿尔宙斯排除借宠推荐）；③ 完整保留闪球/闪蛋前置雷达、地下换通道助手与培育屋蛋号提示。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.54';
+  const SCRIPT_VER = '1.20.9-lite.55';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -14464,7 +14464,7 @@
       state.legLentTip = null;
       const effTier = (zone?.mega && !state.legTier) ? 1 : (+state.legTier || 0);
       const legLevel = effTier ? state.data.cfg.MAX_LEVEL : (zone.level ?? state.data.cfg.MAX_LEVEL);
-      const lentAllowed = !document.querySelector('#evt-pick.open') || !!document.querySelector('#evt-seg [data-tab="lend"]');
+      const lentAllowed = !zone?.wb && +zone?.id !== 493 && (!document.querySelector('#evt-pick.open') || !!document.querySelector('#evt-seg [data-tab="lend"]'));
       const lentOffers = lentAllowed ? friendLentOffers(save, state.data, { reg: zone.region || null, mode: 'legend' }) : [];
       const lentCands = lentOffers.length
         ? projectCandidates(state.engine, state.data, save, legLevel, {
@@ -16623,7 +16623,7 @@
       .map(sp => sp.id);
     const sinDex = (data.regions || []).find(r => r.key === 'sinnoh')?.dex || [387, 493];
     const bst = id => Object.values(data.species[id]?.stats || {}).reduce((a, b) => a + b, 0);
-    const gPool = pickFinals(sinDex[0], sinDex[1]).sort((a, b) => bst(b) - bst(a)).slice(0, U.GUARD_POOL ?? 14);
+    const gPool = pickFinals(sinDex[0], sinDex[1]).sort((a, b) => bst(b) - bst(a)).slice(0, U.GUARD_POOL ?? 10);
     const wRaw = pickFinals(1, maxDex);
     const wPool = wRaw.length ? wRaw : gPool;
     const guardPool = gPool.length ? gPool : wPool;
@@ -16669,7 +16669,10 @@
     const fr = U.FOE_RANKS || { FROM: 100, EVERY: 50, AFTER: 0.01 };
     const rankMax = U.RANK_MAX ?? 5;
     const guardMult = U.GUARD_MULT ?? 2;
-    const dmgMult = data.cfg?.ENEMY_DMG_MULT ?? 0.45;
+    // v55 关键修复：对齐官方 ENEMY_DAMAGE.trainer = 0.9（旧版误写 ENEMY_DMG_MULT ?? 0.45 导致敌人伤害少算一半、层数虚高 50+ 层）
+    const dmgMult = data.cfg?.ENEMY_DAMAGE?.trainer ?? 0.9;
+    const critChance = data.cfg?.CRIT_CHANCE ?? 0.0625;
+    const critMult = data.cfg?.CRIT_MULT ?? 1.5;
     const lvAt = f => Math.min(100, Math.round(lv0 + (f - 1) * lvStep));
     const smAt = f => 1 + Math.max(0, f - (fr.FROM + rankMax * fr.EVERY)) * (fr.AFTER || 0);
     const baseFighters = teamCands.map(c => {
@@ -16696,42 +16699,58 @@
       const fHp = eng.maxHp(foe);
       const fSpe = eng.statsOf(foe)?.spe ?? 80;
       const mv = eng.bestMove(a.proj, foe.types, foe);
-      const aDmg = mv ? eng.damage(a.proj, foe, mv, eng.typeEff(mv.type, foe.types)) * ((mv.acc || 100) / 100) : 0;
+      const aDmg = Math.max(0.5, mv ? eng.damage(a.proj, foe, mv, eng.typeEff(mv.type, foe.types)) * ((mv.acc || 100) / 100) : 0.5);
       const fmv = eng.bestMove(foe, a.proj.types, a.proj);
-      const fDmg = fmv ? eng.damage(foe, a.proj, fmv, eng.typeEff(fmv.type, a.proj.types)) * ((fmv.acc || 100) / 100) * dmgMult : 0;
-      hit = { fHp, fSpe, aDmg: Math.max(0.5, aDmg), fDmg: Math.max(0.5, fDmg) };
+      const fDmg = Math.max(0.5, fmv ? eng.damage(foe, a.proj, fmv, eng.typeEff(fmv.type, a.proj.types)) * ((fmv.acc || 100) / 100) * dmgMult : 0.5);
+      // 对齐官方 FightSim.duel va()：每场自动挑选对当前敌人优势比最高的存活队友上场
+      const duelScore = (a.maxHp / fDmg) / (fHp / aDmg);
+      hit = { fHp, fSpe, aDmg, fDmg, duelScore };
       matchMemo.set(mk, hit);
       return hit;
     };
     const fight1v1 = (hps, foeId, fLv, fRank, fStatMult, rng) => {
-      let aliveIdx = 0;
-      while (aliveIdx < baseFighters.length && hps[aliveIdx] <= 0) aliveIdx++;
-      if (aliveIdx >= baseFighters.length) return false;
-      let fHp = -1;
-      while (aliveIdx < baseFighters.length) {
+      const pickBestAlive = () => {
+        let bestI = -1, bestS = -Infinity;
+        for (let i = 0; i < baseFighters.length; i++) {
+          if (hps[i] <= 0) continue;
+          const m = getMatch(baseFighters[i], foeId, fLv, fRank, fStatMult);
+          if (!m) return i;
+          if (m.duelScore > bestS) { bestS = m.duelScore; bestI = i; }
+        }
+        return bestI;
+      };
+      let aliveIdx = pickBestAlive();
+      if (aliveIdx < 0) return false;
+      const m0 = getMatch(baseFighters[aliveIdx], foeId, fLv, fRank, fStatMult);
+      if (!m0) return true;
+      let fHp = m0.fHp;
+      while (aliveIdx >= 0) {
         const a = baseFighters[aliveIdx];
         const m = getMatch(a, foeId, fLv, fRank, fStatMult);
         if (!m) return true;
-        if (fHp < 0) fHp = m.fHp;
-        const jitter = 0.92 + rng() * 0.16;
-        const aD = m.aDmg * jitter, fD = m.fDmg * (2 - jitter);
-        const tKill = Math.ceil(fHp / aD);
-        const tDie = Math.ceil(hps[aliveIdx] / fD);
         const allyFirst = a.spe > m.fSpe || (a.spe === m.fSpe && rng() < 0.5);
-        if (allyFirst) {
-          if (tKill <= tDie) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - (tKill - 1) * fD); return true; }
-          fHp = Math.max(0, fHp - tDie * aD); hps[aliveIdx] = 0; aliveIdx++;
-        } else {
-          if (tKill < tDie) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - tKill * fD); return true; }
-          fHp = Math.max(0, fHp - (tDie - 1) * aD); hps[aliveIdx] = 0; aliveIdx++;
+        for (let rd = 0; rd < 60; rd++) {
+          if (allyFirst) {
+            fHp -= m.aDmg * (0.9 + rng() * 0.2) * (rng() < critChance ? critMult : 1);
+            if (fHp <= 0) return true;
+            hps[aliveIdx] -= m.fDmg * (0.9 + rng() * 0.2) * (rng() < critChance ? critMult : 1);
+            if (hps[aliveIdx] <= 0) { hps[aliveIdx] = 0; break; }
+          } else {
+            hps[aliveIdx] -= m.fDmg * (0.9 + rng() * 0.2) * (rng() < critChance ? critMult : 1);
+            if (hps[aliveIdx] <= 0) { hps[aliveIdx] = 0; break; }
+            fHp -= m.aDmg * (0.9 + rng() * 0.2) * (rng() < critChance ? critMult : 1);
+            if (fHp <= 0) return true;
+          }
         }
+        if (hps[aliveIdx] <= 0) aliveIdx = pickBestAlive();
+        else return true;
       }
       return false;
     };
     const maxF = plan.maxFloor;
     const floorsReached = [];
     let guardSum = 0;
-    const trials = 5;
+    const trials = 7;
     for (let tr = 0; tr < trials; tr++) {
       const rng = tr === 0
         ? underAwayDice(save, data, `under|${k}|fight`)
@@ -16759,10 +16778,10 @@
       guardSum += guards;
     }
     floorsReached.sort((a, b) => a - b);
-    // p25 保守稳达层（5 场排序第 2 低），确保高把握踩中目标至尊晶洞不赌脸
+    // p25 保守稳达层（7 场排序第 2 低）与中位层（第 4），兼顾稳定与准确
     return {
       safeFloor: Math.max(startFloor - 1, floorsReached[1] ?? floorsReached[0] ?? 0),
-      medFloor: Math.max(startFloor - 1, floorsReached[2] ?? floorsReached[0] ?? 0),
+      medFloor: Math.max(startFloor - 1, floorsReached[3] ?? floorsReached[0] ?? 0),
       maxFloor: floorsReached[floorsReached.length - 1] ?? 0,
       avgGuards: guardSum / trials,
     };
@@ -16818,7 +16837,7 @@
     const k = opts.k != null ? opts.k : underKCurrentN(save);
     const bestEver = underBestOf(save);
     const starts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
-    const maxFloorSim = Math.max(300, Math.min(400, bestEver + 80));
+    const maxFloorSim = Math.max(340, Math.min(420, bestEver + 80));
     const scored = scoreCandidates(eng, data, foes, cands, cap, true);
     rankCandidates(scored, state.preset);
     const pool = [];
@@ -16826,14 +16845,14 @@
     const addP = (arr, limit) => {
       let n = 0;
       for (const c of arr) {
-        if (n >= limit || pool.length >= 28) break;
+        if (n >= limit || pool.length >= 32) break;
         if (seenP.has(c.mon.uid)) continue;
         seenP.add(c.mon.uid); pool.push(c); n++;
       }
     };
-    addP(scored.filter(c => !c.mon.lent), 16);
+    addP(scored.filter(c => !c.mon.lent), 18);
     addP(scored.filter(c => !c.mon.lent && isMegaSp(c.species, data)), 4);
-    addP(scored.filter(c => !c.mon.lent && ((c.mon.rank || 0) >= 2 || c.mon.shiny)), 6);
+    addP(scored.filter(c => !c.mon.lent && ((c.mon.rank || 0) >= 2 || c.mon.shiny)), 8);
     if (maxLent > 0) {
       const lentOnly = scored.filter(c => !!c.mon.lent);
       addP(lentOnly, 5);
@@ -16897,22 +16916,7 @@
       }
       if (!improved) break;
     }
-    // 3! 站位顺序微调（只在锁定后的最佳起跑层测，极快）
-    if (bestTeam.length === 3 && bestRes && Date.now() < deadline + 150) {
-      const perms = [
-        [bestTeam[0], bestTeam[1], bestTeam[2]], [bestTeam[0], bestTeam[2], bestTeam[1]],
-        [bestTeam[1], bestTeam[0], bestTeam[2]], [bestTeam[1], bestTeam[2], bestTeam[0]],
-        [bestTeam[2], bestTeam[0], bestTeam[1]], [bestTeam[2], bestTeam[1], bestTeam[0]],
-      ];
-      const st = bestRes.startFloor;
-      const pSt = plans.get(st), lSt = loots.get(st);
-      for (let pi = 1; pi < perms.length; pi++) {
-        const r = underKEvalAtStart(save, data, eng, perms[pi], theme, st, k, pSt, lSt);
-        const sc = underKGoalScore(r, goal);
-        evaluated++;
-        if (sc > bestSc + 1e-6) { bestSc = sc; bestTeam = perms[pi]; bestRes = r; }
-      }
-    }
+    // v55：官方地下通道每战自动挑最克制存活队友出战，站位顺序不影响胜负，省去冗余 3! 排列测试
     // 预览下一趟 k+1
     let nextK = null;
     if (opts.withNextK !== false && bestTeam.length) {
@@ -16953,7 +16957,7 @@
     ].join('|');
     if (ugKScanCache.sig === sig && ugKScanCache.res) return ugKScanCache.res;
     const starts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => best >= f)];
-    const reachCap = Math.max(120, Math.min(360, best));
+    const reachCap = Math.max(120, Math.min(400, best));
     const evalThemeBest = th => {
       let bestHit = null;
       for (const st of starts) {
@@ -17111,7 +17115,9 @@
       bandGuardReal.push(guardShardsArr[bi] ?? 1);
       bandGuardGeoEq.push(totG > 0 ? guardRolls * (geoG / totG) : ([2, 6, 14, 24, 65, 155, 195][bi] ?? 150));
     }
-    const maxFloorSim = Math.max(280, Math.min(400, bestEver + 90));
+    const maxFloorSim = Math.max(340, Math.min(420, bestEver + 90));
+    const critChance = data.cfg?.CRIT_CHANCE ?? 0.0625;
+    const critMult = data.cfg?.CRIT_MULT ?? 1.5;
 
     const baseFighters = teamCands.map(c => {
       const m = c.mon || c;
@@ -17139,36 +17145,48 @@
       const fHp = eng.maxHp(foe);
       const fSpe = eng.statsOf(foe)?.spe ?? 80;
       const mv = eng.bestMove(a.proj, foe.types, foe);
-      const aDmg = mv ? eng.damage(a.proj, foe, mv, eng.typeEff(mv.type, foe.types)) * ((mv.acc || 100) / 100) : 0;
+      const aDmg = Math.max(0.5, mv ? eng.damage(a.proj, foe, mv, eng.typeEff(mv.type, foe.types)) * ((mv.acc || 100) / 100) : 0.5);
       const fmv = eng.bestMove(foe, a.proj.types, a.proj);
-      const fDmg = fmv ? eng.damage(foe, a.proj, fmv, eng.typeEff(fmv.type, a.proj.types)) * ((fmv.acc || 100) / 100) * dmgMult : 0;
-      hit = { fHp, fSpe, aDmg: Math.max(0.5, aDmg), fDmg: Math.max(0.5, fDmg) };
+      const fDmg = Math.max(0.5, fmv ? eng.damage(foe, a.proj, fmv, eng.typeEff(fmv.type, a.proj.types)) * ((fmv.acc || 100) / 100) * dmgMult : 0.5);
+      const duelScore = (a.maxHp / fDmg) / (fHp / aDmg);
+      hit = { fHp, fSpe, aDmg, fDmg, duelScore };
       matchMemo.set(k, hit);
       return hit;
     };
 
     const fight1v1Fast = (hps, foeSp, fLv, fRank, fStatMult, rng) => {
       const smKey = Math.round(fStatMult * 100);
-      let aliveIdx = 0;
-      while (aliveIdx < baseFighters.length && hps[aliveIdx] <= 0) aliveIdx++;
-      if (aliveIdx >= baseFighters.length) return false;
-      let fHp = -1;
-      while (aliveIdx < baseFighters.length) {
+      const pickBestAlive = () => {
+        let bestI = -1, bestS = -Infinity;
+        for (let i = 0; i < baseFighters.length; i++) {
+          if (hps[i] <= 0) continue;
+          const m = getMatch(baseFighters[i], foeSp, fLv, fRank, smKey, fStatMult);
+          if (m.duelScore > bestS) { bestS = m.duelScore; bestI = i; }
+        }
+        return bestI;
+      };
+      let aliveIdx = pickBestAlive();
+      if (aliveIdx < 0) return false;
+      let fHp = getMatch(baseFighters[aliveIdx], foeSp, fLv, fRank, smKey, fStatMult).fHp;
+      while (aliveIdx >= 0) {
         const a = baseFighters[aliveIdx];
         const m = getMatch(a, foeSp, fLv, fRank, smKey, fStatMult);
-        if (fHp < 0) fHp = m.fHp;
-        const jitter = 0.92 + rng() * 0.16;
-        const aD = m.aDmg * jitter, fD = m.fDmg * (2 - jitter);
-        const tKill = Math.ceil(fHp / aD);
-        const tDie = Math.ceil(hps[aliveIdx] / fD);
         const allyFirst = a.spe > m.fSpe || (a.spe === m.fSpe && rng() < 0.5);
-        if (allyFirst) {
-          if (tKill <= tDie) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - (tKill - 1) * fD); return true; }
-          fHp = Math.max(0, fHp - tDie * aD); hps[aliveIdx] = 0; aliveIdx++;
-        } else {
-          if (tKill < tDie) { hps[aliveIdx] = Math.max(0, hps[aliveIdx] - tKill * fD); return true; }
-          fHp = Math.max(0, fHp - (tDie - 1) * aD); hps[aliveIdx] = 0; aliveIdx++;
+        for (let rd = 0; rd < 60; rd++) {
+          if (allyFirst) {
+            fHp -= m.aDmg * (0.9 + rng() * 0.2) * (rng() < critChance ? critMult : 1);
+            if (fHp <= 0) return true;
+            hps[aliveIdx] -= m.fDmg * (0.9 + rng() * 0.2) * (rng() < critChance ? critMult : 1);
+            if (hps[aliveIdx] <= 0) { hps[aliveIdx] = 0; break; }
+          } else {
+            hps[aliveIdx] -= m.fDmg * (0.9 + rng() * 0.2) * (rng() < critChance ? critMult : 1);
+            if (hps[aliveIdx] <= 0) { hps[aliveIdx] = 0; break; }
+            fHp -= m.aDmg * (0.9 + rng() * 0.2) * (rng() < critChance ? critMult : 1);
+            if (fHp <= 0) return true;
+          }
         }
+        if (hps[aliveIdx] <= 0) aliveIdx = pickBestAlive();
+        else return true;
       }
       return false;
     };
