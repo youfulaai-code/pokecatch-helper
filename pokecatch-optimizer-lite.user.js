@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.57
-// @description  精简稳定全能版 v57（适配游戏 v0.6.422）：① 新增手机端「📱 今日一屏」4卡片驾驶舱，全界面大白话减黑话；② 地下通道配队窗实时读取官方「约第N层」并叠加本地 K 值晶洞落点判定（稳拿✅/擦边⚠️/够不到）；③ 培育屋蓝靛果格直接贴「喂1颗必闪 / 免果已闪 / 非闪别喂」防浪费标签，并智能提示高稀有度闪亲换槽；④ 闪球雷达联动每日团战 150 次保底（安全荒漠 vs 短间隔撤出）+ 一键直达目标闪神✦；⑤ 新增盒内立即可升阶 / 吃神奇糖收尾 / 满级占位实时闹钟。
+// @version      1.20.9-lite.59
+// @description  精简稳定全能版 v59（适配游戏 v0.6.422）：① 新增交换页「🔄 异色交换优先助手」（自动从 T0~T2 梯度榜反推未闪终阶对应的可交换初阶、联动 game tradeWish 心愿置顶、实时显示常见/少见/稀有剩余配额、内置撮合热度 R 速算器，并在今日一屏仅占 1 个小芯片）；② 「📱 今日一屏」补齐活体执行板最后两块拼图：闪球卡内置可折叠「未来 8 发闪球滚动路线」（自动标短间隔/大荒漠/周二超梦）+ 自动消失的阶段里程碑芯片（糖果工厂冲 90 层 / 未通精英联盟 / 周一周二传说Mega）；③ 完整包含 v58 分赛道梯度排位（默认仅推 T0~T1 闪光✦）、红蓝方块/洗口味推荐与大后期界面自动瘦身。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.57';
+  const SCRIPT_VER = '1.20.9-lite.59';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -1045,6 +1045,8 @@
     }
     const saltM = /\[(\d+,\d+,\d+,\d+)\];\s*function\s+[\w$]+\([\w$]+\)\{\s*let\s+[\w$]+=1779033703/.exec(src);
     const fixedRollSalt = saltM ? saltM[1].split(',').map(Number) : [24348, 41597, 15337, 49222];
+    const wsM = /WORLD_SHINY\s*=\s*"([^"]+)"/.exec(src);
+    const worldShiny = wsM ? wsM[1] : '';
     log('info', 'bundle: parsed', {
       url: url.split('/').pop(), dex: dex.length, moves: Object.keys(moves).length,
       chapters: chapters.length, regions: regions.length, ms: Date.now() - t0,
@@ -1053,6 +1055,7 @@
     return {
       version: url,
       fixedRollSalt,
+      worldShiny,
       species,
       moves,
       chart,
@@ -1115,6 +1118,12 @@
         TRADE_FEE: cfg.ONLINE_TRADE?.FEE || [30000, 120000, 450000],
         TRADE_SHINY_FEE: cfg.ONLINE_TRADE?.SHINY_FEE ?? 5,
         ONLINE_TRADE_QUEST: cfg.ONLINE_TRADE?.QUEST || [],
+        WORLD_TRADE: cfg.WORLD_TRADE ? {
+          SHINY_DEMAND: cfg.WORLD_TRADE.SHINY_DEMAND || [.45, .8, 2.5],
+          SHINY_LAST: cfg.WORLD_TRADE.SHINY_LAST ?? 3,
+          SHINY_LAST_HALF: cfg.WORLD_TRADE.SHINY_LAST_HALF ?? 18,
+          WISH_MAX: cfg.WORLD_TRADE.WISH_MAX ?? 5
+        } : null,
         TRADE_HOURS: cfg.ONLINE_TRADE?.HOURS ?? 6,
         TRADE_POST_CD: cfg.ONLINE_TRADE?.POST_COOLDOWN_MS ?? 6e5,
         TRADE_NO_SHINY: cfg.ONLINE_TRADE?.NO_SHINY || [],
@@ -8775,6 +8784,14 @@
     tbBossBrakeHitN: 0,
     tbBossBrakeLastTryAt: 0,
     tbBossSniperTarget: (() => { try { return localStorage.getItem('pcopt-boss-target') || ''; } catch { return ''; } })(),
+    // v58：全游戏分赛道梯度排位过滤与单只忽略（同时作用于盒内提醒与完整梯度榜）
+    tbTierFilter: (() => { try { const v = localStorage.getItem('pcopt-tier-filter'); return ['T0', 'T01', 'T012', 'all'].includes(v) ? v : 'T01'; } catch { return 'T01'; } })(),
+    tbTierScope: (() => { try { const v = localStorage.getItem('pcopt-tier-scope'); return v === 'want' ? 'want' : 'owned'; } catch { return 'owned'; } })(),
+    tbTierTrack: (() => { try { const v = localStorage.getItem('pcopt-tier-track'); return ['all', '4', '3', '2', '1'].includes(v) ? v : 'all'; } catch { return 'all'; } })(),
+    tbTierDim: (() => { try { const v = localStorage.getItem('pcopt-tier-dim'); return ['all', 'rank', 'block'].includes(v) ? v : 'all'; } catch { return 'all'; } })(),
+    tbTierLegShinyOnly: (() => { try { const v = localStorage.getItem('pcopt-tier-leg-sh'); return v == null ? true : v === '1'; } catch { return true; } })(),
+    tbTierIgnored: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-tier-ignored') || '[]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : []; } catch { return []; } })(),
+    tbTierBoardOpen: (() => { try { return localStorage.getItem('pcopt-tier-board-open') === '1'; } catch { return false; } })(),
     tbTrainQueue: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-train-queue') || '[]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : []; } catch { return []; } })(),
     tbAutoTrainSwap: (() => { try { return localStorage.getItem('pcopt-auto-train-swap') === '1'; } catch { return false; } })(),
     tbLastTrainSwapAt: 0,
@@ -11439,9 +11456,15 @@
   function mountChapter() {
     const host = document.querySelector('#screen-team');
     if (!host || !state.data) return;
+    const save = readSave();
+    // v58 大后期瘦身：已通关至卡洛斯联盟后(Ch101)且不在联盟/神兽战中时，自动隐藏推主线章节优化器（保留模板 1-5 切队与清空按钮）
+    const isEndgameIdle = (save?.adv?.unlocked ?? 0) >= 101 && !save?.adv?.league && !save?.adv?.zone;
+    if (isEndgameIdle) {
+      host.querySelector?.('[data-pcopt="chapter"]')?.remove?.();
+      return;
+    }
     const cap = state.events?.cap ?? state.data.cfg?.MAX_LEVEL ?? 100;
     const sim = state.sim;
-    const save = readSave();
     const activeSet = save?.teamSets?.on ?? 0;
     const lvList = sim && Array.isArray(sim.levels) && sim.levels.length ? sim.levels : null;
     const lvLo = lvList ? Math.min(...lvList) : null, lvHi = lvList ? Math.max(...lvList) : null;
@@ -12796,6 +12819,99 @@
       };
     }
   }
+  // v59：交换页顶部「🔄 异色交换优先助手」（自动映射未闪 T0~T2 可交换初阶 + 联动 tradeWish + 撮合热度 R 速算）
+  function mountTradeScreen() {
+    const scr = document.querySelector('#screen-trade');
+    if (!scr || !state.data) return;
+    const save = readSave();
+    if (!save) return;
+    const plan = tbShinyTradePlan(save, state.data, Date.now());
+    const poolMeta = [
+      { idx: 0, lbl: '常见', col: '#94a3b8' },
+      { idx: 1, lbl: '少见', col: '#38bdf8' },
+      { idx: 2, lbl: '稀有', col: '#facc15' }
+    ];
+    const rowsHtml = poolMeta.map(pm => {
+      const rem = plan.quota.left[pm.idx];
+      const cap = plan.quota.cap[pm.idx];
+      const items = plan.pools[pm.idx].slice(0, 6);
+      const ammo = plan.ammoByPool[pm.idx][0]?.name;
+      const chipList = items.length
+        ? items.map(it => {
+            const bdr = it.isWish ? '#facc15' : 'var(--line)';
+            const col = it.isWish ? '#fde047' : 'inherit';
+            return `<span style="display:inline-flex;align-items:center;gap:2px;padding:1px 5px;border:1px solid ${bdr};border-radius:4px;font-size:11px;color:${col}">`
+              + `${it.isWish ? '★' : ''}<b>${esc(it.tradeName)}</b>${it.note ? `<span class="pcopt-mut" style="font-size:10px">(${esc(it.note)})</span>` : ''}`
+              + `<button type="button" data-tr-ign="id:${it.targetId}" title="忽略此目标" style="border:0;background:none;color:#94a3b8;cursor:pointer;padding:0 1px;font-size:10px">×</button></span>`;
+          }).join('')
+        : '<span class="pcopt-mut" style="font-size:11px">暂无高梯度缺闪</span>';
+      return `<div style="display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap;font-size:11.5px;line-height:1.45">
+        <span style="flex:0 0 auto;min-width:68px;color:${pm.col};font-weight:700">${pm.lbl} ${rem}/${cap}</span>
+        <span style="flex:1;min-width:0;display:flex;gap:4px;flex-wrap:wrap;align-items:center">${chipList}${ammo ? `<span class="pcopt-mut" style="font-size:10px">用:${esc(ammo)}✦</span>` : ''}</span>
+      </div>`;
+    }).join('');
+    // 轻量级撮合热度 R 速算器（默认折叠，点开查单笔 0~3 格成功率）
+    const giveChoices = [...new Map((save.mons || []).filter(m => m && !m.lent && m.shiny && state.data.species[m.id]).map(m => [m.id, { id: m.id, name: displayName(m.id), lv: m.level || 5 }])).values()].slice(0, 40);
+    const wantChoices = [...plan.pools[0].slice(0, 5), ...plan.pools[1].slice(0, 5), ...plan.pools[2].slice(0, 5)];
+    const giveOpts = giveChoices.map(g => `<option value="${g.id}" data-lv="${g.lv}">${esc(g.name)}✦(Lv.${g.lv})</option>`).join('');
+    const wantOpts = wantChoices.map(w => `<option value="${w.tradeId}">${esc(w.tradeName)}✦</option>`).join('');
+    const calcHtml = (giveChoices.length && wantChoices.length)
+      ? `<details style="margin-top:4px;font-size:11px"><summary style="cursor:pointer;opacity:.85">📐 查撮合热度 R（防挂死）</summary>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-top:4px">
+            <select data-tr-give style="font-size:11px;max-width:130px">${giveOpts}</select>
+            <span>→</span>
+            <select data-tr-want style="font-size:11px;max-width:130px">${wantOpts}</select>
+            <b data-tr-res style="color:#fde047"></b>
+          </div>
+          <div class="pcopt-mut" style="font-size:10px;margin-top:2px">按官方热度表近似估算（实际还受个体值与当期地区加成影响） · 换到初阶务必先进化再升阶</div>
+        </details>`
+      : '';
+    const html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+        <b style="font-size:12.5px">🔄 异色交换优先助手</b>
+        <span class="pcopt-mut" style="font-size:11px">今日剩 <b>${plan.quota.left.join(' / ')}</b> · 心愿置顶 · 已闪自动剔除</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:3px">${rowsHtml}</div>
+      ${calcHtml}`;
+    const sig = JSON.stringify([plan.quota.left.join(','), (state.tbTierIgnored || []).join(','),
+      plan.pools.map(p => p.slice(0, 6).map(x => x.tradeId + (x.isWish ? '*' : '')).join(',')).join('|'),
+      plan.ammoByPool.map(a => a[0]?.id || 0).join(','), giveChoices.length]);
+    let el = scr.querySelector('[data-pcopt="trade-radar"]');
+    if (!el) {
+      el = document.createElement('div');
+      el.dataset.pcopt = 'trade-radar';
+      el.className = 'pcopt-tb-card';
+      el.style.cssText = 'margin:0 0 8px 0;padding:7px 10px';
+      const anchor = scr.querySelector('#trade-root');
+      if (anchor?.parentElement) anchor.parentElement.insertBefore(el, anchor);
+      else scr.prepend(el);
+    }
+    if (el.dataset.sig !== sig) {
+      el.dataset.sig = sig;
+      el.innerHTML = html;
+      el.querySelectorAll('[data-tr-ign]').forEach(b => b.onclick = () => {
+        const k = b.dataset.trIgn;
+        if (!k) return;
+        const list = Array.isArray(state.tbTierIgnored) ? state.tbTierIgnored.slice() : [];
+        if (!list.includes(k)) list.push(k);
+        state.tbTierIgnored = list;
+        try { localStorage.setItem('pcopt-tier-ignored', JSON.stringify(list)); } catch {}
+        refreshUi();
+      });
+      const selG = el.querySelector('[data-tr-give]');
+      const selW = el.querySelector('[data-tr-want]');
+      const outR = el.querySelector('[data-tr-res]');
+      const updRatio = () => {
+        if (!selG || !selW || !outR) return;
+        const gid = +selG.value, wid = +selW.value;
+        const gLv = +(selG.selectedOptions?.[0]?.dataset?.lv || 100);
+        const rr = tbShinyTradeRatio(state.data, gid, wid, gLv, 5, Date.now());
+        outR.textContent = `R=${rr.ratio.toFixed(2)}（${rr.label}）`;
+        outR.style.color = rr.bars >= 3 ? '#4ade80' : (rr.bars === 2 ? '#fde047' : (rr.bars === 1 ? '#fbbf24' : '#fb7185'));
+      };
+      if (selG && selW) { selG.onchange = updRatio; selW.onchange = updRatio; updRatio(); }
+    }
+  }
   function reassertLayTag() {
     const n = layRow?.isConnected ? layRow.querySelector('.n') : null;
     if (!n) { layRow = null; return; }             // row gone (or rewritten out of shape): the next pass re-finds it
@@ -12959,6 +13075,7 @@
         const advActive = !!document.querySelector('#screen-adventure.active');
         const penActive = !!document.querySelector('#screen-pension.active');
         const ugActive = !!document.querySelector('#screen-underground.active');
+        const tradeActive = !!document.querySelector('#screen-trade.active');
         const teamActive = !!document.querySelector('#screen-team.active');
         const hasDexCard = !!document.querySelector('.dexcard-modal');
         const hasPicker = !!pickHead();
@@ -12978,6 +13095,7 @@
         }
         if (penActive) safeMount('daycare', mountDaycare);
         if (ugActive) safeMount('under-screen', mountUndergroundScreen);
+        if (tradeActive) safeMount('trade-screen', mountTradeScreen);
         if (teamActive) {
           safeMount('freeall', mountFreeAll);
           safeMount('chapter', mountChapter);
@@ -13017,7 +13135,7 @@
         for (let waited = 0; !url && waited < 30000; waited += 250) { await sleep(250); url = bundleUrl(); }
       }
       if (!url) { state.errors = ['游戏 bundle 尚未加载']; log('warn', 'data: the game bundle is not on the page yet'); return; }
-      const cacheKey = 'bundle:v53';
+      const cacheKey = 'bundle:v54';
       const cached = store.get(cacheKey, null);
       let data = null;
       if (cached && cached.url === url) {
@@ -15537,6 +15655,8 @@
       !!save.adv?.gifts?.['egg:490:shiny'], (save.team || []).join(','),
       Object.values(save.under?.gems || {}).reduce((a, n) => a + (+n || 0), 0),
       +(save.items?.['rare-candy'] || 0),
+      +(save.items?.['taste-spicy'] || 0), +(save.items?.['taste-dry'] || 0), +(save.items?.['mystery-candy'] || 0),
+      state.tbTierFilter, state.tbTierLegShinyOnly ? 1 : 0, (state.tbTierIgnored || []).join(','),
       (save.mons || []).filter(m => (m.level || 0) >= 100).length,
       Math.floor(now / 15000),
     ].join('|');
@@ -17382,31 +17502,181 @@
     }
   }
 
-  // v57 升级 5：盒内「立即可升阶 / 吃神奇糖收尾 / 满级占位」实时闹钟（100% 对齐游戏 Underground.rankKeys 与 Mega 跳档，绝不误推未进化宠升阶）
-  function tbBoxActionAlarms(save, data = state.data) {
-    if (!save || !data?.species) return [];
+  // ==================== v58：全游戏分宝石赛道梯度排位（至尊/传说/稀有/少见）+ 能量方块推荐 + 严格分级提醒 ====================
+  const TB_TIER_TRACK_ZH = { 4: '至尊', 3: '传说', 2: '稀有', 1: '少见' };
+  const TB_TIER_ORDER = { T0: 0, T1: 1, T2: 2, T3: 3, avoid: 9 };
+  const TB_TIER_OVERRIDES = {
+    // 明确避坑（绝不进入 T0~T2 自动推荐）
+    289: { tier: 'avoid', note: '高种低效，矿队留守停投' },
+    681: { tier: 'avoid', note: '盾形态禁喂稀有石' },
+    68101: { tier: 'avoid', note: '盾形态禁喂稀有石' },
+    555: { tier: 'avoid', note: '改养蓝色达摩模式(特攻真神)' },
+    // 机制与实战核心保底梯队
+    385: { minTier: 'T0', note: '每日R5心愿发动机(先拉R5 Lv.5)' },
+    589: { minTier: 'T0', note: '虫钢低速高防真神' },
+    55501: { minTier: 'T0', note: '蓝色达摩特攻真神' },
+    464: { minTier: 'T1', note: '岩石少见头牌' },
+    462: { minTier: 'T1', note: '电少见特攻核心' },
+    365: { minTier: 'T1', note: '冰水高耐久核心' },
+    70941: { minTier: 'T1', note: '幽灵/毒特攻核心' },
+    74481: { minTier: 'T1', note: '格斗/钢Mega核心' },
+    72121: { minTier: 'T1', note: '虫/钢繁茂2队核心' },
+    72081: { minTier: 'T1', note: '高物防钢地Mega核心' },
+    143: { minTier: 'T1', note: '一般稀有高耐久核心' }
+  };
+  const TB_TIER_CUTS = {
+    4: { T0: 5, T1: 99, T2: 99 },
+    3: { T0: 10, T1: 22, T2: 38 },
+    2: { T0: 10, T1: 24, T2: 48 },
+    1: { T0: 10, T1: 24, T2: 48 }
+  };
+  const tbTierMatchesFilter = (tier, flt = state.tbTierFilter || 'T01') => {
+    if (flt === 'T0') return tier === 'T0';
+    if (flt === 'T01') return tier === 'T0' || tier === 'T1';
+    if (flt === 'T012') return tier === 'T0' || tier === 'T1' || tier === 'T2';
+    return tier !== 'avoid';
+  };
+  const tbTierCatalogCache = new WeakMap();
+  function tbBuildTierCatalog(data = state.data) {
+    if (!data?.species) return { byId: new Map(), tracks: { 4: [], 3: [], 2: [], 1: [] }, all: [] };
+    const hit = tbTierCatalogCache.get(data);
+    if (hit && hit.eng === state.engine) return hit.cat;
+    const eng = state.engine;
+    const evos = data.evo || {};
+    const megaKeyById = new Map();
+    for (const g of data.megaGems || []) {
+      if (g?.mega && g?.key && !megaKeyById.has(+g.mega)) megaKeyById.set(+g.mega, g.key);
+    }
+    const tracks = { 4: [], 3: [], 2: [], 1: [] };
+    const byId = new Map();
+    const seenArc = new Set();
+    for (const sp of Object.values(data.species)) {
+      if (!sp || !sp.id || sp.id === DITTO_ID || sp.baby) continue;
+      // 跳过还可继续进化的非终阶形态（避免提醒锁进化）
+      if ((evos[sp.id] || []).some(e => e?.to && data.species[e.to])) continue;
+      // 阿尔宙斯 17 块石板形态合并为 #493，坚盾剑怪只保留 #681 避坑条目
+      if (sp.id >= 49301 && sp.id <= 49318) continue;
+      if (sp.id === 493) { if (seenArc.has(493)) continue; seenArc.add(493); }
+      if (sp.id === 68101) continue;
+      const t = tradeTier(data, sp.id);
+      const track = t === 5 ? 4 : Math.max(0, Math.min(3, t));
+      if (track < 1 || track > 4) continue;
+      let score = 0, mainCat = 'phys';
+      if (eng) {
+        const proj = { id: sp.id, level: 100, shiny: true, owned: true, types: sp.types };
+        const st = eng.statsOf(proj);
+        const mvs = (eng.compiledMoves(proj).dmg || []);
+        let bestP = 0;
+        for (const mv of mvs) {
+          const atk = mv.phys ? st.atk : st.spa;
+          const effP = mv.power * mv.stab * mv.accFrac * atk;
+          if (effP > bestP) { bestP = effP; mainCat = mv.phys ? 'phys' : 'spec'; }
+        }
+        const offAtk = mainCat === 'phys' ? st.atk : st.spa;
+        if (!mvs.length && st.spa > st.atk) mainCat = 'spec';
+        const hp = eng.maxHp(proj);
+        const minD = Math.min(st.def, st.spd), maxD = Math.max(1, Math.max(st.def, st.spd));
+        const bulk = Math.sqrt(Math.max(1, hp * (st.def + st.spd) / 2)) * (0.85 + 0.15 * minD / maxD);
+        const speFactor = 1 + Math.min(0.08, Math.max(0, st.spe - 60) / 1500);
+        const mvMult = offAtk > 0 ? Math.min(1.38, Math.max(0.75, bestP / Math.max(1, offAtk * 105))) : 0.75;
+        score = Math.sqrt(Math.max(1, bestP * 0.9)) * Math.pow(bulk, 1.0) * speFactor * (0.9 + 0.1 * mvMult);
+      } else {
+        const s = sp.stats || {};
+        mainCat = (s.spa || 0) > (s.atk || 0) ? 'spec' : 'phys';
+        const off = Math.max(s.atk || 60, s.spa || 60);
+        const bulk = Math.sqrt(Math.max(1, (s.hp || 70) * ((s.def || 70) + (s.spd || 70)) / 2));
+        score = off * bulk;
+      }
+      const isMega = !!sp.mega;
+      const baseId = isMega ? (data.forms?.[sp.id]?.base ?? sp.base ?? sp.id) : sp.id;
+      const blockStat = mainCat === 'spec' ? 'spa' : 'atk';
+      const entry = {
+        id: sp.id, name: displayName(sp.id), track, trackName: TB_TIER_TRACK_ZH[track],
+        rankInTrack: 0, tier: 'T3', score: Math.round(score),
+        mainCat, blockStat,
+        blockKey: blockStat === 'spa' ? 'taste-dry' : 'taste-spicy',
+        blockName: blockStat === 'spa' ? '蓝方块' : '红方块',
+        blockEmoji: blockStat === 'spa' ? '🔵' : '🔴',
+        isMega, isLegend: legendSp(sp) || sp.id === 493,
+        baseId, stoneKey: isMega ? (megaKeyById.get(sp.id) || null) : null,
+        types: sp.types || [], note: ''
+      };
+      tracks[track].push(entry);
+      byId.set(sp.id, entry);
+    }
+    const all = [];
+    for (const tr of [4, 3, 2, 1]) {
+      const list = tracks[tr];
+      list.sort((a, b) => b.score - a.score || a.id - b.id);
+      const cuts = TB_TIER_CUTS[tr] || { T0: 10, T1: 24, T2: 48 };
+      let idx = 0;
+      for (const e of list) {
+        const ov = TB_TIER_OVERRIDES[e.id];
+        if (ov?.tier === 'avoid') {
+          e.tier = 'avoid';
+          e.note = ov.note || '建议停投';
+          continue;
+        }
+        idx++;
+        e.tier = idx <= cuts.T0 ? 'T0' : (idx <= cuts.T1 ? 'T1' : (idx <= cuts.T2 ? 'T2' : 'T3'));
+        if (ov?.minTier && TB_TIER_ORDER[ov.minTier] < TB_TIER_ORDER[e.tier]) e.tier = ov.minTier;
+        if (ov?.note) e.note = ov.note;
+      }
+      list.sort((a, b) => (TB_TIER_ORDER[a.tier] - TB_TIER_ORDER[b.tier]) || (b.score - a.score) || (a.id - b.id));
+      let rk = 1;
+      for (const e of list) e.rankInTrack = e.tier === 'avoid' ? 0 : rk++;
+      all.push(...list);
+    }
+    const cat = { byId, tracks, all };
+    if (eng) tbTierCatalogCache.set(data, { eng, cat });
+    return cat;
+  }
+
+  function tbBlockPlanOf(mon, entry, save, data = state.data) {
+    if (!entry) return null;
+    const cfgT = data?.cfg?.TASTES || {};
+    const maxLv = +(cfgT.MAX ?? 25) || 25;
+    const stat = entry.blockStat || (entry.mainCat === 'spec' ? 'spa' : 'atk');
+    const itemKey = stat === 'spa' ? 'taste-dry' : 'taste-spicy';
+    const colorName = stat === 'spa' ? '蓝方块' : '红方块';
+    const emoji = stat === 'spa' ? '🔵' : '🔴';
+    const stock = Math.max(0, Math.floor(+(save?.items?.[itemKey] || 0)));
+    const mysteryStock = Math.max(0, Math.floor(+(save?.items?.['mystery-candy'] || 0)));
+    const t = mon?.taste;
+    const noTaste = !t || !t.h;
+    const curLv = noTaste ? 0 : Math.round(+(t.up?.[stat] || 0) * 10) / 10;
+    const isFull = !noTaste && curLv >= maxLv - 0.1;
+    const needsWash = !noTaste && t.h === stat;
+    const need = isFull ? 0 : Math.max(0, Math.ceil(maxLv - curLv));
+    const wrongMax = !noTaste && !isFull && Object.entries(t.up || {}).some(([k, v]) => k !== stat && +v >= maxLv - 0.5);
+    return { stat, itemKey, colorName, emoji, curLv, maxLv, need, stock, mysteryStock, noTaste, isFull, needsWash, wrongMax };
+  }
+
+  function tbBuildTierBoard(save, data = state.data, opts = {}) {
+    if (!save || !data?.species) return { owned: [], want: [], allOwnedCount: 0, allWantCount: 0, ignoredCount: 0 };
+    const cat = tbBuildTierCatalog(data);
+    const flt = opts.filter || state.tbTierFilter || 'T01';
+    const trackFlt = String(opts.track ?? state.tbTierTrack ?? 'all');
+    const dim = opts.dim || state.tbTierDim || 'all';
+    const onlyShiny = opts.legShinyOnly !== undefined ? !!opts.legShinyOnly : (state.tbTierLegShinyOnly !== false);
+    const ignSet = new Set(Array.isArray(opts.ignored) ? opts.ignored : (state.tbTierIgnored || []));
     const cap = data.cfg?.MAX_LEVEL ?? 100;
     const rankMax = data.cfg?.UNDERGROUND?.RANK_MAX ?? 5;
     const gems = save.under?.gems || {};
     const rareStock = Math.max(0, Math.floor(+(save.items?.['rare-candy'] || 0)));
-    const inTeam = new Set((save.team || []).map(String));
     const away = awayUids(save);
-    const byUid = new Map((save.mons || []).map(m => [String(m.uid), m]));
-    const gemTierOf = id => {
-      const t = tradeTier(data, id);
-      return t === 5 ? 4 : Math.max(0, Math.min(3, t));
-    };
-    const gemHaveFor = id => {
-      const sp = data.species[id];
+    const gemHaveFor = entry => {
+      const sp = data.species[entry.id];
       if (!sp?.types?.length) return 0;
-      const gt = gemTierOf(id);
-      const keys = [...new Set(sp.types.map(tp => tp + ':' + gt))];
+      const keys = [...new Set(sp.types.map(tp => tp + ':' + entry.track))];
       return keys.reduce((a, k) => a + (+gems[k] || 0), 0);
     };
-    const stillEvolves = id => (data.evo?.[id] || []).some(e => e?.to && data.species[e.to]);
-    const readyMegaOf = mon => {
+    const passTrack = e => trackFlt === 'all' || String(e.track) === trackFlt;
+    const passTier = e => tbTierMatchesFilter(e.tier, flt);
+    const megaReadyOf = mon => {
       const inv = save.mega?.[mon.shiny ? 's' : 'g'] || {};
       const ownedMegas = new Set((save.mons || []).filter(m => data.species[m.id]?.mega && !!m.shiny === !!mon.shiny).map(m => +m.id));
+      const out = [];
       for (const g of data.megaGems || []) {
         const sp = data.species[g.mega];
         if (!sp || !sp.mega || ownedMegas.has(+g.mega)) continue;
@@ -17414,14 +17684,150 @@
         if (+base !== +mon.id) continue;
         const rec = inv[g.key];
         const ready = Array.isArray(rec) ? (+rec[0] || 0) : (+rec || 0);
-        if (ready > 0) return { megaId: +g.mega, stoneKey: g.key };
+        if (ready > 0) out.push({ megaId: +g.mega, stoneKey: g.key });
       }
-      return null;
+      return out;
     };
-    const alarms = [];
-    const seenUid = new Set();
+    const hasStoneFor = (entry, wantShiny) => {
+      if (!entry.isMega || !entry.stoneKey) return true;
+      const inv = save.mega?.[wantShiny ? 's' : 'g'] || {};
+      const rec = inv[entry.stoneKey];
+      return Array.isArray(rec) ? ((+rec[0] || 0) + (+rec[1] || 0) > 0) : ((+rec || 0) > 0);
+    };
+    // 汇总盒内已持有精灵（排除借宠与未选属性阿尔宙斯），按目标 entryId 取最优个体（闪>高阶>高等级）
+    const bestByEntry = new Map();
+    const preEvoOwned = new Map();
+    const evos = data.evo || {};
+    const recordPreEvo = (id, shiny) => {
+      const q = [id], seen = new Set([id]);
+      while (q.length) {
+        const cur = q.shift();
+        for (const e of evos[cur] || []) {
+          if (!e?.to || !data.species[e.to] || seen.has(+e.to)) continue;
+          seen.add(+e.to);
+          const prev = preEvoOwned.get(+e.to);
+          if (!prev || (shiny && !prev.shiny)) preEvoOwned.set(+e.to, { fromId: id, fromName: displayName(id), shiny });
+          q.push(+e.to);
+        }
+      }
+    };
+    const betterMon = (a, b) => {
+      if (!b) return true;
+      if (!!a.shiny !== !!b.shiny) return !!a.shiny;
+      if ((a.rank || 0) !== (b.rank || 0)) return (a.rank || 0) > (b.rank || 0);
+      return (a.level || 0) > (b.level || 0);
+    };
+    for (const m of save.mons || []) {
+      if (!m || m.lent || m.wbt) continue;
+      const sp = data.species[m.id];
+      if (!sp || m.id === DITTO_ID) continue;
+      const id = (m.id >= 49301 && m.id <= 49318) ? 493 : +m.id;
+      if ((evos[m.id] || []).some(e => e?.to && data.species[e.to])) {
+        recordPreEvo(+m.id, !!m.shiny);
+        continue;
+      }
+      // 开启「仅推闪光✦」时忽略盒内非闪普通/神兽个体（避免催给非闪喷火龙/班基拉斯/神兽投宝石和方块）
+      const ownEnt = cat.byId.get(id);
+      if (ownEnt && (!onlyShiny || m.shiny)) {
+        const cur = bestByEntry.get(id);
+        if (!cur || betterMon(m, cur.mon)) bestByEntry.set(id, { mon: m, entry: ownEnt, viaMega: null });
+      }
+      // 若手里有可用异色/普通超级石尚未 Mega，同步映射到对应 Mega 条目（取最高梯度），防漏推超耿鬼/超路卡等
+      for (const mr of megaReadyOf(m)) {
+        const mEnt = cat.byId.get(mr.megaId);
+        if (!mEnt) continue;
+        if (onlyShiny && !m.shiny) continue;
+        const curM = bestByEntry.get(mr.megaId);
+        if (!curM || betterMon(m, curM.mon)) bestByEntry.set(mr.megaId, { mon: m, entry: mEnt, viaMega: mr });
+      }
+    }
 
-    // 1. 冒险队满级白吃经验占位闹钟（仅在常见刷级章或托管运行中检查，且排除带队核心）
+    const coveredIds = new Set();
+    const owned = [];
+    for (const [eid, rec] of bestByEntry.entries()) {
+      const { mon, entry, viaMega } = rec;
+      coveredIds.add(eid);
+      if (ignSet.has('id:' + eid) || ignSet.has('uid:' + mon.uid)) continue;
+      if (!passTier(entry) || !passTrack(entry)) continue;
+      const rk = Math.max(0, Math.floor(+mon.rank || 0));
+      const lv = Math.max(1, Math.floor(+mon.level || 1));
+      const rankFull = rk >= rankMax && lv >= cap;
+      const block = tbBlockPlanOf(mon, entry, save, data);
+      const blockFull = !!block?.isFull;
+      if (rankFull && blockFull) continue;
+      if (dim === 'rank' && rankFull) continue;
+      if (dim === 'block' && blockFull) continue;
+      const need = rk < rankMax ? rk + 1 : 0;
+      const gemHave = need ? gemHaveFor(entry) : 0;
+      const gemReady = need > 0 && gemHave >= need;
+      const startLv = (need > 0 && typeof tbRareCandyStartLv === 'function') ? tbRareCandyStartLv(rk, save) : null;
+      const candyReady = !!(need > 0 && lv < cap && startLv != null && lv >= startLv && gemReady && rareStock >= (cap - lv));
+      const canRankNow = !!(need > 0 && lv >= cap && gemReady);
+      let actionPrio = 0;
+      if (canRankNow) actionPrio += 120;
+      if (candyReady) actionPrio += 110;
+      if (block?.needsWash && block.mysteryStock > 0) actionPrio += 85;
+      if (block?.noTaste && block.mysteryStock > 0) actionPrio += 60;
+      if (block && !block.isFull && !block.needsWash && !block.noTaste && block.stock >= 5) actionPrio += 70;
+      actionPrio += (entry.track * 5) + (4 - TB_TIER_ORDER[entry.tier]) * 22 + (mon.shiny ? 12 : 0) + rk * 4;
+      owned.push({
+        kind: 'owned', entry, mon, uid: String(mon.uid), inAway: away.has(String(mon.uid)),
+        viaMega, rank: rk, level: lv, rankFull, blockFull,
+        needGems: need, gemHave, gemReady, canRankNow, candyReady,
+        block, ignoreKey: 'id:' + eid, actionPrio
+      });
+    }
+    owned.sort((a, b) => (b.actionPrio - a.actionPrio) || (TB_TIER_ORDER[a.entry.tier] - TB_TIER_ORDER[b.entry.tier]) || (b.entry.score - a.entry.score));
+
+    // 生成「🎯 建议抓·换」列表（未持有目标或闪神未闪/缺超级石，不含已忽略与已覆盖）
+    const want = [];
+    for (const entry of cat.all) {
+      if (coveredIds.has(entry.id) || ignSet.has('id:' + entry.id)) continue;
+      if (!passTier(entry) || !passTrack(entry)) continue;
+      // 若基础形态已在 owned 中覆盖了 Mega 形态（如已有闪光巨金怪 R5，但没有超级巨金石），仍应留在 want 提醒刷超级石
+      const hasBaseSh = (save.mons || []).some(m => !m.lent && +m.id === entry.baseId && !!m.shiny);
+      const hasBaseAny = (save.mons || []).some(m => !m.lent && +m.id === entry.baseId);
+      const dexSh = !!save.dex?.[entry.id]?.shiny || !!save.dex?.[entry.baseId]?.shiny;
+      const dexAny = !!save.dex?.[entry.id] || !!save.dex?.[entry.baseId];
+      let acqTag = '';
+      if (entry.isMega) {
+        if (entry.isLegend && onlyShiny && !hasBaseSh) {
+          acqTag = hasBaseAny ? '等周二/活动抓异色✦' : '未捕异色传说Mega✦';
+        } else if (!hasStoneFor(entry, hasBaseSh || onlyShiny)) {
+          acqTag = hasBaseAny ? (onlyShiny && !hasBaseSh ? '缺闪光本体与异色石✦' : '缺超级石(已有本体)') : '缺本体与超级石';
+        } else if (onlyShiny && !hasBaseSh) {
+          acqTag = '已有异色石，待抓/换闪本体✦';
+        } else if (!hasBaseAny) {
+          acqTag = '已有超级石，待捕/换本体';
+        } else {
+          acqTag = '待Mega成型';
+        }
+      } else if (entry.isLegend) {
+        const cleared = tbEliteCleared(save, { kind: 'Z', id: entry.id });
+        if (entry.id === 493) acqTag = onlyShiny && !dexSh ? '周六世界首领抓闪✦' : '周六世界首领';
+        else if (onlyShiny) acqTag = cleared >= 5 ? '异色试炼未闪✦(可直冲)' : (dexAny ? '通精英Ⅴ后抓闪✦' : '未捕获神兽');
+        else acqTag = dexAny ? '已有(已满或忽略)' : '未捕获神兽';
+      } else {
+        const pre = preEvoOwned.get(entry.id);
+        if (pre && (!onlyShiny || pre.shiny)) acqTag = `可进化成型(已有${pre.fromName}${pre.shiny ? '✦' : ''})`;
+        else acqTag = entry.track >= 2 ? '待换/孵稀有闪✦' : '待换/孵闪光胚子';
+      }
+      want.push({
+        kind: 'want', entry, acqTag, ignoreKey: 'id:' + entry.id
+      });
+    }
+    want.sort((a, b) => (TB_TIER_ORDER[a.entry.tier] - TB_TIER_ORDER[b.entry.tier]) || (b.entry.track - a.entry.track) || (b.entry.score - a.entry.score));
+    return { owned, want, allOwnedCount: owned.length, allWantCount: want.length, ignoredCount: ignSet.size };
+  }
+
+  // v58 升级版盒内实时闹钟：严格受梯度筛选（默认仅 T0~T1）、神兽仅推闪光✦、单只忽略控制；覆盖 满级占位 / 吃神奇糖升阶 / 立即可升阶(含Mega) / 能量方块喂养与洗口味
+  function tbBoxActionAlarms(save, data = state.data) {
+    if (!save || !data?.species) return [];
+    const cap = data.cfg?.MAX_LEVEL ?? 100;
+    const byUid = new Map((save.mons || []).map(m => [String(m.uid), m]));
+    const alarms = [];
+
+    // 1. 冒险队满级白吃经验占位闹钟（不受梯度过滤影响，只要在刷级章占位就提醒）
     const adv = save.adv || {};
     const inNormalFarm = !adv.event && !adv.league && !adv.tower && !adv.zone && ([101, 83, 30, 9].includes(+adv.chapter) || state.tbFarmRunning);
     if (inNormalFarm && Array.isArray(save.team) && save.team.length >= 2) {
@@ -17431,65 +17837,272 @@
         const extra = maxTeamMons.slice(maxCarry);
         const names = extra.slice(0, 2).map(m => displayName(m.id) + (m.shiny ? '✦' : '')).join('、') + (extra.length > 2 ? '等' : '');
         alarms.push({
-          id: 'alarm-team-max', kind: 'swap', prio: 180, tone: 'hot', screen: 'team',
+          id: 'alarm-team-max', kind: 'swap', prio: 240, tone: 'hot', screen: 'team',
           text: `⚠️ 冒险队有 ${extra.length} 只满级宠占位白吃经验（${names}），建议换未满级老板上场`
         });
       }
     }
 
-    // 2. 盒内高优宠：已达神奇糖起吃线且宝石已够升阶 / 已满 Lv.100 且宝石已够升阶（或可先 Mega 升阶）
+    // 2. 从分赛道梯度板提取「盒内已有且达标未满」的可操作提醒（升阶 / 吃神奇糖收尾 / 方块洗口味或喂满）
+    const board = tbBuildTierBoard(save, data, {
+      filter: state.tbTierFilter || 'T01',
+      track: 'all',
+      dim: 'all',
+      legShinyOnly: state.tbTierLegShinyOnly !== false,
+      ignored: state.tbTierIgnored || []
+    });
     const candAlarms = [];
-    for (const m of save.mons || []) {
-      if (!m || m.lent || m.wbt) continue;
-      const uid = String(m.uid);
-      if (seenUid.has(uid) || away.has(uid)) continue;
-      const sp = data.species[m.id];
-      if (!sp || m.id === DITTO_ID) continue;
-      const rk = Math.max(0, Math.floor(+m.rank || 0));
-      if (rk >= rankMax) continue;
-      const lv = Math.max(1, Math.floor(+m.level || 1));
-      const isTeam = inTeam.has(uid);
-      const isPrio = isTeam || m.shiny || legendSp(sp) || rk >= 1;
-      if (!isPrio || stillEvolves(m.id)) continue;
-      const need = rk + 1;
-      const have = gemHaveFor(m.id);
-      const megaReady = readyMegaOf(m);
-      const megaHave = megaReady ? gemHaveFor(megaReady.megaId) : 0;
-      const name = displayName(m.id) + (m.shiny ? '✦' : '');
-      if (lv >= cap) {
-        if (megaReady && megaHave >= need) {
-          seenUid.add(uid);
+    for (const r of board.owned) {
+      if (r.inAway) continue;
+      const e = r.entry;
+      const name = (r.viaMega ? displayName(r.mon.id) : e.name) + (r.mon.shiny ? '✦' : '');
+      const tag = `[${e.tier}·${e.trackName}]`;
+      const tierBonus = (4 - TB_TIER_ORDER[e.tier]) * 20 + e.track * 5;
+      if (r.canRankNow) {
+        const txt = r.viaMega
+          ? `💎 ${tag} ${name} R${r.rank} 已满级且有${displayItem(r.viaMega.stoneKey).replace(/进化石$/, '石')}：先 Mega→${e.name} 再升 R${r.rank + 1}（宝石 ${r.gemHave}/${r.needGems}）`
+          : `💎 ${tag} ${name} R${r.rank} 已满级，宝石够直接升 R${r.rank + 1}（需 ${r.needGems} / 现有 ${r.gemHave}）`;
+        candAlarms.push({
+          id: 'alarm-rk-' + r.uid, kind: 'rankup', ignoreKey: r.ignoreKey,
+          prio: 145 + tierBonus + r.rank * 10 + (r.mon.shiny ? 12 : 0),
+          tone: 'gold', screen: 'pc', text: txt
+        });
+      } else if (r.candyReady) {
+        const rareNeed = cap - r.level;
+        candAlarms.push({
+          id: 'alarm-candy-' + r.uid, kind: 'candy', ignoreKey: r.ignoreKey,
+          prio: 138 + tierBonus + r.rank * 10 + (r.mon.shiny ? 10 : 0),
+          tone: 'gold', screen: 'pc',
+          text: `🍬 ${tag} ${name} R${r.rank} Lv.${r.level} 喂 ${rareNeed} 颗神奇糖即可升 R${r.rank + 1}（宝石 ${r.gemHave}/${r.needGems}）`
+        });
+      } else if (r.block && !r.block.isFull) {
+        const b = r.block;
+        if (b.needsWash && b.mysteryStock > 0) {
           candAlarms.push({
-            id: 'alarm-mega-rk-' + uid, kind: 'rankup',
-            prio: 140 + (isTeam ? 35 : 0) + rk * 18 + (m.shiny ? 20 : 0),
-            tone: 'gold', screen: 'pc',
-            text: `💎 ${name} R${rk} 已满级且有${displayItem(megaReady.stoneKey).replace(/进化石$/, '石')}：可先 Mega 再直接升 R${rk + 1}（宝石 ${megaHave}/${need}）`
+            id: 'alarm-wash-' + r.uid, kind: 'block', ignoreKey: r.ignoreKey,
+            prio: 130 + tierBonus + (r.mon.shiny ? 10 : 0) + r.rank * 8,
+            tone: 'warn', screen: 'pc',
+            text: `🌈 ${tag} ${name} 主攻被讨厌(-20%)，先用神秘糖洗口味再喂${b.colorName}`
           });
-        } else if (have >= need && (m.shiny || rk >= 1 || isTeam)) {
-          seenUid.add(uid);
+        } else if (b.noTaste && b.mysteryStock > 0 && (r.mon.shiny || r.rank >= 2)) {
           candAlarms.push({
-            id: 'alarm-rk-' + uid, kind: 'rankup',
-            prio: 110 + (isTeam ? 35 : 0) + rk * 20 + (m.shiny ? 20 : 0) + (legendSp(sp) ? 15 : 0),
-            tone: rk >= 3 || isTeam ? 'gold' : 'warn', screen: 'pc',
-            text: `💎 ${name} R${rk} 已满级，宝石够直接升 R${rk + 1}（需 ${need} / 现有 ${have}）`
+            id: 'alarm-taste-' + r.uid, kind: 'block', ignoreKey: r.ignoreKey,
+            prio: 95 + tierBonus + r.rank * 6,
+            tone: 'mut', screen: 'pc',
+            text: `🌈 ${tag} ${name} 尚未解锁口味，喂1颗神秘糖后即可吃${b.colorName}(包 ${b.stock})`
           });
-        }
-      } else if (typeof tbRareCandyStartLv === 'function' && (isTeam || rk >= 2)) {
-        const startLv = tbRareCandyStartLv(rk, save);
-        const rareNeed = cap - lv;
-        if (startLv != null && lv >= startLv && rareStock >= rareNeed && have >= need) {
-          seenUid.add(uid);
+        } else if (!b.needsWash && !b.noTaste && b.stock >= 5 && (r.mon.shiny || r.rank >= 2 || e.tier === 'T0')) {
           candAlarms.push({
-            id: 'alarm-candy-' + uid, kind: 'candy',
-            prio: 130 + (isTeam ? 40 : 0) + rk * 18 + (m.shiny ? 15 : 0),
-            tone: 'gold', screen: 'pc',
-            text: `🍬 ${name} R${rk} Lv.${lv} 喂 ${rareNeed} 颗神奇糖即可升 R${rk + 1}（宝石已够 ${have}/${need}）`
+            id: 'alarm-blk-' + r.uid, kind: 'block', ignoreKey: r.ignoreKey,
+            prio: 120 + tierBonus + (r.mon.shiny ? 10 : 0) + r.rank * 8,
+            tone: e.tier === 'T0' ? 'gold' : 'ok', screen: 'pc',
+            text: `${b.emoji} ${tag} ${name} 可喂${b.colorName}（${Math.round(b.curLv)}/${b.maxLv} · 包 ${b.stock}）`
           });
         }
       }
     }
     candAlarms.sort((a, b) => b.prio - a.prio);
     return alarms.concat(candAlarms.slice(0, 4)).slice(0, 5);
+  }
+
+  // ==================== v59：异色交换优先级 + 闪球滚动路线 + 自动消失阶段里程碑 ====================
+  const TB_B62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+  function tbWorldTradeQuota(save, now = Date.now()) {
+    const badges = save?.adv?.badges || [];
+    const cap = [
+      2 + ['Maître Johto', 'Maître Sinnoh', 'Maître Kalos'].filter(b => badges.includes(b)).length,
+      2,
+      1
+    ];
+    const today = parisDayStr(now);
+    const used = (save?.worldDay?.d === today && Array.isArray(save.worldDay.ns))
+      ? [0, 1, 2].map(i => Math.max(0, Math.floor(+(save.worldDay.ns[i] || 0))))
+      : [0, 0, 0];
+    const left = [0, 1, 2].map(i => Math.max(0, cap[i] - used[i]));
+    return { day: today, cap, used, left, totalLeft: left[0] + left[1] + left[2] };
+  }
+
+  function tbShinyTradeHeat(data = state.data, id, now = Date.now()) {
+    if (!data?.species) return 1;
+    const baseId = data.forms?.[id]?.base ?? data.species[id]?.baseId ?? +id;
+    const ws = data.worldShiny || '';
+    const ch = ws[baseId - 1] || '-';
+    const idx = TB_B62.indexOf(ch);
+    let h = idx < 0 ? 1 : Math.exp((idx / 61) * 3.6 - 1.8);
+    const wt = data.cfg?.WORLD_TRADE;
+    if (wt?.SHINY_LAST > 1 && Array.isArray(data.regions)) {
+      const lastReg = data.regions.filter(r => r.key && r.dex && !r.wip && firstChapterOf(data, r.key) >= 0).at(-1);
+      if (lastReg && baseId >= lastReg.dex[0] && baseId <= lastReg.dex[1]) {
+        const ageDays = lastReg.since ? Math.max(0, Math.floor((now - Date.parse(lastReg.since)) / 864e5)) : 0;
+        h *= 1 + (wt.SHINY_LAST - 1) * Math.pow(0.5, ageDays / (wt.SHINY_LAST_HALF || Infinity));
+      }
+    }
+    return h;
+  }
+
+  function tbShinyTradeRatio(data = state.data, giveId, wantId, giveLv = 100, wantLv = 5, now = Date.now()) {
+    const hG = tbShinyTradeHeat(data, giveId, now);
+    const hW = tbShinyTradeHeat(data, wantId, now);
+    const lvG = 0.9 + 0.2 * Math.min(100, Math.max(1, +giveLv || 100)) / 100;
+    const lvW = 0.9 + 0.2 * Math.min(100, Math.max(1, +wantLv || 5)) / 100;
+    const ratio = (hG / Math.max(1e-6, hW)) * (lvG / lvW);
+    const th = data?.cfg?.WORLD_TRADE?.SHINY_DEMAND || [0.45, 0.8, 2.5];
+    const bars = th.filter(v => ratio >= v).length;
+    const label = bars >= 3 ? '3格·保底秒成' : (bars === 2 ? '2格·约1~2h成' : (bars === 1 ? '1格·看脸' : '0格·易挂死'));
+    return { ratio, bars, label };
+  }
+
+  function tbShinyTradePlan(save, data = state.data, now = Date.now()) {
+    const quota = tbWorldTradeQuota(save, now);
+    if (!save || !data?.species) return { quota, pools: [[], [], []], wishItems: [], ammoByPool: [[], [], []] };
+    const cat = tbBuildTierCatalog(data);
+    const ignSet = new Set(Array.isArray(state.tbTierIgnored) ? state.tbTierIgnored : []);
+    const questSet = new Set(data.cfg?.ONLINE_TRADE_QUEST || [442, 479, 47901, 47902, 47903, 47904, 47905, 636, 637, 610, 611, 612, 17201]);
+    // 统计已拥有闪光的家族（同时扫描电脑 save.mons 与培育屋 save.pension.mons，避免把已在培育屋产蛋的闪光大钢蛇✦/黏美龙✦重复推去换）
+    const shinyFam = new Set();
+    const ammoMap = [[], [], []];
+    const penMons = (save.pension?.mons || []).filter(r => r?.mon && !r.sup && !r.lay).map(r => r.mon);
+    const allOwnMons = [...(save.mons || []), ...(save.pension?.mons || []).map(r => r?.mon).filter(Boolean)];
+    for (const m of allOwnMons) {
+      if (!m || m.lent || !m.shiny || !data.species[m.id]) continue;
+      const base = data.forms?.[m.id]?.base ?? data.species[m.id]?.baseId ?? +m.id;
+      for (const fid of candyFamily(data, base)) shinyFam.add(+fid);
+    }
+    for (const pm of penMons) {
+      if (!pm?.shiny || pm.id === DITTO_ID || !data.species[pm.id]) continue;
+      const base = data.forms?.[pm.id]?.base ?? data.species[pm.id]?.baseId ?? +pm.id;
+      const fam = candyFamily(data, base);
+      const eggId = data.cfg?.PENSION?.LAYS?.[pm.id] ?? fam[0] ?? base;
+      const pool = Math.min(2, tradeTier(data, eggId));
+      if (pool >= 0 && pool <= 2 && !ammoMap[pool].some(x => x.id === eggId)) {
+        ammoMap[pool].push({ id: eggId, name: displayName(eggId), from: displayName(pm.id) });
+      }
+    }
+    // 查找最低非 baby 可交易初阶
+    const lowestTradable = id => {
+      let cur = data.forms?.[id]?.base ?? data.species[id]?.baseId ?? +id;
+      const seen = new Set();
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        const p = parentEdge(data, cur);
+        if (!p || !data.species[p.from] || data.species[p.from].baby) break;
+        cur = +p.from;
+      }
+      return cur;
+    };
+    const pools = [[], [], []];
+    const seenTradeId = new Set();
+    const wishRaw = Array.isArray(save.tradeWish) ? save.tradeWish.filter(w => w && w.shiny && data.species[w.id]) : [];
+    const wishItems = [];
+    // 1. 先置顶游戏自带心愿单 (save.tradeWish)
+    for (const w of wishRaw) {
+      const tid = lowestTradable(+w.id);
+      if (shinyFam.has(tid) || shinyFam.has(+w.id) || seenTradeId.has(tid)) continue;
+      const pool = Math.min(2, tradeTier(data, tid));
+      if (pool < 0 || pool > 2) continue;
+      seenTradeId.add(tid);
+      const it = {
+        tradeId: tid, targetId: +w.id,
+        tradeName: displayName(tid), targetName: displayName(+w.id),
+        pool, tier: cat.byId.get(+w.id)?.tier || '心愿', isWish: true,
+        note: tid === 132 ? '仅限本地世界交换' : (tid === 588 ? '带普通小嘴蜗升级进化' : (tid !== +w.id ? `进化→${displayName(+w.id)}` : ''))
+      };
+      pools[pool].push(it);
+      wishItems.push(it);
+    }
+    // 2. 再从 T0~T2 非神兽高梯度终阶自动反推初阶可换目标（排除已闪、已忽略、任务锁与请假王/坚盾剑怪等 avoid）
+    const cands = cat.all
+      .filter(e => !e.isLegend && (e.tier === 'T0' || e.tier === 'T1' || e.tier === 'T2') && !ignSet.has('id:' + e.id))
+      .sort((a, b) => (TB_TIER_ORDER[a.tier] - TB_TIER_ORDER[b.tier]) || (b.score - a.score));
+    for (const e of cands) {
+      const rawBase = e.baseId || e.id;
+      const baseId = data.forms?.[rawBase]?.base ?? data.species[rawBase]?.baseId ?? rawBase;
+      if (questSet.has(baseId) || ignSet.has('id:' + baseId)) continue;
+      const fam = candyFamily(data, baseId);
+      if (fam.some(fid => shinyFam.has(+fid))) continue;
+      const tid = lowestTradable(baseId);
+      if (questSet.has(tid) || seenTradeId.has(tid) || ignSet.has('id:' + tid)) continue;
+      const spT = data.species[tid];
+      if (!spT || legendSp(spT) || tid === DITTO_ID) continue;
+      const pool = Math.min(2, tradeTier(data, tid));
+      if (pool < 0 || pool > 2) continue;
+      seenTradeId.add(tid);
+      const note = tid === 588 ? '带普通小嘴蜗升级进化'
+        : (tid !== baseId ? `→${displayName(baseId)}` : (e.isMega ? `→${e.name}` : ''));
+      pools[pool].push({
+        tradeId: tid, targetId: e.id,
+        tradeName: displayName(tid), targetName: e.name,
+        pool, tier: e.tier, isWish: false, note
+      });
+    }
+    return { quota, pools, wishItems, ammoByPool: ammoMap };
+  }
+
+  function tbBossRoadmap(save, data = state.data, scanLimit = 1400, now = Date.now()) {
+    if (!save || !save.trainer) return null;
+    const cfg = data?.cfg || {};
+    const curN = Math.max(0, Math.floor(+(save.bossN || 0)));
+    const pShiny = +(cfg.ELITE?.CHROMA?.CATCH ?? 0.01);
+    const thr = Math.pow(pShiny, 0.25);
+    const hits = [];
+    for (let n = curN + 1; n <= curN + Math.max(300, scanLimit) && hits.length < 8; n++) {
+      let ok = true;
+      for (let step = 0; step < 4; step++) {
+        if (underFixedRoll(save, data, 'bosscatch', n, step) >= thr) { ok = false; break; }
+      }
+      if (ok) hits.push(n);
+    }
+    if (!hits.length) return { curN, nodes: [], text: '前 ' + scanLimit + ' 球内无闪球' };
+    const raidSt = typeof tbDailyRaidStatus === 'function' ? tbDailyRaidStatus(save, now) : { done: false, pity: 0 };
+    const raidRemToday = raidSt.done ? 0 : Math.max(0, 150 - (+raidSt.pity || 0));
+    const wdZh = { Mon: '周一', Tue: '周二', Wed: '周三', Thu: '周四', Fri: '周五', Sat: '周六', Sun: '周日' };
+    const dayTagOf = dayOff => {
+      const ts = now + dayOff * 864e5;
+      const wd = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Paris', weekday: 'short' }).format(ts);
+      const md = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Europe/Paris', month: 'numeric', day: 'numeric' }).format(ts);
+      const label = dayOff === 0 ? '今日' : (dayOff === 1 ? '明日' : `${md}`);
+      return { label: `${label}(${wdZh[wd] || wd})`, isTue: wd === 'Tue' };
+    };
+    const nodes = [];
+    let prev = curN;
+    for (const n of hits) {
+      const gap = n - prev;
+      const dist = n - curN;
+      const dayOff = dist <= raidRemToday ? 0 : Math.ceil((dist - raidRemToday) / 150);
+      const dInfo = dayTagOf(dayOff);
+      const kind = gap > 160 ? 'desert' : (gap <= 60 ? 'shower' : 'normal');
+      nodes.push({ n, gap, dist, dayOff, dayLabel: dInfo.label, isTue: dInfo.isTue, kind });
+      prev = n;
+    }
+    return { curN, raidRemToday, nodes };
+  }
+
+  function tbMilestoneChips(save, data = state.data, now = Date.now()) {
+    if (!save || !data) return [];
+    const chips = [];
+    // 1. 糖果工厂冲破 90 层（过 90 层 XL 变特大糖，4 倍经验质变，完成后自动消失）
+    const cBest = Math.max(0, Math.floor(+(save.candy?.best || 0)));
+    if (cBest > 0 && cBest < 90 && (save.adv?.badges || []).includes('Maître Hoenn')) {
+      chips.push({ id: 'ms-candy90', screen: 'raid', tone: 'gold', text: `🍬 糖果冲90层(现${cBest})` });
+    }
+    // 2. 精英联盟尚未全通 T5 的地区（全区 T5 通关后自动消失）
+    for (const r of data.regions || []) {
+      const t = +(save.eliteLeague?.[r.key]?.t || 0);
+      if (t < 5 && (save.adv?.badges || []).some(b => /Maître/.test(b) && (r.key === 'kanto' ? b === 'Maître' : b.toLowerCase().includes(r.key === 'unova' ? 'unys' : r.key)))) {
+        chips.push({ id: 'ms-el-' + r.key, screen: 'map', tone: 'warn', text: `🏆 ${capText(r.key)}联盟 T${t + 1}~V` });
+      }
+    }
+    // 3. 仅周一/周二浮出传说 Mega 双开提示
+    const wd = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Paris', weekday: 'short' }).format(now);
+    if (wd === 'Mon' || wd === 'Tue') {
+      const tue = megaTuesdayInfo(data, save, now);
+      const grp = wd === 'Tue' ? (tue?.officialGroup || tue?.guessGroup) : (tue?.nextOfficialGroup || tue?.nextGuessGroup);
+      if (Array.isArray(grp) && grp.length) {
+        const nm = grp.map(id => displayName(id).replace(/^超级/, '超').replace(/^原始/, '原')).join('/');
+        chips.push({ id: 'ms-tue', screen: 'raid', tone: 'gold', text: `${wd === 'Tue' ? '⚡ 今日' : '⏰ 明日'}周二:${nm}` });
+      }
+    }
+    return chips;
   }
 
   // 地下通道真实 1v1 车轮战模拟器 2.0：支持 360 层深层（含 FOE_RANKS + EXTRA_FIGHTS 250~400 + 预编译 1v1 缓存 + CRN 确定性种子，速度提升 4×）
@@ -21375,14 +21988,20 @@
     const tabEliteOn = !!(state.tbEliteRunning || state.tbLegRunning || state.tbRoamAuto || state.hunt?.running);
     const tabFarmOn = !!(loopRunningItem || state.poke?.running);
     const tabMegaOn = !!(state.tbMegaRaidAuto || state.tbMegaStoneRunning || loopRunningGem || save.adv?.zone?.mch);
+    const farmLeftCnt = hasData ? farmTargets(state.data, save).filter(t => !t.done).length : 0;
+    const specialLeftCnt = hasData ? specialSpawns(state.data, save, nowMs).length : 0;
+    const showFarmTab = !hasData || loopRunningItem || !!state.poke?.running || farmLeftCnt > 0 || specialLeftCnt > 0;
+    const dexTabLbl = hasData && dexPlan.totalMissing === 0
+      ? ('🛠 诊断与日志' + (state.errors.length ? ` (${state.errors.length})` : ''))
+      : ('📖 缺宠与诊断' + (state.errors.length ? ` (${state.errors.length})` : ''));
     const tbTabs = [
       ['home', '📱 今日一屏', false],
       ['sched', '🎛️ 总控队列', !!state.tbSchedRunning],
       ['daily', '🏠 日常与练级', tabDailyOn],
       ['elite', '⚔️ 精英与神兽', tabEliteOn],
-      ['farm', '🎒 道具与特殊宠', tabFarmOn],
+      ...(showFarmTab ? [['farm', '🎒 道具与特殊宠', tabFarmOn]] : []),
       ['mega', '💎 超级石', tabMegaOn],
-      ['dex', '📖 缺宠与诊断' + (state.errors.length ? ` (${state.errors.length})` : ''), !!(state.tbLock || state.busy || state.errors.length)]
+      ['dex', dexTabLbl, !!(state.tbLock || state.busy || state.errors.length)]
     ];
     const curTab = tbTabs.some(t => t[0] === state.tbTab) ? state.tbTab : (hasData ? 'home' : 'dex');
     const tbTabBar = '<div class="pcopt-tb-tabs">' + tbTabs.map(([id, lbl, on]) =>
@@ -21396,7 +22015,7 @@
       ? sniperTargets.map(t => `<option value="${esc(t.key)}"${t.key === sniperSelKey ? ' selected' : ''}>${esc(t.label)}</option>`).join('')
       : '<option value="">暂无待捕目标闪神</option>';
 
-    const homeChoices = [
+    const allHomeChoices = [
       [101, 'Ch101 打败联盟后(最优)'],
       [83, 'Ch83 巨人洞窟(0.75×)'],
       [30, 'Ch30 白银山(0.5×)'],
@@ -21408,6 +22027,10 @@
       [25, 'Ch25 城都联盟'],
       [-1, '保持当前章']
     ];
+    const isEndgame101 = (save.adv?.unlocked ?? 0) >= 101;
+    const homeChoices = isEndgame101
+      ? allHomeChoices.filter(([ch]) => ch === 101 || ch === -1 || ch === state.tbSchedHomeCh)
+      : allHomeChoices;
     const homeOpts = homeChoices.map(([ch, lbl]) => '<option value="' + ch + '" ' + (state.tbSchedHomeCh === ch ? 'selected' : '') + '>' + esc(lbl) + '</option>').join('');
 
     const statusBanner = `<div class="pcopt-banner">
@@ -21429,13 +22052,26 @@
       const wishSt = hasData ? tbJirachiWishDue(save, nowMs) : { has: false, due: false };
       const alarms = hasData ? tbBoxActionAlarms(save, state.data) : [];
 
-      // 卡 1：🎯 闪球策略 & 每日团战联动
+      // 卡 1：🎯 闪球策略 & 每日团战联动 + 可折叠「未来 8 发闪球滚动路线」
       const rs = bossR?.raidStrategy;
       const rsTone = (bossBr.active || rs?.kind === 'sniper') ? 'hot' : (rs?.kind === 'short' ? 'warn' : (rs?.kind === 'desert' ? 'ok' : ''));
       const rsBorder = (bossBr.active || rs?.kind === 'sniper') ? '#f43f5e' : (rs?.kind === 'short' ? '#f59e0b' : (rs?.kind === 'desert' ? '#22c55e' : 'var(--line)'));
       const brLine = bossBr.mode === -1
         ? (bossR?.nextShiny ? `随机刹车：本发提前 ${bossBr.thr} 球自动停` : '随机刹车已开启')
         : (bossBr.mode > 0 ? `固定刹车：差 ${bossBr.thr} 球停` : '自动刹车已关');
+      const roadMap = hasData ? tbBossRoadmap(save, state.data, 1400, nowMs) : null;
+      const roadHtml = roadMap?.nodes?.length
+        ? `<details style="margin-top:4px;font-size:11px"><summary style="cursor:pointer;opacity:.85">📅 未来闪球滚动路线（+8发 · 按日150团战估算）</summary>
+            <div style="display:flex;flex-direction:column;gap:2px;margin-top:3px;line-height:1.4">
+              ${roadMap.nodes.map(nd => {
+                const icon = nd.kind === 'desert' ? '🏜' : (nd.kind === 'shower' ? '✨' : '🎯');
+                const tagCol = nd.kind === 'desert' ? '#4ade80' : (nd.isTue ? '#d8b4fe' : (nd.kind === 'shower' ? '#fde047' : 'inherit'));
+                const extra = nd.kind === 'desert' ? ' · 大荒漠放开挂150' : (nd.isTue ? ' · 周二超梦/Mega日' : (nd.kind === 'shower' ? ' · 闪球雨连发' : ''));
+                return `<div style="color:${tagCol}">${icon} <b>#${nd.n}</b>（+${nd.gap}球 · 距今+${nd.dist}）· ${esc(nd.dayLabel)}${extra}</div>`;
+              }).join('')}
+            </div>
+          </details>`
+        : '';
       const card1 = bossR ? `
         <div class="pcopt-tb-card" style="border-color:${rsBorder}">
           <div class="pcopt-tb-h">
@@ -21452,6 +22088,7 @@
             <button type="button" class="btn small" data-tb="boss-go-target" ${!sniperSelKey || state.tbEliteBusy || state.busy ? 'disabled' : ''}>⚡ 直达开刷</button>
             <button type="button" class="btn small ghost" data-home-go="raid">⚔ 去团战</button>
           </div>
+          ${roadHtml}
         </div>` : '';
 
       // 卡 2：🥚 培育屋蛋号与换槽
@@ -21501,32 +22138,148 @@
           </div>
         </div>`;
 
-      // 卡 4：📅 今日必做 & 盒内实时闹钟
+      // 卡 4：📅 今日必做 & 盒内提醒（严格按梯度过滤，支持单只忽略 × 与「神兽仅闪✦」）
+      const tierFlt = state.tbTierFilter || 'T01';
+      const tierScope = state.tbTierScope === 'want' ? 'want' : 'owned';
+      const tierTrack = String(state.tbTierTrack || 'all');
+      const tierDim = state.tbTierDim || 'all';
+      const tierLegSh = state.tbTierLegShinyOnly !== false;
+      const tierIgn = state.tbTierIgnored || [];
+      const tierFltLbl = { T0: '仅T0', T01: 'T0~T1', T012: 'T0~T2', all: '全部' }[tierFlt] || 'T0~T1';
       const pillBtn = (scr, txt, done) => `<button type="button" class="btn small ghost" data-home-go="${esc(scr)}" style="padding:2px 7px;font-size:11px;border-color:${done ? '#22c55e' : '#f59e0b'};color:${done ? '#4ade80' : '#fde68a'}">${esc(txt)}</button>`;
+      const trQ = hasData ? tbWorldTradeQuota(save, nowMs) : null;
+      const msChips = hasData ? tbMilestoneChips(save, state.data, nowMs) : [];
       const dailyPills = [
         pillBtn('raid', `🧊 方块 ${blocQ.done}/${blocQ.perDay}`, blocQ.done >= blocQ.perDay),
         pillBtn('raid', `🍬 糖果 ${candyQ.done}/${candyQ.perDay}`, candyQ.done >= candyQ.perDay),
         pillBtn('raid', raidSt.done ? '⚔ 团战 ✓' : (raidSt.drawn ? `⚔ 团战 ${raidSt.pity}/150` : '🎲 团战待抽'), !!raidSt.done),
         ugQ ? pillBtn('underground', `⛏ 地下 ${ugQ.sent}/${ugQ.perDay}`, ugQ.left === 0) : '',
+        trQ ? pillBtn('trade', `🔄 交换 ${trQ.left.join('/')}`, trQ.totalLeft === 0) : '',
+        ...msChips.map(c => pillBtn(c.screen, c.text, false)),
         wishSt.has && wishSt.due ? pillBtn('map', '🌠 基拉祈许愿待领', false) : ''
       ].filter(Boolean).join('');
       const alarmHtml = alarms.length
-        ? `<div style="display:flex;flex-direction:column;gap:3px;margin-top:5px">${alarms.slice(0, 4).map(a =>
-            `<button type="button" class="btn small ghost" data-home-go="${esc(a.screen || 'pc')}" style="text-align:left;justify-content:flex-start;padding:3px 7px;font-size:11.5px;white-space:normal;line-height:1.4;border-color:${a.tone === 'hot' ? '#f43f5e' : (a.tone === 'gold' ? '#eab308' : 'var(--line)')};color:${a.tone === 'hot' ? '#fda4af' : (a.tone === 'gold' ? '#fde047' : 'inherit')}">${esc(a.text)}</button>`
-          ).join('')}</div>`
-        : '<div class="pcopt-mut" style="font-size:11px;margin-top:4px">✅ 盒内暂无待升阶 / 吃糖收尾 / 满级占位提醒</div>';
+        ? `<div style="display:flex;flex-direction:column;gap:3px;margin-top:5px">${alarms.slice(0, 4).map(a => {
+            const bdr = a.tone === 'hot' ? '#f43f5e' : (a.tone === 'gold' ? '#eab308' : (a.tone === 'ok' ? '#22c55e' : (a.tone === 'warn' ? '#f59e0b' : 'var(--line)')));
+            const col = a.tone === 'hot' ? '#fda4af' : (a.tone === 'gold' ? '#fde047' : (a.tone === 'ok' ? '#86efac' : (a.tone === 'warn' ? '#fde68a' : 'inherit')));
+            const ignBtn = a.ignoreKey
+              ? `<button type="button" class="btn small ghost" data-tier-ignore="${esc(a.ignoreKey)}" title="暂不提醒这只（可在下方恢复）" style="flex:0 0 auto;padding:2px 6px;font-size:11px;opacity:.75">×</button>`
+              : '';
+            return `<div style="display:flex;align-items:stretch;gap:3px">
+              <button type="button" class="btn small ghost" data-home-go="${esc(a.screen || 'pc')}" style="flex:1;min-width:0;text-align:left;justify-content:flex-start;padding:3px 7px;font-size:11.5px;white-space:normal;line-height:1.4;border-color:${bdr};color:${col}">${esc(a.text)}</button>
+              ${ignBtn}
+            </div>`;
+          }).join('')}</div>`
+        : `<div class="pcopt-mut" style="font-size:11px;margin-top:4px">✅ 当前筛选（${esc(tierFltLbl)}${tierLegSh ? '·仅闪' : ''}）下暂无待升阶 / 吃方块 / 满级占位提醒</div>`;
+      const ignRestoreHtml = tierIgn.length
+        ? `<div style="margin-top:4px;text-align:right"><button type="button" class="btn small ghost" data-tier-reset-ign="1" style="padding:1px 6px;font-size:10.5px;opacity:.8">↺ 恢复已忽略（${tierIgn.length} 只）</button></div>`
+        : '';
       const card4 = `
         <div class="pcopt-tb-card">
-          <div class="pcopt-tb-h">
+          <div class="pcopt-tb-h" style="gap:5px;flex-wrap:wrap">
             <span>📅 今日必做 &amp; 盒内提醒</span>
-            <span class="pcopt-mut" style="font-size:11px;font-weight:400">点条目直达</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;font-weight:400;font-size:10.5px">
+              <select data-tb="tier-filter" title="只提醒达到该梯度的强力宠（按至尊/传说/稀有/少见分赛道评定）" style="padding:1px 3px;font-size:10.5px">
+                <option value="T0"${tierFlt === 'T0' ? ' selected' : ''}>仅T0</option>
+                <option value="T01"${tierFlt === 'T01' ? ' selected' : ''}>T0~T1</option>
+                <option value="T012"${tierFlt === 'T012' ? ' selected' : ''}>T0~T2</option>
+                <option value="all"${tierFlt === 'all' ? ' selected' : ''}>全部</option>
+              </select>
+              <label style="display:inline-flex;align-items:center;gap:2px;cursor:pointer;white-space:nowrap" title="开启后只推荐盒内闪光✦宝可梦（不再催给普通非闪神兽或非闪常规宠投宝石和方块）">
+                <input type="checkbox" data-tb="tier-leg-sh" ${tierLegSh ? 'checked' : ''}>仅推闪光
+              </label>
+            </span>
           </div>
           <div style="display:flex;gap:5px;flex-wrap:wrap">${dailyPills}</div>
           ${alarmHtml}
+          ${ignRestoreHtml}
         </div>`;
 
+      // 卡 5（默认折叠防拉长手机首屏）：🏆 梯度排位榜（我已有的 / 建议抓换 · 自动除外已满 · 升级+方块）
+      const tBoard = hasData ? tbBuildTierBoard(save, state.data, {
+        filter: tierFlt, track: tierTrack, dim: tierDim, legShinyOnly: tierLegSh, ignored: tierIgn
+      }) : { owned: [], want: [], allOwnedCount: 0, allWantCount: 0, ignoredCount: 0 };
+      const tierChipStyle = tr => tr === 'T0'
+        ? 'color:#fde047;border-color:#eab308;background:rgba(234,179,8,.16)'
+        : (tr === 'T1'
+          ? 'color:#d8b4fe;border-color:#a855f7;background:rgba(168,85,247,.14)'
+          : (tr === 'T2'
+            ? 'color:#7dd3fc;border-color:#38bdf8;background:rgba(56,189,248,.12)'
+            : 'color:#94a3b8;border-color:var(--line)'));
+      const renderTierListHtml = () => {
+        if (tierScope === 'owned') {
+          if (!tBoard.owned.length) return '<div class="pcopt-mut" style="font-size:11px;padding:4px 0">当前筛选下没有未满的已持有宝可梦。</div>';
+          return tBoard.owned.slice(0, 30).map(r => {
+            const e = r.entry;
+            const b = r.block;
+            const showRank = tierDim !== 'block';
+            const showBlock = tierDim !== 'rank';
+            const nameTxt = (r.viaMega ? `${displayName(r.mon.id)}→${e.name}` : e.name) + (r.mon.shiny ? '✦' : '');
+            const segs = [];
+            if (showRank) {
+              if (r.rankFull) segs.push('<span style="color:#4ade80">R5满级✓</span>');
+              else if (r.canRankNow) segs.push(`<b style="color:#fde047">R${r.rank}满级·可升R${r.rank + 1}(${r.gemHave}/${r.needGems})</b>`);
+              else if (r.candyReady) segs.push(`<b style="color:#fde047">R${r.rank} Lv.${r.level}·吃${100 - r.level}神奇糖升R${r.rank + 1}</b>`);
+              else segs.push(`R${r.rank} Lv.${r.level}${r.needGems ? ` · 石${r.gemHave}/${r.needGems}` : ''}`);
+            }
+            if (showBlock && b) {
+              if (b.isFull) segs.push(`<span style="color:#4ade80">${b.emoji}${b.colorName}满✓</span>`);
+              else if (b.needsWash) segs.push(`<b style="color:#fbbf24">🌈主攻被讨厌-20%·先洗再喂${b.colorName}</b>`);
+              else if (b.noTaste) segs.push(`<span style="color:#fbbf24">🌈先喂神秘糖解锁·${b.emoji}${b.colorName}(包${b.stock})</span>`);
+              else segs.push(`${b.emoji}${b.colorName} ${Math.round(b.curLv)}/${b.maxLv}(包${b.stock})`);
+            }
+            const noteLine = e.note ? `<span class="pcopt-mut" style="font-size:10.5px"> · ${esc(e.note)}</span>` : '';
+            return `<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:5px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;font-size:11px;line-height:1.4">
+              <div style="min-width:0;flex:1">
+                <div><span style="display:inline-block;padding:0 4px;border:1px solid;border-radius:3px;font-size:10px;font-weight:700;margin-right:3px;${tierChipStyle(e.tier)}">${e.tier}</span><span class="pcopt-mut" style="font-size:10px;margin-right:3px">${e.trackName}</span><b>${esc(nameTxt)}</b>${noteLine}</div>
+                <div style="margin-top:1px">${segs.join(' ｜ ')}</div>
+              </div>
+              <button type="button" class="btn small ghost" data-tier-ignore="${esc(r.ignoreKey)}" title="忽略这只" style="flex:0 0 auto;padding:1px 5px;font-size:10.5px;opacity:.7">×</button>
+            </div>`;
+          }).join('') + (tBoard.owned.length > 30 ? `<div class="pcopt-mut" style="font-size:10.5px;text-align:center">仅展示前 30 条（共 ${tBoard.owned.length} 条，可按赛道细筛）</div>` : '');
+        }
+        if (!tBoard.want.length) return '<div class="pcopt-mut" style="font-size:11px;padding:4px 0">当前筛选下没有待抓/待换目标。</div>';
+        return tBoard.want.slice(0, 30).map(r => {
+          const e = r.entry;
+          const noteLine = e.note ? ` · ${esc(e.note)}` : '';
+          return `<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:5px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;font-size:11px;line-height:1.4">
+            <div style="min-width:0;flex:1">
+              <div><span style="display:inline-block;padding:0 4px;border:1px solid;border-radius:3px;font-size:10px;font-weight:700;margin-right:3px;${tierChipStyle(e.tier)}">${e.tier}</span><span class="pcopt-mut" style="font-size:10px;margin-right:3px">${e.trackName}</span><b>${esc(e.name)}</b> <span class="pcopt-mut">${e.blockEmoji}${e.blockName}</span></div>
+              <div class="pcopt-mut" style="font-size:10.5px;margin-top:1px">${esc(r.acqTag)}${noteLine}</div>
+            </div>
+            <button type="button" class="btn small ghost" data-tier-ignore="${esc(r.ignoreKey)}" title="忽略这只" style="flex:0 0 auto;padding:1px 5px;font-size:10.5px;opacity:.7">×</button>
+          </div>`;
+        }).join('') + (tBoard.want.length > 30 ? `<div class="pcopt-mut" style="font-size:10.5px;text-align:center">仅展示前 30 条（共 ${tBoard.want.length} 条，可按赛道细筛）</div>` : '');
+      };
+      const segBtn = (attr, val, cur, lbl) => `<button type="button" class="btn small ${cur === val ? '' : 'ghost'}" data-${attr}="${esc(val)}" style="padding:2px 6px;font-size:10.5px">${esc(lbl)}</button>`;
+      const card5 = `
+        <details class="pcopt-fold" data-det="tb-tier-board" ${state.tbTierBoardOpen ? 'open' : ''}>
+          <summary>
+            <span class="pcopt-fold-t">🏆 梯度排位榜（${esc(tierFltLbl)}）</span>
+            <span class="pcopt-fold-m"><span>已有 ${tBoard.allOwnedCount} · 待抓 ${tBoard.allWantCount}</span></span>
+          </summary>
+          <div class="pcopt-fold-b" style="display:flex;flex-direction:column;gap:5px">
+            <div style="display:flex;gap:4px;flex-wrap:wrap">
+              ${segBtn('tier-scope', 'owned', tierScope, `📦 我已有的 (${tBoard.allOwnedCount})`)}
+              ${segBtn('tier-scope', 'want', tierScope, `🎯 建议抓·换 (${tBoard.allWantCount})`)}
+            </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+              ${segBtn('tier-track', 'all', tierTrack, '全赛道')}
+              ${segBtn('tier-track', '4', tierTrack, '至尊')}
+              ${segBtn('tier-track', '3', tierTrack, '传说')}
+              ${segBtn('tier-track', '2', tierTrack, '稀有')}
+              ${segBtn('tier-track', '1', tierTrack, '少见')}
+            </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
+              ${tierScope === 'owned' ? `${segBtn('tier-dim', 'all', tierDim, '升阶+方块')}${segBtn('tier-dim', 'rank', tierDim, '只看升阶')}${segBtn('tier-dim', 'block', tierDim, '只看方块')}` : ''}
+              <span class="pcopt-mut" style="font-size:10.5px;margin-left:auto">🔴红${+(save.items?.['taste-spicy'] || 0)} · 🔵蓝${+(save.items?.['taste-dry'] || 0)} · 🌈${+(save.items?.['mystery-candy'] || 0)}</span>
+            </div>
+            <div style="max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:3px">${renderTierListHtml()}</div>
+          </div>
+        </details>`;
+
       tabContent = hasData
-        ? `<div style="display:flex;flex-direction:column;gap:6px">${card1}${card2}${card3}${card4}</div>`
+        ? `<div style="display:flex;flex-direction:column;gap:6px">${card1}${card2}${card3}${card4}${card5}</div>`
         : '<div class="pcopt-mut">游戏数据加载中…</div>';
     } else if (curTab === 'sched') {
       const schedListHtml = schedRows.map((r, i) => {
@@ -21591,12 +22344,13 @@
           + carryPool.map(c => '<option value="' + esc(c.mon.uid) + '"' + (String(selUid) === String(c.mon.uid) ? ' selected' : '') + '>'
             + esc(displayName(c.mon.id)) + (c.mon.shiny ? '✦' : '') + ' R' + (c.mon.rank || 0) + '</option>').join('');
       };
-      const farmChOpts = [
+      const allFarmChs = [
         [101, 'Ch101 打败联盟后(最优)'],
         [83, 'Ch83 巨人洞窟(0.75×)'],
         [30, 'Ch30 白银山(0.5×)'],
         [9, 'Ch9 关都联盟(旧)']
-      ].map(([ch, lbl]) => {
+      ];
+      const farmChOpts = (isEndgame101 ? allFarmChs.filter(([ch]) => ch === 101 || ch === +state.tbFarmCh) : allFarmChs).map(([ch, lbl]) => {
         const locked = ch > (save.adv?.unlocked ?? 0);
         return '<option value="' + ch + '"' + (+state.tbFarmCh === ch ? ' selected' : '') + (locked ? ' disabled' : '') + '>' + esc(lbl) + (locked ? ' [锁]' : '') + '</option>';
       }).join('');
@@ -21820,7 +22574,6 @@
               </div>
             </div>
           </details>
-          ${hasData ? `<details class="pcopt-fold" data-det="tb-quickfarm"><summary><span class="pcopt-fold-t">⚡ 快捷刷取预设</span><span class="pcopt-fold-m">${activeFarm.length ? '<span class="pcopt-tb-pill" style="margin:0">▶ ' + esc(activeFarm.map(p => p.label).join('/')) + '</span>' : '金钱 · 经验 · 树果'}</span></summary><div class="pcopt-fold-b">${farmPicksHtml(save, hunterRunning)}</div></details>` : ''}
         </div>`;
     } else if (curTab === 'elite') {
       const m = cardSize();
@@ -21967,7 +22720,7 @@
               ${mineListHtml}
             </div>
           </details>
-          <details class="pcopt-fold" data-det="tb-el-leg">
+          ${(!hasData || missingZones.length > 0 || state.tbLegQueue.length > 0 || state.tbLegRunning) ? `<details class="pcopt-fold" data-det="tb-el-leg">
             <summary>
               <span class="pcopt-fold-t">🐉 传说洞窟抓宠</span>
               <span class="pcopt-fold-m">
@@ -21990,8 +22743,8 @@
               <div style="display:flex;gap:4px;flex-wrap:wrap">${qHtml}</div>
               ${lastOptLine}
             </div>
-          </details>
-          <details class="pcopt-fold" data-det="tb-el-roam">
+          </details>` : ''}
+          ${(!hasData || roamAll.length > 0 || state.hunt?.running || liveRoamList.length > 0) ? `<details class="pcopt-fold" data-det="tb-el-roam">
             <summary>
               <span class="pcopt-fold-t">🧭 游走神兽</span>
               <span class="pcopt-fold-m">
@@ -22004,7 +22757,7 @@
               <div style="display:flex;gap:4px;flex-wrap:wrap">${roamChips}</div>
               ${liveRoamCards}
             </div>
-          </details>
+          </details>` : ''}
         </div>`;
     } else if (curTab === 'farm') {
       tabContent = renderFarmItemsHtml(save, nowMs);
@@ -22087,7 +22840,7 @@
               <div style="max-height:175px;overflow:auto;font-size:11.5px">${jrHtml}</div>
             </div>
           </details>
-          <details class="pcopt-fold" data-det="tb-dex-miss">
+          ${(!hasData || dexPlan.totalMissing > 0) ? `<details class="pcopt-fold" data-det="tb-dex-miss">
             <summary>
               <span class="pcopt-fold-t">📖 缺宠推荐</span>
               <span class="pcopt-fold-m"><span>${dexPlan.totalMissing ? '共缺 ' + dexPlan.totalMissing + ' 种' : '✅ 全齐'}</span></span>
@@ -22100,7 +22853,7 @@
               </div>
               <div style="max-height:160px;overflow:auto">${missPreview || '<div class="pcopt-mut" style="font-size:11px">当前筛选无推荐缺宠</div>'}</div>
             </div>
-          </details>
+          </details>` : ''}
           <details class="pcopt-fold" data-det="tb-dex-logs">
             <summary>
               <span class="pcopt-fold-t">📜 运行日志 (${state.tbLogs.length})</span>
@@ -22118,7 +22871,6 @@
               <div class="pcopt-log-list">${logHtml}</div>
             </div>
           </details>
-          ${hasData ? `<details class="pcopt-fold" data-det="tb-dex-under"><summary><span class="pcopt-fold-t">⛏ 地下远征期望速查</span><span class="pcopt-fold-m">展开看各层与K值收益</span></summary><div class="pcopt-fold-b">${document.querySelector('details[data-det="tb-dex-under"]')?.open ? underExpHtml(save, nowMs) : '<div class="pcopt-mut" style="font-size:11px">展开后即时加载地下收益与 K 值至尊雷达…</div>'}</div></details>` : ''}
         </div>`;
     }
     } catch (e) {
@@ -22178,7 +22930,7 @@
       state.tbDailyAuto, state.tbDailyBloc, state.tbDailyCandy, state.tbDailyRaid, state.tbDailyActive?.kind, blocQ.done, candyQ.done, raidSt.drawn, raidSt.done, raidSt.pity,
       state.tbAutoBerryRazz, state.tbAutoBerryPinap, state.tbAutoBerryLansat, state.tbAutoBerryStarf, state.tbAutoBerryRowap, state.tbAutoBerryPomeg, state.tbBerryMinStock,
       (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key, elActFails, elMaxF, state.tbEliteSkipCoolMin, elCooledCnt, +(save.bossN || 0), state.tbBossBrakeN, sniperSelKey,
-      curTab === 'home' ? [save.pension?.laid || 0, save.pension?.bx || 0, (save.pension?.eggs || []).length, (save.pension?.mons || []).length, save.under?.n || 0, save.under?.rr || 0, (save.under?.slots || []).length, itemCount(save, 'event-shard'), +(save.items?.['rare-candy'] || 0), Object.keys(save.under?.gems || {}).length, Math.floor(nowMs / 15000)] : 0,
+      curTab === 'home' ? [save.pension?.laid || 0, save.pension?.bx || 0, (save.pension?.eggs || []).length, (save.pension?.mons || []).length, save.under?.n || 0, save.under?.rr || 0, (save.under?.slots || []).length, itemCount(save, 'event-shard'), +(save.items?.['rare-candy'] || 0), +(save.items?.['taste-spicy'] || 0), +(save.items?.['taste-dry'] || 0), +(save.items?.['mystery-candy'] || 0), Object.keys(save.under?.gems || {}).length, save.worldDay?.d || '', (save.worldDay?.ns || []).join(','), save.candy?.best || 0, Object.values(save.eliteLeague || {}).map(x => x?.t || 0).join(','), state.tbTierFilter, state.tbTierScope, state.tbTierTrack, state.tbTierDim, state.tbTierLegShinyOnly ? 1 : 0, (state.tbTierIgnored || []).join(','), state.tbTierBoardOpen ? 1 : 0, Math.floor(nowMs / 15000)] : 0,
       state.tbEliteMinesBusy, state.tbEliteMinesProg, state.tbEliteMines?.at, state.tbEliteMinesFilter, state.tbEliteMinesType,
       state.tbAutoTrainSwap, state.tbTrainQueue.join(','),
       state.tbFarmRunning, state.tbFarmBusy, state.tbFarmMode, state.tbFarmCh, state.tbFarmCarry1, state.tbFarmCarry2,
@@ -22193,7 +22945,7 @@
       state.tbRoamAuto, state.tbRoamFilter.join(','), state.tbRoamStatus, !!state.hunt?.running, state.huntSel,
       liveRoamList.map(r => r.id + ':' + r.ch + ':' + Math.floor((r.until - nowMs) / 60000)).join(','),
       activeFarm.map(p => p.key).join(','), state.farmBusy, state.farmStatus,
-      farmSig, megaSig, curTab === 'dex' ? (document.querySelector('details[data-det="tb-dex-under"]')?.open ? ('open:' + underUiSig(save, nowMs)) : 'closed') : '',
+      farmSig, megaSig, showFarmTab ? 1 : 0, isEndgame101 ? 1 : 0, missingZones.length, roamAll.length,
       updAvail ? state.tbUpdInfo.version : '', state.tbUpdBusy, state.tbUpdStatus,
       state.tbSafeHuman, state.tbSafeMaxHr, state.tbSafeRestOn, state.tbSafeWorkMin, state.tbSafeBreakMin,
       Math.floor((state.tbSafeWorkMs || 0) / 60000), safeBreaking ? Math.ceil((state.tbSafeBreakUntil - nowMs) / 10000) : 0,
@@ -22229,6 +22981,52 @@
         state.tbBossSniperTarget = key;
         try { localStorage.setItem('pcopt-boss-target', key); } catch {}
         tbEnterBossSniperTarget(key).catch(err => logError('boss-sniper: go', err));
+      });
+      // v58 梯度排位与盒内提醒筛选事件绑定
+      el.querySelectorAll('[data-tb="tier-filter"]').forEach(sel => sel.onchange = () => {
+        state.tbTierFilter = ['T0', 'T01', 'T012', 'all'].includes(sel.value) ? sel.value : 'T01';
+        try { localStorage.setItem('pcopt-tier-filter', state.tbTierFilter); } catch {}
+        refreshUi();
+      });
+      el.querySelectorAll('[data-tb="tier-leg-sh"]').forEach(cb => cb.onchange = () => {
+        state.tbTierLegShinyOnly = cb.checked;
+        try { localStorage.setItem('pcopt-tier-leg-sh', cb.checked ? '1' : '0'); } catch {}
+        refreshUi();
+      });
+      el.querySelectorAll('[data-tier-scope]').forEach(b => b.onclick = () => {
+        state.tbTierScope = b.dataset.tierScope === 'want' ? 'want' : 'owned';
+        try { localStorage.setItem('pcopt-tier-scope', state.tbTierScope); } catch {}
+        refreshUi();
+      });
+      el.querySelectorAll('[data-tier-track]').forEach(b => b.onclick = () => {
+        state.tbTierTrack = ['all', '4', '3', '2', '1'].includes(b.dataset.tierTrack) ? b.dataset.tierTrack : 'all';
+        try { localStorage.setItem('pcopt-tier-track', state.tbTierTrack); } catch {}
+        refreshUi();
+      });
+      el.querySelectorAll('[data-tier-dim]').forEach(b => b.onclick = () => {
+        state.tbTierDim = ['all', 'rank', 'block'].includes(b.dataset.tierDim) ? b.dataset.tierDim : 'all';
+        try { localStorage.setItem('pcopt-tier-dim', state.tbTierDim); } catch {}
+        refreshUi();
+      });
+      el.querySelectorAll('[data-tier-ignore]').forEach(b => b.onclick = e => {
+        e.stopPropagation();
+        const k = b.dataset.tierIgnore;
+        if (!k) return;
+        const list = Array.isArray(state.tbTierIgnored) ? state.tbTierIgnored.slice() : [];
+        if (!list.includes(k)) list.push(k);
+        state.tbTierIgnored = list;
+        try { localStorage.setItem('pcopt-tier-ignored', JSON.stringify(list)); } catch {}
+        refreshUi();
+      });
+      el.querySelectorAll('[data-tier-reset-ign]').forEach(b => b.onclick = () => {
+        state.tbTierIgnored = [];
+        try { localStorage.setItem('pcopt-tier-ignored', '[]'); } catch {}
+        refreshUi();
+      });
+      const detTierBoard = el.querySelector('details[data-det="tb-tier-board"]');
+      if (detTierBoard) detTierBoard.addEventListener('toggle', () => {
+        state.tbTierBoardOpen = !!detTierBoard.open;
+        try { localStorage.setItem('pcopt-tier-board-open', state.tbTierBoardOpen ? '1' : '0'); } catch {}
       });
       el.querySelectorAll('img[data-fb-ico]').forEach(img => { img.onerror = () => { img.style.display = 'none'; }; });
       el.querySelectorAll('.pcopt-stop-tog').forEach(node => node.addEventListener('click', e => {
@@ -22666,8 +23464,6 @@
         tbSaveJournal();
         refreshUi();
       };
-      const detUg = el.querySelector('details[data-det="tb-dex-under"]');
-      if (detUg) detUg.addEventListener('toggle', () => { if (detUg.open) refreshUi(); });
       // 超级石全自动中心事件绑定
       const selMStop = el.querySelector('[data-tb="mega-stop"]');
       if (selMStop) selMStop.onchange = () => {
@@ -23072,7 +23868,7 @@
     readFriendLentMap, friendLentOffers, friendPtsAndLevel, friendLootBonusOf, regionDoneBySave, raidLentPicks, markScores, markRecommended, currentPickerKey,
     underBestOf, normalizeWeatherKey, tbUnderReceiptBtn, tbJournalSample, tbJournalDiff, tbJirachiWishDue,
     underFixedRoll, underAwayDice, underKCurrentN, underKVerifyServerSeed, underKModeAvailable, underKLootTable, underKFloorPlan, underKOptimizeBay, underKScanIdleSummary, tbReadOfficialUnderFloor, underKLiveVerdict,
-    bossCatchCheck, bossCatchRadar, tbBossBrakeCheck, tbIsBossBrakeFodderBattle, tbExecuteBossBrake, tbBossChromaTargets, tbEnterBossSniperTarget, tbBoxActionAlarms, arceusPlateFormId,
+    bossCatchCheck, bossCatchRadar, tbBossBrakeCheck, tbIsBossBrakeFodderBattle, tbExecuteBossBrake, tbBossChromaTargets, tbEnterBossSniperTarget, tbBuildTierCatalog, tbBlockPlanOf, tbBuildTierBoard, tbBoxActionAlarms, tbWorldTradeQuota, tbShinyTradeHeat, tbShinyTradeRatio, tbShinyTradePlan, tbBossRoadmap, tbMilestoneChips, mountTradeScreen, arceusPlateFormId,
     pensionLayableParents, pensionShinyDittoMult, pensionEggRadar, mountDaycare, mountUndergroundScreen,
     tbSelectBestMegaStone, tbSimTuesdayBoss,
     templateCandidates, runTemplateTest,
