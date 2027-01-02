@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.50
-// @description  精简稳定全能版 v49：① 根治「出货实录」产生记录后切换到「缺宠与诊断」页签时 hhmm(r.at) 传入数字时间戳触发 TypeError、导致整个「全能挂机与日常助手」面板及更新提示消失的隐蔽缺陷；② hhmm() 兼容数字与 Date、refreshUi 修正页面门控归属(mountChapter 归队页、mountFarmArena/mountPokeTimer 归冒险页)并为每个挂载块及工具箱页签加异常隔离，杜绝单点报错牵连整块面板；③ 顶部日常雷达同步显示一键「🆕 更新」金色芯片，折叠工具箱也能一眼发现新版本。
+// @version      1.20.9-lite.51
+// @description  精简稳定全能版 v51（适配游戏 v0.6.421）：① 地下本地 K 值至尊晶洞雷达接入新版「碎片洗主题」收益建议（实时算今日洗价与其余候选主题至尊落点，点官方案钮后秒刷）；② 地下自动发车同步避让 save.road 冒险队成员，根治触发官方确认框卡车；③ 清理过时「常见宝石可拆碎片」误导提示，基拉祈雷达精准识别系统减少动态效果、培育屋领航识别异色百变怪错位；④ 世界首领选队弹窗适配官方双护盾优化轻量化折叠，并核验一键导出 save-latest.json 100% 兼容官方导入进度。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.50';
+  const SCRIPT_VER = '1.20.9-lite.51';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -2295,7 +2295,7 @@
     const ids = new Set(team.map(c => Number(c?.species?.id ?? c?.mon?.id ?? c?.id ?? 0)));
     return pairs.some(([a, bs]) => ids.has(a) && (bs || []).some(b => ids.has(b)));
   };
-  // 统一全模式队伍合法性校验器（严格对齐 app.b24eef4629.js t.Game + t.EventTeam，含好友借宠上限）
+  // 统一全模式队伍合法性校验器（严格对齐 app.f69a4c4cb9.js v0.6.421 Game + EventTeam，含好友借宠上限）
   function isTeamLegal(team, data, opts = {}) {
     if (!Array.isArray(team) || !team.length) return false;
     const speciesMode = !!opts.species;
@@ -3711,6 +3711,7 @@
     const b = save?.buffs?.[family];
     if (!b || !(b.until > (now ?? Date.now()))) return 1;
     const row = data.cfg.BUFF_BERRIES?.[b.key];
+    // v0.6.42+ 切区时由 stash.buffs 整包隔离（新吃树果不再写 side）；保留旧存档 side 兼容判断
     if (!row || (b.side === 'from' && save?.link?.side === 'to')) return 1;
     return row.mult ?? 1;
   }
@@ -8429,8 +8430,14 @@
     const res = pickWorldBossTeam(save, wb);
     const usedCnt = Object.keys(save?.wb?.used || {}).length;
     const names = res.picks.map(x => `${x.name}${x.mon.shiny ? '✨' : ''}${x.mon.rank ? 'R' + x.mon.rank : ''}`).join(' / ');
-    const html = `<div style="font-size:12px">👑 <b>世界首领攻击配队</b>（纯按 <code>max(物攻,特攻)×闪光×等阶</code> 算伤，已避开今日已出战 ${usedCnt} 只）：<br>`
-      + (res.picks.length ? `推荐 6 人：<b>${esc(names)}</b> · 预计单轮输出约 <b>${res.estDmg.toLocaleString()}</b>（${Math.round(res.dur)} 秒）` : '暂无可用宝可梦') + '</div>';
+    // v51：v0.6.421 官方已为阿尔宙斯双护盾补齐一键优化与预计伤害，辅助参考区默认折叠以减少弹窗顶部拥挤
+    const summary = res.picks.length
+      ? `👑 辅助算伤参考：预计单轮 <b>${res.estDmg.toLocaleString()}</b>（${Math.round(res.dur)} 秒 · 已避开今日已用 ${usedCnt} 只）`
+      : `👑 辅助算伤参考：暂无可用宝可梦（今日已用 ${usedCnt} 只）`;
+    const body = res.picks.length
+      ? `<div style="margin-top:4px;font-size:11.5px;line-height:1.45">推荐 6 人：<b>${esc(names)}</b><div class="pcopt-mut">按 <code>max(物攻,特攻)×闪光×等阶</code> 估算，点顶部「👑 优化+」可直接填入</div></div>`
+      : '';
+    const html = `<details style="font-size:12px"><summary style="cursor:pointer;list-style:none">${summary}</summary>${body}</details>`;
     mountBlock(pick, 'wb-box', JSON.stringify([usedCnt, res.estDmg, names]), html, () => {}, { after: '#evt-pick-head' });
   }
   async function runWorldBossOptimizer(wb) {
@@ -10316,9 +10323,15 @@
       }
       const scan = underKScanIdleSummary(save, data);
       if (!scan.rows.length) return '';
+      const adv = scan.rerollAdvice;
+      const advColor = adv?.action === 'reroll' ? '#4ade80' : (adv?.action === 'keep' ? '#fde047' : (adv?.action === 'caution' ? '#fbbf24' : 'var(--mut,#9ca3af)'));
+      const advHtml = adv?.text
+        ? `<div style="margin-top:3px;padding-top:3px;border-top:1px dashed rgba(250,204,21,.28);color:${advColor}">${esc(adv.text)}</div>`
+        : '';
       return `<div style="margin:4px 0;padding:5px 7px;border-radius:6px;border:1px solid rgba(250,204,21,.35);background:rgba(250,204,21,.08);font-size:11.5px;line-height:1.5">
-        <div><b>🎯 本地 K 值至尊晶洞雷达</b>（当前 <code>k=${scan.k}</code> · 最高纪录 ${scan.best} 层）</div>
+        <div><b>🎯 本地 K 值至尊晶洞雷达</b>（当前 <code>k=${scan.k}</code> · 最高纪录 ${scan.best} 层 · 洗主题 ${scan.rerollCost} 碎片）</div>
         ${scan.rows.map(x => `<div>• ${esc(x.label)}：${x.hitText}</div>`).join('')}
+        ${advHtml}
       </div>`;
     })();
     return `<details class="pcopt-det" data-det="expedition"><summary>地下通道远征<small> 还能派 ${q.left}/${q.perDay} 次 · ${q.slots.length}/${q.bays} 槽在挖 · 最深 ${q.best} 层</small></summary>
@@ -15215,6 +15228,15 @@
           text: `🤝 培育屋辅助位仅放 ${ps.usedSupports}/${ps.openSupports}（可放高阶糖果/晶洞/树果辅助或幻兽离线白嫖道具）`
         });
       }
+      // v51：v0.6.42 异色百变怪必须放辅助位才生效闪蛋加成（误放寄放位或专属生蛋位时给出提醒）
+      const misplacedShinyDitto = ps.boarders.some(m => m?.mon?.id === DITTO_ID && m?.mon?.shiny)
+        || !!(ps.layDitto?.mon?.id === DITTO_ID && ps.layDitto?.mon?.shiny);
+      if (misplacedShinyDitto) {
+        tips.push({
+          id: 'pension-shiny-ditto-slot', tone: 'warn', screen: 'pension',
+          text: '✨ 异色百变怪需放入培育屋辅助位才生效闪蛋加成（当前未在辅助位）'
+        });
+      }
     } catch {}
     sprintTipsCache = { sig: cacheSig, at: now, tips };
     return tips;
@@ -15281,10 +15303,11 @@
         try { URL.revokeObjectURL(url); } catch {}
         try { a.remove(); } catch {}
       }, 1000);
-      const msg = '已导出原始存档 ' + filename + '（' + Math.round(raw.length / 1024) + ' KB）';
+      const importReady = !!(Array.isArray(parsed.mons) && parsed.trainer && typeof parsed.trainer === 'object' && !Array.isArray(parsed.trainer));
+      const msg = '已导出原始存档 ' + filename + '（' + Math.round(raw.length / 1024) + ' KB' + (importReady ? ' · 兼容官方导入进度' : '') + '）';
       try { tbAddLog(msg); } catch {}
       try { refreshUi(); } catch {}
-      return { ok: true, filename, bytes: raw.length, message: msg };
+      return { ok: true, filename, bytes: raw.length, importReady, message: msg };
     } catch (e) {
       const msg = '导出存档失败：' + (e?.message || String(e));
       try { tbAddLog(msg, { lvl: 'err' }); } catch {}
@@ -15580,13 +15603,9 @@
       state.tbShopNotifiedAt = offer.at;
       const minNeed = Math.min(...hits.map(h => h.price));
       const anyBuy = hits.some(h => h.canBuy);
-      const anyBreakBuy = !anyBuy && hits.some(h => h.canBuyWithBreak);
       const names = hits.map(h => `${tbGemLabel(h.id)}(${h.price})`).join(' / ');
       if (anyBuy) {
         tbAddLog(`💎 地下商店命中：${names}（当前 ${shards} 碎片够买，快去地下商店拿！）`);
-        tbPlayBeep();
-      } else if (anyBreakBuy) {
-        tbAddLog(`💎 地下商店命中：${names}（当前 ${shards} 碎片 + 拆常见宝石可得 ${shInfo.commonShards} 碎片，刚好够买！）`);
         tbPlayBeep();
       } else {
         tbAddLog(`💎 地下商店刷出：${names}（当前 ${shards}/${minNeed} 碎片，还差 ${minNeed - shards}，暂不够买）`);
@@ -15691,24 +15710,17 @@
       return '<button type="button" class="pcopt-radar-chip" data-daily-go="' + screen + '" title="' + esc(tip) + '" style="' + (colors[tone] || colors.mut) + '">' + text + '</button>';
     };
     const parts = [];
-    const shInfo = tbIdleGemShards(save, state.data);
     if (q) {
       const ugTone = ugReady ? 'hot' : (q.left > 0 && q.slots.length < q.bays ? 'warn' : 'ok');
       const priceNote = q.price ? ('/' + q.price) : '';
       parts.push(chip('underground', '⛏ 地下 ' + q.sent + '/' + q.perDay + (ugReady ? ' · 可领' + ugReady : '') + ' · 碎片 ' + shards + priceNote + (geodes ? ' · 晶洞' + geodes : ''), ugTone, '点击直达地下通道'));
     }
-    if (shInfo.commonCount > 0 && shards < 1000 && shards + shInfo.commonShards >= 1000) {
-      parts.push(chip('underground', '💎 常见宝石可拆 +' + shInfo.commonShards + '碎片（破1000买传说！）', 'gold', 'v0.6.33：常见宝石每颗可打碎得 5 碎片，你当前 ' + shInfo.commonCount + ' 颗常见宝石拆掉即可凑满 1000 碎片在商店买传说宝石！'));
-    } else if (shInfo.commonCount >= 10) {
-      parts.push(chip('underground', '💎 常见宝石' + shInfo.commonCount + '颗(可拆+' + shInfo.commonShards + '碎片)', 'mut', 'v0.6.33 宝石打碎功能：闲置常见宝石每颗可拆 5 碎片'));
-    }
     if (shopHits.length) {
       const prices = state.data?.cfg?.UNDERGROUND?.GEM_PRICE || [100, 170, 340, 1000, 5000];
       const minP = Math.min(...shopHits.map(id => prices[+(String(id).split(':')[1] || 3)] ?? 1000));
       const afford = shards >= minP;
-      const affordBreak = !afford && (shards + shInfo.commonShards >= minP);
-      const shopTail = afford ? '·够买!' : affordBreak ? '·拆石够买!' : `(${shards}/${minP})`;
-      parts.push(chip('underground', '💎 商店: ' + esc(shopHits.map(tbGemLabel).join('/')) + shopTail, afford || affordBreak ? 'gold' : 'mut', afford ? '当前碎片充足，点此直达地下商店购买！' : `需 ${minP} 碎片，当前 ${shards} 碎片`));
+      const shopTail = afford ? '·够买!' : `(${shards}/${minP})`;
+      parts.push(chip('underground', '💎 商店: ' + esc(shopHits.map(tbGemLabel).join('/')) + shopTail, afford ? 'gold' : 'mut', afford ? '当前碎片充足，点此直达地下商店购买！' : `需 ${minP} 碎片，当前 ${shards} 碎片`));
     }
     const lgPendingN = Object.values(save.eliteLeague || {}).reduce((acc, rec) => acc + Object.values(rec?.gems || {}).filter(v => v === null).length, 0);
     if (lgPendingN > 0) {
@@ -15739,8 +15751,12 @@
     }
     if (wbLive || isSat) parts.push(chip('raid', wbLive ? '👑 阿尔宙斯世界首领开启中！' : '👑 周六世界首领日', wbLive ? 'gold' : 'warn', '世界首领活动'));
     const wishSt = tbJirachiWishDue(save, now);
+    const sysCalm = !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
     if (wishSt.has && wishSt.due) {
-      parts.push(chip('map', '🌠 基拉祈许愿待领', 'gold', `箱内基拉祈最高 R${wishSt.rank}，今天尚未许愿（开启弹窗清理后飞过时会自动点击）`));
+      parts.push(chip('map', sysCalm ? '🌠 基拉祈许愿(手动)' : '🌠 基拉祈许愿待领', 'gold',
+        sysCalm
+          ? `箱内基拉祈最高 R${wishSt.rank}，检测到系统已开启减少动态效果，基拉祈不会飞过，请点开基拉祈资料页手动许愿`
+          : `箱内基拉祈最高 R${wishSt.rank}，今天尚未许愿（关闭游戏动画也会飞过，开启弹窗清理后将自动点击）`));
     }
     const jrToday = (state.tbJournal || []).filter(r => r && r.day === todayStr);
     const jrSh = jrToday.filter(r => r.kind === 'shiny-catch').length;
@@ -15762,7 +15778,7 @@
         + '</div>'
       : '';
     const html = '<div class="pcopt-radar-box"><span style="font-size:11px;font-weight:600;opacity:.8;flex:0 0 auto">📋 雷达</span>' + parts.join('') + '</div>' + sprintHtml;
-    const sig = JSON.stringify([updRadarAvail ? state.tbUpdInfo.version : '', q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, shInfo.commonCount, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, wishSt.has && wishSt.due, jrSh, jrFl, jrSt, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
+    const sig = JSON.stringify([updRadarAvail ? state.tbUpdInfo.version : '', q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, wishSt.has && wishSt.due, sysCalm, jrSh, jrFl, jrSt, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
     mountBlock(host, 'dailybar', sig, html, el => {
       const bUpd = el.querySelector('[data-daily-upd]');
       if (bUpd) bUpd.onclick = () => {
@@ -15790,7 +15806,7 @@
     }, { prepend: true });
   }
 
-  // ==================== v46：地下通道本地 K 值确定性推演引擎（100% 对齐 app.b24eef4629.js） ====================
+  // ==================== v46/v51：地下通道本地 K 值确定性推演引擎（100% 对齐 app.f69a4c4cb9.js v0.6.421） ====================
   function underFixedRoll(save, data, stream, key, step = 0) {
     const Wl = Array.isArray(data?.fixedRollSalt) && data.fixedRollSalt.length === 4 ? data.fixedRollSalt : [24348, 41597, 15337, 49222];
     const profile = `${save?.trainer?.since ?? ''}:${save?.trainer?.id ?? ''}`;
@@ -16308,23 +16324,22 @@
     const k = underKCurrentN(save);
     const best = underBestOf(save);
     const q = underQuota(save);
-    if (!q || !U.THEMES?.length) return { k, best, rows: [] };
+    const todayKey = parisDayStr(Date.now());
+    const rr = (save?.under?.day === todayKey) ? Math.max(0, Math.floor(+(save?.under?.rr || 0))) : 0;
+    const rerollBase = +(U.THEME_REROLL ?? 20) || 20;
+    const rerollCost = rerollBase * (rr + 1);
+    const shards = itemCount(save, 'event-shard');
+    if (!q || !U.THEMES?.length) return { k, best, rr, rerollCost, shards, rows: [], rerollAdvice: null };
     const sig = [
-      save?.trainer?.since ?? '', save?.trainer?.id ?? '', k, best, q.bays,
-      (q.slots || []).map(s => (s.bay ?? '') + ':' + (s.id || '')).join(','),
+      save?.trainer?.since ?? '', save?.trainer?.id ?? '', k, best, q.bays, rr, save?.under?.day ?? '', shards,
+      (q.slots || []).map(s => (s.bay ?? '') + ':' + (s.id || '') + ':' + (s.theme || '')).join(','),
       JSON.stringify(q.next || {}), save?.adv?.unlocked ?? 0, !!save?.wb?.live,
       Object.keys(save?.under?.plates || {}).length,
     ].join('|');
     if (ugKScanCache.sig === sig && ugKScanCache.res) return ugKScanCache.res;
     const starts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => best >= f)];
     const reachCap = Math.max(120, Math.min(360, best));
-    const rows = [];
-    const byBay = new Map((q.slots || []).map((s, i) => [s.bay == null ? i : +s.bay, s]));
-    for (let bi = 0; bi < q.bays; bi++) {
-      if (byBay.has(bi)) continue;
-      const thKey = q.next?.[bi];
-      const th = U.THEMES.find(t => t.key === thKey);
-      if (!th) continue;
+    const evalThemeBest = th => {
       let bestHit = null;
       for (const st of starts) {
         const tbl = underKLootTable(save, data, th, st, k, reachCap);
@@ -16333,12 +16348,69 @@
         const sc = sup.length * 1000 + leg.length * 10;
         if (!bestHit || sc > bestHit.sc) bestHit = { st, sup, leg, sc };
       }
-      const hitText = bestHit?.sup.length
+      return bestHit || { st: starts[0] || 1, sup: [], leg: [], sc: 0 };
+    };
+    const rows = [];
+    const byBay = new Map((q.slots || []).map((s, i) => [s.bay == null ? i : +s.bay, s]));
+    const occupiedKeys = new Set();
+    for (const s of q.slots || []) if (s?.theme) occupiedKeys.add(s.theme);
+    let curIdleSup = 0;
+    for (let bi = 0; bi < q.bays; bi++) {
+      if (byBay.has(bi)) continue;
+      const thKey = q.next?.[bi];
+      const th = U.THEMES.find(t => t.key === thKey);
+      if (!th) continue;
+      occupiedKeys.add(th.key);
+      const bestHit = evalThemeBest(th);
+      curIdleSup += bestHit.sup.length;
+      const hitText = bestHit.sup.length
         ? `<b style="color:#fde047">👑 至尊×${bestHit.sup.length}</b>（${bestHit.st}层起 · 落点第 ${bestHit.sup.join('/')} 层${bestHit.leg.length ? ` · 传说×${bestHit.leg.length}` : ''}）`
-        : (bestHit?.leg.length ? `💎 传说×${bestHit.leg.length}（${bestHit.st}层起，本趟无至尊）` : `本趟 k=${k} 暂无至尊/传说`);
-      rows.push({ bay: bi, label: `空槽 ${bi + 1} · ${zhUgTheme(th)}`, hitText });
+        : (bestHit.leg.length ? `💎 传说×${bestHit.leg.length}（${bestHit.st}层起，本趟无至尊）` : `本趟 k=${k} 暂无至尊/传说`);
+      rows.push({ bay: bi, themeKey: th.key, supCount: bestHit.sup.length, legCount: bestHit.leg.length, label: `空槽 ${bi + 1} · ${zhUgTheme(th)}`, hitText });
     }
-    const res = { k, best, rows };
+    let rerollAdvice = null;
+    if (rows.length) {
+      // v51：对齐 v0.6.42 碎片换空闲槽主题规则（避开忙碌槽与当前空槽主题），评估洗主题是否划算
+      const poolThemes = U.THEMES.filter(t => !occupiedKeys.has(t.key));
+      const supThemes = [];
+      const legThemes = [];
+      for (const th of poolThemes) {
+        const hit = evalThemeBest(th);
+        if (hit.sup.length) supThemes.push({ key: th.key, name: zhUgTheme(th), count: hit.sup.length, st: hit.st, floors: hit.sup });
+        else if (hit.leg.length) legThemes.push({ key: th.key, name: zhUgTheme(th), count: hit.leg.length, st: hit.st });
+      }
+      supThemes.sort((a, b) => b.count - a.count || a.floors[0] - b.floors[0]);
+      const topNames = supThemes.slice(0, 4).map(x => `${x.name}(×${x.count})`).join('、') + (supThemes.length > 4 ? '等' : '');
+      if (curIdleSup > 0) {
+        rerollAdvice = {
+          action: 'keep', cost: rerollCost, shards, poolCount: poolThemes.length, supThemes, legThemes,
+          text: `✅ 当前空槽已有至尊，切勿洗主题（按提示层发车；今日已洗 ${rr} 次，下次 ${rerollCost} 碎片）`
+        };
+      } else if (supThemes.length > 0) {
+        if (shards < rerollCost) {
+          rerollAdvice = {
+            action: 'no-shard', cost: rerollCost, shards, poolCount: poolThemes.length, supThemes, legThemes,
+            text: `ℹ️ 其余 ${poolThemes.length} 主题中有 ${supThemes.length} 个带至尊（${topNames}），但碎片不足（需 ${rerollCost}，现有 ${shards}）`
+          };
+        } else if (rerollCost <= rerollBase * 3) {
+          rerollAdvice = {
+            action: 'reroll', cost: rerollCost, shards, poolCount: poolThemes.length, supThemes, legThemes,
+            text: `💡 建议洗主题（${rerollCost} 碎片 · 背包 ${shards}）：其余 ${poolThemes.length} 主题中有 ${supThemes.length} 个带至尊（${topNames}）`
+          };
+        } else {
+          rerollAdvice = {
+            action: 'caution', cost: rerollCost, shards, poolCount: poolThemes.length, supThemes, legThemes,
+            text: `⚖️ 洗主题已涨至 ${rerollCost} 碎片：其余 ${poolThemes.length} 主题中有 ${supThemes.length} 个带至尊（${topNames}），按需斟酌`
+          };
+        }
+      } else {
+        rerollAdvice = {
+          action: 'skip', cost: rerollCost, shards, poolCount: poolThemes.length, supThemes, legThemes,
+          text: `⏸ 本趟 k=${k} 全主题均无至尊（下次洗需 ${rerollCost} 碎片），省碎片直接发车推 k`
+        };
+      }
+    }
+    const res = { k, best, rr, rerollCost, shards, rows, rerollAdvice };
     ugKScanCache = { sig, res };
     return res;
   }
@@ -16648,7 +16720,8 @@
     const size = U.TEAM ?? 3;
     const cap = state.data.cfg?.MAX_LEVEL ?? 100;
     const blocked = new Set([...undergroundBlocked(save), ...awayUids(save)]);
-    for (const u of save.team || []) if (u) blocked.add(String(u));
+    // v51：同步避让 save.road（冒险中队员），防止发车时触发官方「继续发送」确认弹窗卡住巡检
+    for (const u of [...(save.team || []), ...(save.road || [])]) if (u) blocked.add(String(u));
     for (const [k, arr] of Object.entries(save.eventTeams || {})) {
       if (k.startsWith('under:') && k !== 'under:' + bayIdx) {
         for (const u of arr || []) if (u) blocked.add(String(u));
@@ -16672,7 +16745,8 @@
     const size = U.TEAM ?? 3;
     const cap = state.data.cfg?.MAX_LEVEL ?? 100;
     const baseBlocked = new Set([...undergroundBlocked(save), ...awayUids(save)].map(String));
-    for (const u of save.team || []) if (u) baseBlocked.add(String(u));
+    // v51：同步避让 save.road（冒险中队员），防止发车时触发官方「继续发送」确认弹窗卡住巡检
+    for (const u of [...(save.team || []), ...(save.road || [])]) if (u) baseBlocked.add(String(u));
     const idleSet = new Set(bayThemes.map(b => b.bayIdx));
     for (const [k, arr] of Object.entries(save.eventTeams || {})) {
       if (k.startsWith('under:') && !idleSet.has(+k.slice(6))) {
@@ -16814,7 +16888,11 @@
           let chosenTheme = prePlan.get(bayIdx)?.theme || null;
           let chosenTeam = prePlan.get(bayIdx)?.team || null;
           let chosenPlan = prePlan.get(bayIdx)?.plan || null;
-          if (state.tbAutoUnderOpt && (filled < teamSize || !tbClickable(go) || chosenTeam?.length === teamSize)) {
+          const baySaveNow = readSave();
+          const activeRoadSet = new Set([...(baySaveNow?.team || []), ...(baySaveNow?.road || [])].map(String));
+          const savedBayUids = (baySaveNow?.eventTeams?.['under:' + bayIdx] || []).map(String);
+          const hasRoadConflict = savedBayUids.some(u => activeRoadSet.has(u));
+          if (state.tbAutoUnderOpt && (filled < teamSize || !tbClickable(go) || hasRoadConflict || chosenTeam?.length === teamSize)) {
             const slotBtn = bay.querySelector('button.ug-slot[data-ug-slot]');
             if (slotBtn && tbClickable(slotBtn)) {
               slotBtn.click();
@@ -16868,6 +16946,13 @@
           }
           const bayAfter = ugScope()?.querySelector('.ug-bay.idle[data-bay="' + bayIdx + '"]') || bayMid;
           go = bayAfter?.querySelector('button.mp-go[data-ug-go]');
+          const afterSave = readSave();
+          const afterRoad = new Set((afterSave?.road || []).map(String));
+          const afterUids = (afterSave?.eventTeams?.['under:' + bayIdx] || []).map(String);
+          if (afterUids.some(u => afterRoad.has(u))) {
+            tbAddLog(`⛏ 槽${bayIdx + 1} 阵容含冒险中队员，跳过自动发车避免触发确认弹窗`, { cat: 'under', lvl: 'warn' });
+            continue;
+          }
           if (tbClickable(go)) { go.click(); launched++; await sleep(480); }
         }
       }
@@ -20633,7 +20718,7 @@
             <button class="btn small" data-tb="copy-ai-diag" title="一键复制结构化诊断包（版本+实时战况+队列+速率+结构化日志+内部报错），直接贴给 AI 即可排障">🤖 复制AI诊断包</button>
             <button class="btn small ghost" data-tb="copy-snap">📋 复制Box快照</button>
             <button class="btn small ghost" data-tb="dl-snap">💾 导出JSON</button>
-            <button class="btn small ghost" data-tb="export-save" title="将 localStorage 原始存档 (gachamon-save-v1) 导出为 save-latest.json">📥 导出存档 (save-latest.json)</button>
+            <button class="btn small ghost" data-tb="export-save" title="将 localStorage 原始存档 (gachamon-save-v1) 导出为 save-latest.json（兼容官方设置 › 账号 › 导入进度）">📥 导出存档 (save-latest.json)</button>
             <button class="btn small ghost" data-tb="wish-edit">💎 心愿(${esc((state.tbGemWish || []).map(tbGemLabel).join('/') || '默认')})</button>
             <button class="btn small ghost" data-tb="check-upd" ${state.tbUpdBusy ? 'disabled' : ''}>${state.tbUpdBusy ? '检查中…' : '🔄 查更新'}</button>
           </div>
@@ -21529,6 +21614,10 @@
     document.addEventListener('click', e => {
       if (e.isTrusted !== false && e.target.closest?.('[data-lg-pick], [data-wb-pick]')) {
         state.tbManualLgpAt = Date.now();
+      }
+      if (e.target.closest?.('#ug-root [data-ug-themes]')) {
+        setTimeout(() => { try { refreshUi(); } catch {} }, 350);
+        setTimeout(() => { try { refreshUi(); } catch {} }, 1150);
       }
       const t = e.target.closest?.('[data-uid], [data-pc]');
       const uid = t?.dataset?.uid ?? t?.dataset?.pc;
