@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.55
-// @description  精简稳定全能版 v55（适配游戏 v0.6.422）：① 修复地下通道 K 值模拟器敌人伤害少算一半（0.45→0.90）的严重 Bug，补齐官方每战自动挑克制队友与暴击模拟、放开 300 层上限（预测层数与官方「约第 XXX 层」精准对齐，杜绝误留低阶宠漏拿至尊晶洞）；② 同步适配 v0.6.422（挑战阿尔宙斯排除借宠推荐）；③ 完整保留闪球/闪蛋前置雷达、地下换通道助手与培育屋蛋号提示。
+// @version      1.20.9-lite.56
+// @description  精简稳定全能版 v56（适配游戏 v0.6.422）：① 修复地下通道频繁误推「1 层起步」的排序缺陷（解锁 25 层后直接排除无意义 1 层、同至尊数一律优先最高起跑层如 150 层、并计入挖墙耗时避免为 1 颗低层晶洞多挂 1~2 小时，弹窗新增预计耗时提示）；② 包含 v55 地下模拟器 0.90× 真实伤害修复与官方自动挑克制队友。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.55';
+  const SCRIPT_VER = '1.20.9-lite.56';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -13514,9 +13514,10 @@
         if (adv?.action === 'reroll') rerollHint = `<div style="margin-top:2px;color:#4ade80">💡 本通道这趟没至尊：可回地下主界面点「🔄 换通道（${adv.cost}碎片）」，换 1 次命中率约 ${adv.hitPct}%</div>`;
         else if (adv?.action === 'skip') rerollHint = `<div style="margin-top:2px;opacity:.8">⏸ 这趟所有通道都没至尊，无需换通道，直接发车推进到下一趟即可</div>`;
       }
+      const minTag = kr.estMin ? `（约 ${kr.estMin} 分钟）` : '';
       return `<div class="pcopt-lent-tip" style="border-color:rgba(250,204,21,.45);background:rgba(250,204,21,.1);display:block">
         <div>🎯 <b>本趟预计收获</b>：${gTags.join(' / ') || '普通晶洞'} · 碎片约 <b>+${Math.round(kr.shards)}</b></div>
-        <div style="margin-top:2px">📍 建议选「<b>${kr.startFloor} 层起跑</b>」→ 稳推至 <b>${kr.safeFloor} 层</b>（正常约 ${kr.medFloor} 层）${supAt}${nxtTxt}</div>
+        <div style="margin-top:2px">📍 建议选「<b>${kr.startFloor} 层起跑</b>」${minTag}→ 稳推至 <b>${kr.safeFloor} 层</b>（正常约 ${kr.medFloor} 层）${supAt}${nxtTxt}</div>
         ${rerollHint}
       </div>`;
     })() : '';
@@ -16804,17 +16805,30 @@
     const eqShards = shards + geodeEq;
     const supremeHits = lootTable.supremeFloors.filter(f => f <= fl);
     const nextSupreme = lootTable.supremeFloors.find(f => f > fl && f <= fl + 25) || null;
+    const wallFrom = U.WALL_FROM || { 25: 28000, 50: 25000, 75: 22000, 100: 18000, 150: 10000 };
+    const wallDeepFrom = U.WALL_DEEP?.FROM ?? 250, wallDeepMs = U.WALL_DEEP?.MS ?? 5000;
+    const baseWallMs = wallFrom[startFloor] ?? (U.WALL_MS ?? 30000);
+    const floorsWalked = Math.max(0, dep.safeFloor - startFloor + 1);
+    const deepFloors = Math.max(0, dep.safeFloor - Math.max(startFloor, wallDeepFrom) + 1);
+    const normalFloors = Math.max(0, floorsWalked - deepFloors);
+    const estMin = Math.max(1, Math.round((normalFloors * (baseWallMs + 4000) + deepFloors * (wallDeepMs + 5500)) / 60000));
     return {
-      k, startFloor, safeFloor: dep.safeFloor, medFloor: dep.medFloor, avgGuards: dep.avgGuards,
+      k, startFloor, safeFloor: dep.safeFloor, medFloor: dep.medFloor, avgGuards: dep.avgGuards, estMin,
       geodes, supreme: geodes[4], legend: geodes[3], rare: geodes[2],
       shards, money, plates, fossils, geodeEq, eqShards, supremeHits, nextSupreme,
     };
   }
   function underKGoalScore(r, goal = 'supreme') {
     if (!r) return -Infinity;
-    if (goal === 'legend') return (r.supreme * 2.5 + r.legend) * 1e7 + r.rare * 1e4 + r.eqShards + r.safeFloor;
-    if (goal === 'shards') return r.eqShards * 100 + r.safeFloor;
-    return r.supreme * 1e9 + r.legend * 1e6 + r.rare * 1e4 + r.eqShards + r.safeFloor;
+    const viable = r.safeFloor >= r.startFloor + 10 ? 1 : 0;
+    if (goal === 'legend') {
+      return viable * 1e8 + r.supreme * 1e9 + r.legend * 2e7 + r.startFloor * 3e5 + r.rare * 1e4 + r.eqShards + r.safeFloor;
+    }
+    if (goal === 'shards') {
+      return viable * 1e8 + (r.eqShards / Math.max(10, r.estMin || 20)) * 1e4 + r.eqShards + r.startFloor * 100 + r.safeFloor;
+    }
+    // v56：默认至尊优先 — 第一比至尊数，平手优先存活且最高起跑层（150 速度 3× 且倍率 1.3×，绝不为了低层多 1 颗传说退到 1/25 层多挂 1~2 小时）
+    return r.supreme * 1e9 + viable * 5e8 + r.startFloor * 2e6 + r.legend * 1e5 + r.rare * 1e3 + r.eqShards + r.safeFloor * 10;
   }
   function underKBestStartForTeam(save, data, eng, team, theme, kCtx, goal = 'supreme') {
     let best = null, bestSc = -Infinity;
@@ -16836,7 +16850,9 @@
     const budgetMs = opts.budgetMs ?? 800;
     const k = opts.k != null ? opts.k : underKCurrentN(save);
     const bestEver = underBestOf(save);
-    const starts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
+    const rawStarts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
+    // v56：1 层与 25 层掉落倍率完全相同（1.0×）且 1~24 层高阶晶洞全 0%，解锁 25 层后直接排除 1 层；倒序优先高起跑层
+    const starts = (bestEver >= 25 ? rawStarts.filter(f => f > 1) : rawStarts).slice().reverse();
     const maxFloorSim = Math.max(340, Math.min(420, bestEver + 80));
     const scored = scoreCandidates(eng, data, foes, cands, cap, true);
     rankCandidates(scored, state.preset);
@@ -16956,7 +16972,8 @@
       Object.keys(save?.under?.plates || {}).length,
     ].join('|');
     if (ugKScanCache.sig === sig && ugKScanCache.res) return ugKScanCache.res;
-    const starts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => best >= f)];
+    const rawStarts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => best >= f)];
+    const starts = (best >= 25 ? rawStarts.filter(f => f > 1) : rawStarts).slice().reverse();
     const reachCap = Math.max(120, Math.min(400, best));
     const evalThemeBest = th => {
       let bestHit = null;
@@ -16964,7 +16981,8 @@
         const tbl = underKLootTable(save, data, th, st, k, reachCap);
         const sup = tbl.supremeFloors.filter(f => f <= reachCap);
         const leg = tbl.legendFloors.filter(f => f <= reachCap);
-        const sc = sup.length * 1000 + leg.length * 10;
+        // v56：先比至尊晶洞数，至尊相同时永远优先最高起跑层（150 层速度 3× + 倍率 1.3×），绝不为了蹭低层传说退回 1/25 层
+        const sc = sup.length * 1e6 + st * 100 + leg.length;
         if (!bestHit || sc > bestHit.sc) bestHit = { st, sup, leg, sc };
       }
       return bestHit || { st: starts[0] || 1, sup: [], leg: [], sc: 0 };
@@ -17049,7 +17067,8 @@
     const U = data?.cfg?.UNDERGROUND || {};
     const bestEver = underBestOf(save);
     const allStarts = [1, ...(U.START_FLOORS || [25, 50, 75, 100, 150]).filter(f => bestEver >= f)];
-    const starts = fastOnlyStarts?.length ? fastOnlyStarts.filter(f => allStarts.includes(f)) : allStarts;
+    const defStarts = bestEver >= 25 ? allStarts.filter(f => f > 1) : allStarts;
+    const starts = fastOnlyStarts?.length ? fastOnlyStarts.filter(f => allStarts.includes(f)) : defStarts;
     if (!starts.length) starts.push(allStarts[allStarts.length - 1] || 1);
     const maxUnlocked = allStarts[allStarts.length - 1] || 1;
     const sBonus = U.START_BONUS || { 50: 1.05, 75: 1.1, 100: 1.15, 150: 1.3 };
