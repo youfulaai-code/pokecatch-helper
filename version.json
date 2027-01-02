@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.59",
-  "updatedAt": "2027-01-02T14:54:14.803Z",
-  "note": "v59: 分赛道梯度排位(仅推闪光)+红蓝方块洗口味 / 大后期界面自动瘦身 / 交换页异色优先助手 / 闪球8发滚动路线+里程碑芯片",
+  "version": "1.20.9-lite.60",
+  "updatedAt": "2027-01-02T15:45:08.219Z",
+  "note": "v60: 神奇糖黄条接入梯度/仅推闪光/忽略 / 全库存扫地下通道与外派宠 / Mega与非Mega分开排位 / 阿尔宙斯形态宝石键+已有闪Mega免重推+神兽不入交换弹药",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/version.json"
 }
