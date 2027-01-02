@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.50",
-  "updatedAt": "2027-01-01T08:51:17.951Z",
-  "note": "v50: 新增一键导出 save-latest.json 功能",
+  "version": "1.20.9-lite.51",
+  "updatedAt": "2027-01-02T02:58:10.270Z",
+  "note": "v51: 适配 v0.6.421（地下K雷达洗主题建议、避让save.road、去过时拆石提示、基拉祈与异色百变怪提示、世界首领弹窗折叠及SaveImport校验）",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
-  "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/pokecatch-optimizer-lite.user.js"
+  "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/version.json"
 }
