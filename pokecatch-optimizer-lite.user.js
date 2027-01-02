@@ -2,8 +2,8 @@
 // @name         Poke'Catch 队伍优化器（精简稳定版）
 // @name:en      Poke'Catch Team Optimizer (Lite & Stable Edition)
 // @namespace    pokecatch-helper-zh-lite
-// @version      1.20.9-lite.51
-// @description  精简稳定全能版 v51（适配游戏 v0.6.421）：① 地下本地 K 值至尊晶洞雷达接入新版「碎片洗主题」收益建议（实时算今日洗价与其余候选主题至尊落点，点官方案钮后秒刷）；② 地下自动发车同步避让 save.road 冒险队成员，根治触发官方确认框卡车；③ 清理过时「常见宝石可拆碎片」误导提示，基拉祈雷达精准识别系统减少动态效果、培育屋领航识别异色百变怪错位；④ 世界首领选队弹窗适配官方双护盾优化轻量化折叠，并核验一键导出 save-latest.json 100% 兼容官方导入进度。
+// @version      1.20.9-lite.52
+// @description  精简稳定全能版 v52（适配游戏 v0.6.421）：① 接入阿尔宙斯三属性精英战（WorldBoss.trio）完整三阶段切形态模拟与专属 trioHp/power 系数（修正血量高估 33.4%、制裁光砾按石板切属性及阶段锁溢出伤害，推荐阵容与胜率对齐官方）；② 新增「🎯 bossN 捕获狙击雷达 + 🛑 防吃闪球自动刹车」（直读共享 bosscatch 队列预告下发 1%/1.18%/1.76%/4% 必中球号，临近设定球数自动叫停并撤出每日团战/普神洞窟/游走追猎，绝不误杀异色✦与周二Mega）。
 // @author       GrumpyOwl（汉化：mblicx｜精简与挂机稳定增强：Antigravity）
 // @license      MIT
 // @homepageURL  https://github.com/youfulaai-code/pokecatch-helper
@@ -30,7 +30,7 @@
   const DAYFILE_KEY = 'pokecatch.dayfile';
   const DITTO_ID = 132;
   const VERSION = '1.20.9';
-  const SCRIPT_VER = '1.20.9-lite.51';
+  const SCRIPT_VER = '1.20.9-lite.52';
   const UPDATE_SCRIPT_URL = 'https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js';
   const UPDATE_META_URLS = [
     'https://youfulaai-code.github.io/pokecatch-helper/version.json',
@@ -4406,6 +4406,16 @@
     const foeId = zone.forms[Math.floor(wkStart / (7 * 864e5)) % zone.forms.length];
     return foeId === zone.id ? zone : { ...zone, id: foeId, formId: foeId, zoneId: zone.id };
   }
+  // v52：阿尔宙斯三属性精英战（WorldBoss.trio）精确石板形态映射与专属系数（对齐 app.f69a4c4cb9.js）
+  const ARCEUS_PLATE_ORDER = ['fire', 'water', 'grass', 'electric', 'ice', 'fighting', 'poison', 'ground', 'flying', 'psychic', 'bug', 'rock', 'ghost', 'dragon', 'dark', 'steel', 'fairy'];
+  const ARCEUS_TRIO_HP_DEFAULT = [1.28, 1.64, 1.18, 1.27]; // [shinyHp, normalHp, shinyPow, normalPow]
+  const ARCEUS_WT = [1.6, 1.41, 1.25, 1.11, 1, 1];
+  const ARCEUS_WE = [0.505, 0.618, 0.767, 0.877, 0.96, 0.885];
+  function arceusPlateFormId(type) {
+    if (!type || type === 'normal') return 493;
+    const idx = ARCEUS_PLATE_ORDER.indexOf(type);
+    return idx >= 0 ? 49301 + idx : 493;
+  }
   function legendBoss(zone, tier, team, eng, data) {
     const cfg = data.cfg;
     const sp = data.species[zone.id];
@@ -4416,6 +4426,8 @@
     const effTier = chroma ? 5 : tier;
     const rank = effTier ? Math.min(cfg.UNDERGROUND?.RANK_MAX ?? 5, Math.max(0, Math.floor(+effTier))) : 0;
     const chromaSb = chroma ? Math.round((E.CHROMA?.STAT ?? 0.15) * 100) : null;
+    const isTrio = !!(effTier > 0 && zone.id === 493 && Array.isArray(zone.trioTypes) && zone.trioTypes.length >= 2 && !zone.trioTypes.includes(null));
+    const trioTypes = isTrio ? zone.trioTypes.slice() : null;
     const mon = { id: zone.id, level, types: sp.types, ...(!zone.mch ? { noHpBoost: true } : {}),
       ...(rank ? { rank } : {}), ...((zone.shiny || chroma) ? { shiny: true } : {}),
       ...(chromaSb != null ? { sb: chromaSb, owned: false } : {}) };
@@ -4439,10 +4451,18 @@
     const fk = (!effTier && zone.formKnobs?.[foeKey]) || null;
     const baseHp = E.BASE?.hp ?? cfg.LEGEND_ZONE?.HP ?? 3;
     const basePower = E.BASE?.power ?? cfg.LEGEND_ZONE?.POWER ?? .5;
-    const hpKnob = effTier ? (ov?.hp ?? baseHp * adjRow[0] * chr[0] * eliteHp)
-      : ((fk?.hp ?? zone.hp ?? cfg.LEGEND_ZONE?.HP ?? 3) * aura);
-    const powerKnob = effTier ? (ov?.power ?? basePower * adjRow[1] * chr[1] * elitePower)
-      : ((fk?.power ?? zone.power ?? cfg.LEGEND_ZONE?.POWER ?? .5) * aura * aura);
+    let hpKnob, powerKnob;
+    if (isTrio) {
+      const thp = (Array.isArray(zone.trioHp) && zone.trioHp.length >= 4) ? zone.trioHp : ARCEUS_TRIO_HP_DEFAULT;
+      const tIdx = chroma ? 5 : Math.max(0, Math.min(4, effTier - 1));
+      hpKnob = ov?.hp ?? thp[chroma ? 0 : 1] * (ARCEUS_WT[tIdx] ?? 1);
+      powerKnob = ov?.power ?? basePower * (thp[chroma ? 2 : 3] ?? 1) * (ARCEUS_WE[tIdx] ?? 1);
+    } else {
+      hpKnob = effTier ? (ov?.hp ?? baseHp * adjRow[0] * chr[0] * eliteHp)
+        : ((fk?.hp ?? zone.hp ?? cfg.LEGEND_ZONE?.HP ?? 3) * aura);
+      powerKnob = effTier ? (ov?.power ?? basePower * adjRow[1] * chr[1] * elitePower)
+        : ((fk?.power ?? zone.power ?? cfg.LEGEND_ZONE?.POWER ?? .5) * aura * aura);
+    }
     const hp = Math.floor(maxHp * (1 + (cfg.ENEMY_HP_PER_ALLY ?? .7) * (cfg.TEAM_SIZE - 1)) * hpKnob);
     const resist = effTier ? (E.RESIST?.[effTier] ?? 1) : 1;
     const burst = zone.burst ? data.moves[zone.burst] : null;
@@ -4458,83 +4478,108 @@
     };
     const wxKey = (wxDmg ? JSON.stringify(wxDmg) : '') + (isNightZone ? '|n' : '');
     const memo = (eng.hitMemo ||= new Map());
-    const zoneKey = zone.id + '|' + (zone.dmgMult ?? 1) + '|' + (rank || 0) + '|' + (zone.shiny ? 's' : '') + '|' + (zone.weather || '') + '|' + wxKey;
-    const perZone = memo.get(zoneKey) || memo.set(zoneKey, new WeakMap()).get(zoneKey);
     const statMul = (cat, st) => {
       if (!st) return 1;
       const fx = cfg.STATUS_FX?.STAT?.[st];
       if (!fx) return 1;
       return ((cat === 'phys' && fx[0] === 'atk') || (cat === 'spec' && fx[0] === 'spa')) ? fx[1] : 1;
     };
-    const rawHit = target => {
-      let v = perZone.get(target);
-      if (v == null) { v = rawHitOf(target); perZone.set(target, v); }
-      return v;
+    const buildPhaseHit = (phMon, phTypes, phBurstKey, phBurst, keyTag) => {
+      const perZone = memo.get(keyTag) || memo.set(keyTag, new WeakMap()).get(keyTag);
+      const rawHitOf = target => {
+        const targetTypes = data.species[target.id]?.types || target.types || [];
+        const mainMv = eng.bestMove(phMon, targetTypes, target, wxOf, wxKey);
+        const main = mainMv ? eng.moveDamage(phMon, target, mainMv) * wxOf(mainMv.type) : eng.bestDamage(phMon, target);
+        const mainCat = mainMv?.cat || 'spec';
+        const mainAcc = mainMv?.acc ?? 100;
+        const cm = zoneCounterMove(phMon, target, zone, eng, data);
+        const c = cm ? eng.moveDamage(phMon, target, cm) * wxOf(cm.type) : 0;
+        const cCat = cm?.cat || mainCat;
+        const cAcc = cm?.acc ?? 100;
+        const burstImmune = !!(phBurst && eng.typeEff(phBurst.type, targetTypes) === 0);
+        const bMv = (phBurst && !burstImmune)
+          ? { type: phBurst.type, cat: phBurst.cat, power: eng.movePower(phBurstKey || zone.burst), acc: eng.moveAcc(phBurstKey || zone.burst) }
+          : mainMv;
+        const b = bMv ? eng.moveDamage(phMon, target, bMv) * wxOf(bMv.type) : main;
+        const bCat = bMv?.cat || mainCat;
+        const bAcc = bMv?.acc ?? 100;
+        return { main, mainCat, mainAcc, c, cCat, cAcc, b, bCat, bAcc };
+      };
+      const rawHitFn = target => {
+        let v = perZone.get(target);
+        if (v == null) { v = rawHitOf(target); perZone.set(target, v); }
+        return v;
+      };
+      const damageToFn = (target, aliveN = cfg.TEAM_SIZE, bossStatus = null) => {
+        const p = rawHitFn(target);
+        const n = Math.max(1, Math.min(cfg.TEAM_SIZE, aliveN || cfg.TEAM_SIZE));
+        const rage = cfg.LEGEND_ZONE?.RAGE ?? 8;
+        const dm = zone.dmgMult ?? 1;
+        const lz = cfg.LEGEND_ZONE || {};
+        const mDmg = p.main * statMul(p.mainCat, bossStatus);
+        const cDmg = p.c * statMul(p.cCat, bossStatus);
+        const bDmg = p.b * statMul(p.bCat, bossStatus);
+        const perRound = mDmg / n * dm + ((rage - 1) / rage) * (lz.COUNTER ?? .3) * cDmg + (n / rage) * (lz.BURST ?? 1) * bDmg;
+        return perRound * powerKnob;
+      };
+      const aoePoolMap = new Map();
+      for (const [lv, key] of learnOfSim(phMon)) {
+        if (lv > level || cfg.MOVE_BLACKLIST.includes(key)) continue;
+        const mv = (key === 'judgment' && phBurstKey && phBurstKey !== 'judgment') ? phBurst : data.moves[key];
+        if (!mv) continue;
+        const mvKey = (key === 'judgment' && phBurstKey) ? phBurstKey : key;
+        const power = eng.movePower(mvKey, phMon) || mv.power || 0;
+        if (power <= 0) continue;
+        const acc = eng.moveAcc(mvKey, phMon) || mv.acc || 100;
+        const stab = (phTypes || []).includes(mv.type) ? 1.5 : 1;
+        const effPow = power * stab * wxOf(mv.type) * (acc / 100);
+        const sig = mv.type + '|' + mv.cat;
+        const prev = aoePoolMap.get(sig);
+        if (!prev || effPow > prev.effPow) aoePoolMap.set(sig, { key: mvKey, type: mv.type, cat: mv.cat, power, acc, effPow });
+      }
+      return { rawHit: rawHitFn, damageTo: damageToFn, aoePool: [...aoePoolMap.values()] };
     };
-    const damageTo = (target, aliveN = cfg.TEAM_SIZE, bossStatus = null) => {
-      const p = rawHit(target);
-      const n = Math.max(1, Math.min(cfg.TEAM_SIZE, aliveN || cfg.TEAM_SIZE));
-      const rage = cfg.LEGEND_ZONE?.RAGE ?? 8;
-      const dm = zone.dmgMult ?? 1;
-      const lz = cfg.LEGEND_ZONE || {};
-      const mDmg = p.main * statMul(p.mainCat, bossStatus);
-      const cDmg = p.c * statMul(p.cCat, bossStatus);
-      const bDmg = p.b * statMul(p.bCat, bossStatus);
-      const perRound = mDmg / n * dm + ((rage - 1) / rage) * (lz.COUNTER ?? .3) * cDmg + (n / rage) * (lz.BURST ?? 1) * bDmg;
-      return perRound * powerKnob;
-    };
-    const rawHitOf = target => {
-      const targetTypes = data.species[target.id]?.types || target.types || [];
-      const mainMv = eng.bestMove(mon, targetTypes, target, wxOf, wxKey);
-      const main = mainMv ? eng.moveDamage(mon, target, mainMv) * wxOf(mainMv.type) : eng.bestDamage(mon, target);
-      const mainCat = mainMv?.cat || 'spec';
-      const mainAcc = mainMv?.acc ?? 100;
-      const cm = zoneCounterMove(mon, target, zone, eng, data);
-      const c = cm ? eng.moveDamage(mon, target, cm) * wxOf(cm.type) : 0;
-      const cCat = cm?.cat || mainCat;
-      const cAcc = cm?.acc ?? 100;
-      const burstImmune = !!(burst && eng.typeEff(burst.type, targetTypes) === 0);
-      const bMv = (burst && !burstImmune)
-        ? { type: burst.type, cat: burst.cat, power: eng.movePower(zone.burst), acc: eng.moveAcc(zone.burst) }
-        : mainMv;
-      const b = bMv ? eng.moveDamage(mon, target, bMv) * wxOf(bMv.type) : main;
-      const bCat = bMv?.cat || mainCat;
-      const bAcc = bMv?.acc ?? 100;
-      return { main, mainCat, mainAcc, c, cCat, cAcc, b, bCat, bAcc };
-    };
+    const baseZoneKey = zone.id + '|' + (zone.dmgMult ?? 1) + '|' + (rank || 0) + '|' + (mon.shiny ? 's' : '') + '|' + (zone.weather || '') + '|' + wxKey;
     const bossSt = eng.statsOf(mon);
     const mainBiasCat = (burst?.cat) || ((bossSt?.spa ?? 0) >= (bossSt?.atk ?? 0) ? 'spec' : 'phys');
-    // 收集 Boss 实际可用的全部攻击招式（供真实 ir() 全体 AOE 统一择优使用，避免对不同队友同时放不同招式）
-    const aoePoolMap = new Map();
-    for (const [lv, key] of learnOfSim(mon)) {
-      if (lv > level || cfg.MOVE_BLACKLIST.includes(key)) continue;
-      const mv = data.moves[key];
-      if (!mv) continue;
-      const power = eng.movePower(key, mon);
-      if (power <= 0) continue;
-      const acc = eng.moveAcc(key, mon);
-      const stab = (sp.types || []).includes(mv.type) ? 1.5 : 1;
-      const effPow = power * stab * wxOf(mv.type) * (acc / 100);
-      const sig = mv.type + '|' + mv.cat;
-      const prev = aoePoolMap.get(sig);
-      if (!prev || effPow > prev.effPow) aoePoolMap.set(sig, { key, type: mv.type, cat: mv.cat, power, acc, effPow });
-    }
-    const aoePool = [...aoePoolMap.values()];
     const confSelfDmg = Math.max(1, Math.floor((2 * level / 5 + 2) * 40 * (bossSt?.atk || 1) / Math.max(1, bossSt?.def || 1) / 50 + 2));
+    if (isTrio) {
+      const phases = trioTypes.map(t => {
+        const fid = arceusPlateFormId(t);
+        const fmon = { ...mon, id: fid, types: [t] };
+        const fBurstKey = (t !== 'normal' && zone.burst === 'judgment') ? 'judgment-' + t : zone.burst;
+        const fBurst = fBurstKey
+          ? (data.moves[fBurstKey] || (zone.burst === 'judgment' && data.moves.judgment ? { ...data.moves.judgment, type: t } : null))
+          : null;
+        const phBuilt = buildPhaseHit(fmon, [t], fBurstKey, fBurst, baseZoneKey + '|trio:' + fid + ':' + t);
+        return { type: t, id: fid, types: [t], mon: fmon, burstKey: fBurstKey, burst: fBurst, ...phBuilt };
+      });
+      const avgDmgTo = (target, aliveN = cfg.TEAM_SIZE, bossStatus = null) =>
+        phases.reduce((a, ph) => a + ph.damageTo(target, aliveN, bossStatus), 0) / phases.length;
+      return {
+        zone, mon, types: trioTypes, isTrio: true, trioTypes, phases, level, maxHp, hp, resist, powerKnob,
+        damageTo: avgDmgTo, rawHit: phases[0].rawHit,
+        wxOf, wxKey, statMul, spe: bossSt?.spe ?? 100, mainBiasCat, aoePool: phases[0].aoePool, aura, confSelfDmg
+      };
+    }
+    const built = buildPhaseHit(mon, sp.types, zone.burst, burst, baseZoneKey);
     return {
-      zone, mon, types: sp.types, level, maxHp, hp, resist, powerKnob, damageTo, rawHit,
-      wxOf, wxKey, statMul, spe: bossSt?.spe ?? 100, mainBiasCat, aoePool, aura, confSelfDmg
+      zone, mon, types: sp.types, isTrio: false, phases: null, level, maxHp, hp, resist, powerKnob,
+      damageTo: built.damageTo, rawHit: built.rawHit,
+      wxOf, wxKey, statMul, spe: bossSt?.spe ?? 100, mainBiasCat, aoePool: built.aoePool, aura, confSelfDmg
     };
   }
   const bossHurt = (cfg, tier) => { const t = tier === 6 ? 5 : tier; return t ? (cfg.ELITE?.HURT?.[t] ?? cfg.BOSS_STATUS?.HURT ?? 60) : (cfg.BOSS_STATUS?.HURT ?? 60); };
   const bossResist = tier => { const t = tier === 6 ? 5 : tier; return t ? (state.data.cfg.ELITE?.RESIST?.[t] ?? 1) : 1; };
   const statusPlanMemo = new WeakMap();
-  function legendStatusPlan(c, boss, tier, eng, data) {
+  function legendStatusPlan(c, boss, tier, eng, data, phase = null) {
     let per = statusPlanMemo.get(c);
     if (!per) statusPlanMemo.set(c, per = new Map());
-    const key = boss.mon.id + '|' + tier + '|' + (boss.mon.shiny ? 's' : '') + '|' + (c.proj?.ban?.join(',') || '');
+    const pMon = phase?.mon || boss.mon;
+    const pTypes = phase?.types || boss.types;
+    const key = pMon.id + '|' + pTypes.join(',') + '|' + tier + '|' + (pMon.shiny ? 's' : '') + '|' + (c.proj?.ban?.join(',') || '');
     let base = per.get(key);
-    if (!base) per.set(key, base = legendStatusBase(c, boss, tier, eng, data));
+    if (!base) per.set(key, base = legendStatusBase(c, boss, tier, eng, data, phase));
     const tick = boss.hp / bossHurt(data.cfg, tier);
     return {
       land: base.land, dot: tick * base.dotP, para: tick * base.paraP,
@@ -4542,18 +4587,20 @@
       sm: base.sm, sec: base.sec
     };
   }
-  function legendStatusBase(c, boss, tier, eng, data) {
+  function legendStatusBase(c, boss, tier, eng, data, phase = null) {
     const cfg = data.cfg;
     if (!cfg.BOSS_STATUS) return { land: {}, dotP: 0, paraP: 0, lockP: 0, poisonUp: 0, burnUp: 0, sm: null, sec: null };
+    const pMon = phase?.mon || boss.mon;
+    const pTypes = phase?.types || boss.types;
     const canLand = { poison: 0, burn: 0, paralysis: 0, sleep: 0, freeze: 0 };
-    const sm = simStatusMove(c.proj, boss.mon);            // the game's cr(): its status move
-    const atk = eng.bestMove(c.proj, boss.types, boss.mon, boss.wxOf, boss.wxKey);          // the game's Rt(): its attack
+    const sm = simStatusMove(c.proj, pMon);            // the game's cr(): its status move
+    const atk = eng.bestMove(c.proj, pTypes, pMon, boss.wxOf, boss.wxKey);          // the game's Rt(): its attack
     const res = bossResist(tier);
     const smRate = sm ? (cfg.STATUS_MOVE_CHANCE ?? .3) : 0;
     if (sm && sm.status in canLand) canLand[sm.status] += smRate * sm.chance / 100;
     const secRaw = atk && data.statusMoves?.[atk.key];
     let sec = null;
-    if (secRaw && (secRaw[0] in canLand || secRaw[0] === 'confusion') && canStatus(boss.mon, secRaw[0])) {
+    if (secRaw && (secRaw[0] in canLand || secRaw[0] === 'confusion') && canStatus(pMon, secRaw[0])) {
       const ch = Math.min(secRaw[1], statusCap(atk.key));
       if (secRaw[0] in canLand) canLand[secRaw[0]] += (1 - smRate) * (atk.acc / 100) * ch / 100;
       sec = { status: secRaw[0], chance: ch * res };
@@ -4573,6 +4620,25 @@
     };
   }
   function legendParts(c, boss, tier, eng, data) {
+    if (boss.phases?.length > 1) {
+      const phs = boss.phases;
+      let dpsSum = 0, dmgTakenSum = 0, dotSum = 0, paraSum = 0, debuffSum = 0;
+      const land = { poison: 0, burn: 0, paralysis: 0, sleep: 0, freeze: 0 };
+      for (const ph of phs) {
+        const mv = eng.bestMove(c.proj, ph.types, ph.mon, boss.wxOf, boss.wxKey);
+        if (mv) dpsSum += eng.damage(c.proj, ph.mon, mv, eng.typeEff(mv.type, ph.types)) * boss.wxOf(mv.type) * (mv.acc / 100);
+        dmgTakenSum += ph.damageTo(c.proj);
+        const st = legendStatusPlan(c, boss, tier, eng, data, ph);
+        dotSum += st.dot; paraSum += st.para;
+        debuffSum += boss.mainBiasCat === 'spec' ? (st.poisonUp || 0) : (st.burnUp || 0);
+        for (const k of Object.keys(land)) land[k] += (st.land[k] || 0) / phs.length;
+      }
+      const n = phs.length;
+      const dps = dpsSum / n;
+      const alive = Math.min(400, c.hp / Math.max(1, dmgTakenSum / n));
+      const debuffCredit = (debuffSum / n) > 0 ? boss.hp * 0.14 * (debuffSum / n) : 0;
+      return { value: dps * alive, dps, alive, dot: dotSum / n + debuffCredit, para: paraSum / n, land };
+    }
     const mv = eng.bestMove(c.proj, boss.types, boss.mon, boss.wxOf, boss.wxKey);
     let dps = 0;
     if (mv) dps = eng.damage(c.proj, boss.mon, mv, eng.typeEff(mv.type, boss.types)) * boss.wxOf(mv.type) * (mv.acc / 100);
@@ -4640,11 +4706,18 @@
     const counterK = (lz.COUNTER ?? .3) * pk * staticDmg;
     const burstK = (lz.BURST ?? 1) * pk * staticDmg;
     const aoeK = dm * pk;
-    return team.map(c => {
-      const mv = eng.bestMove(c.proj, boss.types, boss.mon, boss.wxOf, boss.wxKey);
+    const pIf = cfg.POWER_IF || {}, pHp = cfg.POWER_HP || {};
+    const toRaw = (val, acc) => (val > 0 && acc > 0) ? (val / (0.925 * (acc / 100))) : 0;
+    const compilePhase = (c, ph) => {
+      const pMon = ph ? ph.mon : boss.mon;
+      const pTypes = ph ? ph.types : boss.types;
+      const pRawHit = ph ? ph.rawHit : boss.rawHit;
+      const pDmgTo = ph ? ph.damageTo : boss.damageTo;
+      const pAoePool = ph ? ph.aoePool : boss.aoePool;
+      const mv = eng.bestMove(c.proj, pTypes, pMon, boss.wxOf, boss.wxKey);
       const wx = mv ? boss.wxOf(mv.type) : 1;
-      const eff = mv ? eng.typeEff(mv.type, boss.types) : 0;
-      const base = mv ? eng.damage(c.proj, boss.mon, mv, eff) * wx : 0;
+      const eff = mv ? eng.typeEff(mv.type, pTypes) : 0;
+      const base = mv ? eng.damage(c.proj, pMon, mv, eff) * wx : 0;
       const mh = mv ? (cfg.MULTI_HIT?.[mv.key] ?? null) : null;
       let multiScale = null;
       if (mh != null && base > 0) {
@@ -4653,30 +4726,25 @@
         else if (mh === '2-5') multiScale = { kind: '2-5', perHit: (base / 0.925) * ((data.moves[mv.key]?.power || 0) / totalPow) };
         else if (typeof mh === 'number' && mh > 1) multiScale = { kind: 'fixed', n: mh, perHit: (base / 0.925) / mh };
       }
-      const rh = boss.rawHit(c.proj);
-      const toRaw = (val, acc) => (val > 0 && acc > 0) ? (val / (0.925 * (acc / 100))) : 0;
-      const st = eng.statsOf(c.proj);
-      const plan = legendStatusPlan(c, boss, tier, eng, data);
+      const rh = pRawHit(c.proj);
+      const plan = legendStatusPlan(c, boss, tier, eng, data, ph);
       const targetTypes = data.species[c.proj.id]?.types || c.proj.types || [];
-      const aoeByMv = (boss.aoePool || []).map(bmv => {
+      const aoeByMv = (pAoePool || []).map(bmv => {
         const e2 = eng.typeEff(bmv.type, targetTypes);
         if (e2 === 0) return 0;
-        const d = eng.damage(boss.mon, c.proj, bmv, e2) * boss.wxOf(bmv.type);
+        const d = eng.damage(pMon, c.proj, bmv, e2) * boss.wxOf(bmv.type);
         return (d / 0.925) * aoeK;
       });
-      // v0.6.40：仅对学会 POWER_IF（祸不单行/毒液冲击/盐水/硬撑等）或 POWER_HP（喷火/喷水/捏碎/抓狂/起死回生）的宝可梦预编译动态选招列表（其余 95% 零开销）
-      const pIf = cfg.POWER_IF || {}, pHp = cfg.POWER_HP || {};
       const dmgList = eng.compiledMoves(c.proj).dmg;
       let dynMoves = null, fbRaw = 0, fbAcc100 = 100, fbType = null;
       if (dmgList.some(m => pIf[m.key] || pHp[m.key])) {
         dynMoves = [];
         for (const m of dmgList) {
           const ifRule = pIf[m.key] || null, hpRule = pHp[m.key] || null;
-          const e3 = eng.typeEff(m.type, boss.types);
+          const e3 = eng.typeEff(m.type, pTypes);
           if (e3 === 0) continue;
           const w3 = boss.wxOf(m.type);
-          // 用无动态倍率的基础招式威力计算 1.0x 原始伤害，战斗中按实时倍率缩放
-          const baseNoDyn = eng.damage(c.proj, boss.mon, { type: m.type, cat: m.cat, power: m.power, acc: m.acc }, e3) * w3;
+          const baseNoDyn = eng.damage(c.proj, pMon, { type: m.type, cat: m.cat, power: m.power, acc: m.acc }, e3) * w3;
           const raw1 = baseNoDyn / 0.925;
           if (ifRule || hpRule) {
             dynMoves.push({ key: m.key, type: m.type, raw1, bp: m.power || 1, acc100: m.acc, accFrac: m.accFrac, ifRule, hpRule });
@@ -4687,14 +4755,21 @@
         if (!dynMoves.length) dynMoves = null;
       }
       return {
-        c, hp: c.hpCur != null ? c.hpCur : c.hp, maxHp: c.hp || 1, spe: st?.spe ?? 100,
         base, atkRaw: base / 0.925, atkType: mv?.type || null, multiScale, acc: mv ? mv.acc / 100 : 0, acc100: mv ? mv.acc : 0,
         dynMoves, fbRaw, fbAcc100, fbType,
         aoeRaw: toRaw(rh.main, rh.mainAcc) * aoeK, aoeCat: rh.mainCat, aoeAcc: rh.mainAcc, aoeByMv,
         ctrRaw: toRaw(rh.c, rh.cAcc) * counterK, ctrCat: rh.cCat, ctrAcc: rh.cAcc,
         bstRaw: toRaw(rh.b, rh.bAcc) * burstK, bstCat: rh.bCat, bstAcc: rh.bAcc,
-        hit: boss.damageTo(c.proj), plan,
+        hit: pDmgTo(c.proj), plan,
       };
+    };
+    return team.map(c => {
+      const st = eng.statsOf(c.proj);
+      if (boss.phases?.length > 1) {
+        const phases = boss.phases.map(ph => compilePhase(c, ph));
+        return { c, hp: c.hpCur != null ? c.hpCur : c.hp, maxHp: c.hp || 1, spe: st?.spe ?? 100, ...phases[0], phases };
+      }
+      return { c, hp: c.hpCur != null ? c.hpCur : c.hp, maxHp: c.hp || 1, spe: st?.spe ?? 100, ...compilePhase(c, null) };
     });
   }
   // 零 GC 高速版神兽/精英/超级团战单场战斗模拟（完整对齐 v0.6.332：含睡眠/冰冻 LOCK_MAX+LOCK_CD+FADE、麻痹衰减、RAGE_TEAM、连击与夜间增伤）
@@ -4736,11 +4811,24 @@
     const orderIdx = new Int8Array(mLen + 1); // -1 = boss, >=0 = prep index
     const orderKey = new Float64Array(mLen + 1);
     let bossHp = boss.hp, rounds = 0, rage = 0;
+    const trioLen = (boss.phases?.length > 1) ? boss.phases.length : 1;
+    let phOrder = null, phStep = 0, curPhIdx = 0, nextThresh = 0;
+    if (trioLen > 1) {
+      phOrder = Array.from({ length: trioLen }, (_, i) => i);
+      for (let i = trioLen - 1; i > 0; i--) {
+        const j = Math.floor(rnd() * (i + 1));
+        const tmp = phOrder[i]; phOrder[i] = phOrder[j]; phOrder[j] = tmp;
+      }
+      curPhIdx = phOrder[0];
+      nextThresh = Math.max(1, Math.round(boss.hp * (1 - 1 / trioLen)));
+    }
+    const bossHurtHp = dmg => { bossHp = nextThresh > 0 ? Math.max(nextThresh, bossHp - dmg) : (bossHp - dmg); };
     let bStatus = null, bConf = 0, bBit = 0, bLost = 0, bSleep = 0, bStCap = 99, bLockCd = 0;
     let srHits = 0; // shared STATUS_RESIST counter on boss (sleep/freeze/paralysis)
     let bPityMiss = false;
     const clearLock = () => { bStatus = null; bBit = 0; bLost = 0; bSleep = 0; bStCap = 99; bLockCd = lockCdSet; };
     const tryInflictBoss = (stName, chance100) => {
+      if (trioLen > 1 && !canStatus(boss.phases[curPhIdx].mon, stName)) return false;
       if (stName === 'confusion') {
         if (bConf > 0 || rnd() * 100 >= chance100) return false;
         bConf = 2 + Math.floor(rnd() * 4);
@@ -4856,13 +4944,13 @@
           }
           if (!skip && bConf > 0) {
             if (--bConf <= 0) bConf = 0;
-            else if (rnd() < confSelfHit) { bossHp -= confSelfDmg; skip = true; }
+            else if (rnd() < confSelfHit) { bossHurtHp(confSelfDmg); skip = true; }
           }
           if (!skip && bossHp > 0 && aliveN > 0) {
             // v1.20.9-lite.33：精确对齐真实游戏 Bo(S, ka, W(ua), false) —— LegendZone/Boss 自身回合为随机单体满额打击（非 1/n 摊派）
             const pos = Math.floor(rnd() * aliveN);
             const si = activeIdx[pos];
-            const p = prep[si];
+            const p = trioLen > 1 ? prep[si].phases[curPhIdx] : prep[si];
             const mult = boss.statMul(p.aoeCat, bStatus);
             const d = rollOne(p.aoeRaw * mult, p.aoeAcc, true, 0);
             hpArr[si] -= d;
@@ -4871,7 +4959,7 @@
           // 回合末异常结算（对齐 Mo()）
           if (bossHp > 0) {
             if (bStatus === 'poison' || bStatus === 'burn') {
-              bossHp -= tick;
+              bossHurtHp(tick);
               bBit++;
               if (bBit >= dotTurns) { bStatus = null; bBit = 0; }
             } else if (bStatus === 'paralysis') {
@@ -4881,7 +4969,8 @@
           }
         } else {
           if (hpArr[who] <= 0) continue;
-          const p = prep[who];
+          const slotP = prep[who];
+          const p = trioLen > 1 ? slotP.phases[curPhIdx] : slotP;
           let hitBoss = false;
           const sm = p.plan.sm;
           const canSm = sm && (sm.status === 'confusion'
@@ -4897,11 +4986,11 @@
               let mult = 1;
               if (m.hpRule) {
                 if (m.hpRule.low) {
-                  const step = Math.floor(48 * Math.min(1, Math.max(0, hpArr[who] / p.maxHp)));
+                  const step = Math.floor(48 * Math.min(1, Math.max(0, hpArr[who] / slotP.maxHp)));
                   const row = m.hpRule.low.find(([t]) => step <= t) || m.hpRule.low[m.hpRule.low.length - 1];
                   mult = (row ? row[1] : m.bp) / m.bp;
                 } else {
-                  const frac = m.hpRule.foe ? (bossHp / Math.max(1, boss.hp)) : (hpArr[who] / p.maxHp);
+                  const frac = m.hpRule.foe ? (bossHp / Math.max(1, boss.hp)) : (hpArr[who] / slotP.maxHp);
                   mult = Math.max(1 / m.bp, Math.min(1, Math.max(0, frac)));
                 }
               } else if (m.ifRule) {
@@ -4919,7 +5008,7 @@
             if (bestRaw > 0) {
               const d = rollOne(bestRaw, bestAcc, false, who);
               if (d > 0) {
-                bossHp -= d;
+                bossHurtHp(d);
                 hitBoss = true;
                 if (bestCure && bStatus === bestCure) clearLock();
                 if (bStatus === 'freeze' && bestType === 'fire') clearLock();
@@ -4930,7 +5019,7 @@
           } else if (p.atkRaw > 0) {
             const d = rollAllyAtk(p, who);
             if (d > 0) {
-              bossHp -= d;
+              bossHurtHp(d);
               hitBoss = true;
               if (bStatus === 'freeze' && p.atkType === 'fire') clearLock();
               const sec = p.plan.sec;
@@ -4947,7 +5036,7 @@
                 rage = 0;
                 for (let i = aliveN - 1; i >= 0; i--) {
                   const si = activeIdx[i];
-                  const tp = prep[si];
+                  const tp = trioLen > 1 ? prep[si].phases[curPhIdx] : prep[si];
                   const mult = boss.statMul(tp.bstCat, bStatus);
                   const d = rollOne(tp.bstRaw * mult, tp.bstAcc, true, 0);
                   hpArr[si] -= d;
@@ -4956,7 +5045,7 @@
               } else {
                 const pos = Math.floor(rnd() * aliveN);
                 const si = activeIdx[pos];
-                const tp = prep[si];
+                const tp = trioLen > 1 ? prep[si].phases[curPhIdx] : prep[si];
                 const mult = boss.statMul(tp.ctrCat, bStatus);
                 const d = rollOne(tp.ctrRaw * mult, tp.ctrAcc, true, 0);
                 hpArr[si] -= d;
@@ -4965,6 +5054,12 @@
             }
           }
         }
+      }
+      // v52：精确对齐 FightSim Ln() —— 回合末抵达 2/3 或 1/3 阈值时切换阿尔宙斯下一石板形态
+      if (trioLen > 1 && bossHp > 0 && aliveN > 0 && nextThresh > 0 && bossHp <= nextThresh) {
+        phStep++;
+        curPhIdx = phOrder[phStep];
+        nextThresh = phStep < trioLen - 1 ? Math.max(1, Math.round(boss.hp * (1 - (phStep + 1) / trioLen))) : 0;
       }
     }
     let hpLeftSum = 0;
@@ -7870,7 +7965,18 @@
       const mcap = !!(zone.mega && tier === 0);
       if (mcap) tier = 1; // 源码实锤：周二传说 Mega「捕获(w=7)」按 elite:1 (Rank 1 + 传说 1/1) 计算
       const forceLegCap = !!(tier || zone.mega || headEl.querySelector('.evt-legends'));
-      const zObj = (mcap || forceLegCap) ? { ...zone, ...(mcap ? { mcap: true } : {}), ...(forceLegCap ? { forceLegCap: true } : {}) } : zone;
+      // v52：识别阿尔宙斯三属性精英战（WorldBoss.trio）—— 优先读弹窗顶部实时属性徽章，兜底读存档 wb.fight.s2
+      let trioTypes = null, trioHp = null;
+      if (baseZone.id === 493 && tier > 0) {
+        const domTypes = [...headEl.querySelectorAll('.evt-meta .type[data-type]')].map(el => el.dataset.type).filter(Boolean);
+        const s2 = readSave()?.wb?.fight?.s2;
+        if (domTypes.length >= 2) trioTypes = domTypes;
+        else if (Array.isArray(s2?.types) && s2.types.length >= 2 && !s2.types.includes(null)) trioTypes = s2.types.slice();
+        if (Array.isArray(s2?.hpx) && s2.hpx.length >= 4) trioHp = s2.hpx.slice();
+      }
+      const zObj = (mcap || forceLegCap || trioTypes)
+        ? { ...zone, ...(mcap ? { mcap: true } : {}), ...(forceLegCap ? { forceLegCap: true } : {}), ...(trioTypes ? { trioTypes, ...(trioHp ? { trioHp } : {}) } : {}) }
+        : zone;
       return { zone: zObj, tier, mcap, teamKey: 'zone:' + baseZone.id };
     }
     const rd = mraidByBoss(state.data, id);
@@ -8636,6 +8742,10 @@
     tbEliteSkipUntil: {},
     tbEliteMaxFails: (() => { try { const v = localStorage.getItem('pcopt-elite-max-fails'); if (v == null) return 10; const n = +v; return [0, 3, 5, 10, 15, 20, 30].includes(n) ? n : 10; } catch { return 10; } })(),
     tbEliteSkipCoolMin: (() => { try { const v = localStorage.getItem('pcopt-elite-skip-cool'); if (v == null) return 60; const n = +v; return [15, 30, 60, 180].includes(n) ? n : 60; } catch { return 60; } })(),
+    tbBossBrakeN: (() => { try { const v = localStorage.getItem('pcopt-boss-brake'); if (v == null) return 3; const n = Math.floor(+v); return Number.isFinite(n) && n >= 0 && n <= 20 ? n : 3; } catch { return 3; } })(),
+    tbBossBrakeBusy: false,
+    tbBossBrakeHitN: 0,
+    tbBossBrakeLastTryAt: 0,
     tbTrainQueue: (() => { try { const v = JSON.parse(localStorage.getItem('pcopt-train-queue') || '[]'); return Array.isArray(v) ? v.map(String).filter(Boolean) : []; } catch { return []; } })(),
     tbAutoTrainSwap: (() => { try { return localStorage.getItem('pcopt-auto-train-swap') === '1'; } catch { return false; } })(),
     tbLastTrainSwapAt: 0,
@@ -8904,13 +9014,24 @@
       return { ...hit, id: fid, formId: fid, zoneId: hit.id };
     }
     state.legBoss = String(hit.id);
+    if (hit.id === 493 && state.legTier > 0) {
+      const s2 = readSave()?.wb?.fight?.s2;
+      const tTypes = (Array.isArray(state.legTrioTypes) && state.legTrioTypes.length >= 2) ? state.legTrioTypes
+        : (Array.isArray(s2?.types) && s2.types.length >= 2 && !s2.types.includes(null) ? s2.types : null);
+      if (tTypes) {
+        const tHp = (Array.isArray(state.legTrioHp) && state.legTrioHp.length >= 4) ? state.legTrioHp
+          : (Array.isArray(s2?.hpx) && s2.hpx.length >= 4 ? s2.hpx : null);
+        return { ...hit, trioTypes: tTypes.slice(), ...(tHp ? { trioHp: tHp.slice() } : {}) };
+      }
+    }
     return hit;
   }
   let legendInfoCache = { key: '', html: '' };
   function legendInfo() {
     const zone = legendZone();
     if (!zone || !state.engine) return '';
-    const key = zone.id + '|' + state.legTier + '|' + (lastRaw || '');
+    const trioTag = Array.isArray(zone.trioTypes) ? zone.trioTypes.join(',') : '';
+    const key = zone.id + '|' + state.legTier + '|' + trioTag + '|' + (lastRaw || '');
     if (legendInfoCache.key === key) return legendInfoCache.html;
     const started = Date.now();
     const save = readSave();
@@ -8919,7 +9040,7 @@
     if (!boss) return '';
     const dmg = cands.length ? Math.round(cands.reduce((a, c) => a + boss.damageTo(c.proj), 0) / cands.length) : 0;
     const html = `${esc(displayName(zone.id))} · ${zhTypes(boss.types)} · ${Math.round(boss.hp).toLocaleString('en-US')} HP · 每回合 ~${dmg} 伤害`
-      + (zone.burst ? ` · ${esc(displayMove(zone.burst))}` : '')
+      + (zone.burst ? ` · ${esc(displayMove(zone.burst))}${boss.isTrio ? '(三态)' : ''}` : '')
       + (state.legTier ? ` · 精英 ${state.legTier === 6 ? '✦' : state.legTier}` : '');
     legendInfoCache = { key, html };
     log('debug', 'legend info: computed', { ms: Date.now() - started, pool: cands.length });
@@ -11595,14 +11716,25 @@
     state.legRegion = ctx.zone.region;
     state.legMraid = ctx.mraid ? ctx.zone : null;
     state.legZoneKey = ctx.teamKey;
+    state.legTrioTypes = Array.isArray(ctx.zone.trioTypes) ? ctx.zone.trioTypes.slice() : null;
+    state.legTrioHp = Array.isArray(ctx.zone.trioHp) ? ctx.zone.trioHp.slice() : null;
     const key = 'legend:' + ctx.zone.id + ':' + ctx.tier;
     const team = state.legTeamKey === ctx.zone.id + ':' + ctx.tier ? state.legTeam : null;
     const pickCarriesShiny = !!(state.pickOdds && state.pickOdds.key === key && state.pickOdds.sWin != null);
+    const bossNLine = (ctx.tier === 6 || ctx.mcap || !ctx.tier) && state.data
+      ? (() => {
+          const br = bossCatchRadar(readSave(), state.data);
+          if (!br?.nextShiny) return '';
+          const col = br.nextShiny.dist <= 5 ? '#fde047' : (br.nextShiny.dist <= 20 ? '#fbbf24' : 'inherit');
+          return `<div class="pcopt-mut" style="font-size:11px;color:${col}">🎯 bosscatch 第 <b>${br.curN}</b> 球 · 下发 1% 异色必中：<b>+${br.nextShiny.dist}</b> 球(#${br.nextShiny.n})${br.nextLegend ? ` · 普神+${br.nextLegend.dist}` : ''}</div>`;
+        })()
+      : '';
     const html = `
       <div class="rp-side"><h4>优化器${state.busy ? '<span class="rt-n">计算中…</span>' : ''}</h4>
         <div data-team>${renderLegendTeam(team)}</div>
         <div class="pcopt-mut">${legendInfo()}</div>
         <div class="pcopt-mut">${legendOddsLine(!pickCarriesShiny)}</div>
+        ${bossNLine}
         ${pickOddsLine(key, pickerTeamUids(ctx.teamKey))}
         ${renderLentTipHtml(state.legLentTip, key)}
         ${(() => {
@@ -11640,6 +11772,7 @@
         ${errLine()}
       </div>`;
     const sig = JSON.stringify([key, state.busy, state.legOnlyMaxLv !== false, state.optGoal || 'smart',
+      (state.legTrioTypes || []).join(','), +(readSave()?.bossN || 0),
       state.legMeta && state.legMeta.key === ctx.zone.id + ':' + ctx.tier ? [state.legMeta.evaluated, state.legMeta.ms] : null,
       state.legLentTip?.key === key ? [state.legLentTip.lentMon?.uid, state.legLentTip.replaceMon?.uid, state.legLentTip.at] : null,
       state.tbTueSimBusy, Object.values(state.tbTueSim || {}).map(x => x.id + ':' + x.at).join(','),
@@ -15758,6 +15891,21 @@
           ? `箱内基拉祈最高 R${wishSt.rank}，检测到系统已开启减少动态效果，基拉祈不会飞过，请点开基拉祈资料页手动许愿`
           : `箱内基拉祈最高 R${wishSt.rank}，今天尚未许愿（关闭游戏动画也会飞过，开启弹窗清理后将自动点击）`));
     }
+    const bossR = (save.bossN != null || (save.adv?.unlocked ?? 0) >= 20) ? bossCatchRadar(save, state.data) : null;
+    if (bossR?.nextShiny) {
+      const d = bossR.nextShiny.dist;
+      const brThr = Math.max(0, Math.floor(+(state.tbBossBrakeN || 0)));
+      const brArmed = brThr > 0 && d <= brThr;
+      const bTone = (brArmed || d <= 5) ? 'hot' : (d <= 15 ? 'warn' : 'mut');
+      const bLbl = brArmed ? `🛑 闪球差${d}发(#${bossR.nextShiny.n})` : (d <= 5 ? `🎯 闪球差${d}发(#${bossR.nextShiny.n})` : `🎯 闪球+${d}`);
+      const bTip = `bosscatch 第 ${bossR.curN} 球｜下发必中：1%异色✦/团战 +${d}(#${bossR.nextShiny.n})`
+        + (bossR.nextLegend ? ` · 1.18%普神 +${bossR.nextLegend.dist}` : '')
+        + (bossR.nextLegRazz ? ` · 1.76%金蔓莓普神 +${bossR.nextLegRazz.dist}` : '')
+        + (bossR.nextRoam ? ` · 4%游走 +${bossR.nextRoam.dist}` : '')
+        + (brThr > 0 ? `｜🛑 自动刹车：差 ≤${brThr} 球停垫刀` : '｜自动刹车：已关闭')
+        + `｜${bossR.advice}`;
+      parts.push(chip('map|elite', bLbl, bTone, bTip));
+    }
     const jrToday = (state.tbJournal || []).filter(r => r && r.day === todayStr);
     const jrSh = jrToday.filter(r => r.kind === 'shiny-catch').length;
     const jrFl = jrToday.filter(r => r.kind === 'shiny-fled').length;
@@ -15778,7 +15926,7 @@
         + '</div>'
       : '';
     const html = '<div class="pcopt-radar-box"><span style="font-size:11px;font-weight:600;opacity:.8;flex:0 0 auto">📋 雷达</span>' + parts.join('') + '</div>' + sprintHtml;
-    const sig = JSON.stringify([updRadarAvail ? state.tbUpdInfo.version : '', q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, wishSt.has && wishSt.due, sysCalm, jrSh, jrFl, jrSt, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
+    const sig = JSON.stringify([updRadarAvail ? state.tbUpdInfo.version : '', q?.sent, q?.perDay, q?.slots?.length, ugReady, shards, geodes, shopHits.join(','), lgPendingN, liveMraids.map(r => r.key + (r.rowapExt ? ':2h' : '')).join(','), blocQ.done, blocQ.perDay, candyQ.done, candyQ.perDay, candyQ.running, raidSt.drawn, raidSt.reg, raidSt.done, raidSt.pity, eggsReady, eggs.length, psR.openEggs, pUsedS, pOpenS, pUsedSup, pOpenSup, buddyMissing, isTue, isSat, wbLive, wishSt.has && wishSt.due, sysCalm, +(save.bossN || 0), bossR?.nextShiny?.n || 0, state.tbBossBrakeN, jrSh, jrFl, jrSt, state.tbAutoReturnAdv, state.tbIdleReturnSec, sprintTips.map(t => t.id + ':' + t.text).join('|')]);
     mountBlock(host, 'dailybar', sig, html, el => {
       const bUpd = el.querySelector('[data-daily-upd]');
       if (bUpd) bUpd.onclick = () => {
@@ -15821,6 +15969,85 @@
     y = Math.imul(y ^ (y >>> 16), 2246822507) ^ Math.imul(I ^ (I >>> 13), 3266489909);
     I = Math.imul(I ^ (I >>> 16), 2246822507) ^ Math.imul(y ^ (y >>> 13), 3266489909);
     return (4294967296 * (2097151 & I) + (y >>> 0)) / 9007199254740992;
+  }
+  // ==================== v52：bosscatch 共享队列（save.bossN）捕获狙击雷达（100% 对齐 app.f69a4c4cb9.js Vs()） ====================
+  function bossCatchCheck(save, data, n, prob) {
+    if (!save || !(prob > 0)) return false;
+    if (prob >= 1) return true;
+    const thr = Math.pow(prob, 0.25);
+    for (let step = 0; step < 4; step++) {
+      if (underFixedRoll(save, data, 'bosscatch', n, step) >= thr) return false;
+    }
+    return true;
+  }
+  let bossCatchCache = { sig: '', res: null };
+  function bossCatchRadar(save, data = state.data, scanLimit = 800) {
+    if (!save || !save.trainer) return null;
+    const cfg = data?.cfg || {};
+    const curN = Math.max(0, Math.floor(+(save.bossN || 0)));
+    const pShiny = +(cfg.ELITE?.CHROMA?.CATCH ?? 0.01);
+    const pLegend = +((cfg.LEGENDARY_CAPTURE_RATE ?? 3) / 255);
+    const pLegRazz = +(pLegend * (cfg.BUFF_BERRIES?.['golden-razz-berry']?.mult ?? 1.5));
+    const pRoam = +(cfg.ROAMING?.CATCH ?? 0.04);
+    const salt = Array.isArray(data?.fixedRollSalt) ? data.fixedRollSalt.join(',') : 'def';
+    const sig = [save.trainer.since ?? '', save.trainer.id ?? '', curN, pShiny, pLegend.toFixed(6), pLegRazz.toFixed(6), pRoam, scanLimit, salt].join('|');
+    if (bossCatchCache.sig === sig && bossCatchCache.res) return bossCatchCache.res;
+    const tShiny = Math.pow(pShiny, 0.25);
+    const tLegend = Math.pow(pLegend, 0.25);
+    const tLegRazz = Math.pow(pLegRazz, 0.25);
+    const tRoam = Math.pow(pRoam, 0.25);
+    const shinyHits = [];
+    let nextLegend = null, nextLegRazz = null, nextRoam = null;
+    const maxN = curN + Math.max(100, scanLimit);
+    for (let n = curN + 1; n <= maxN; n++) {
+      let mx = 0;
+      for (let step = 0; step < 4; step++) {
+        const v = underFixedRoll(save, data, 'bosscatch', n, step);
+        if (v > mx) mx = v;
+        if (mx >= tRoam) break;
+      }
+      if (mx < tRoam && !nextRoam) nextRoam = { n, dist: n - curN };
+      if (mx < tLegRazz && !nextLegRazz) nextLegRazz = { n, dist: n - curN };
+      if (mx < tLegend && !nextLegend) nextLegend = { n, dist: n - curN };
+      if (mx < tShiny && shinyHits.length < 3) shinyHits.push({ n, dist: n - curN });
+      if (shinyHits.length >= 3 && nextLegend && nextLegRazz && nextRoam) break;
+    }
+    const nextShiny = shinyHits[0] || null;
+    let action = 'grind', advice = '';
+    if (!nextShiny) {
+      action = 'grind';
+      advice = `前 ${scanLimit} 球内无 1% 异色必中，先刷每日团战/好打神兽顺路推进 bossN`;
+    } else if (nextShiny.dist <= 5) {
+      action = 'sniper';
+      advice = `🔥 仅差 ${nextShiny.dist} 球必中 1% 异色！立刻切去打最难刷的异色神兽✦，勿在团战或软柿子上浪费`;
+    } else if (nextShiny.dist <= 20) {
+      action = 'near';
+      advice = `⚡ 距下发 1% 异色必中剩 ${nextShiny.dist} 球（#${nextShiny.n}），留意别在每日团战或普神上冲过头`;
+    } else {
+      action = 'grind';
+      advice = `⛏ 距下发 1% 异色必中还差 ${nextShiny.dist} 球，可先刷每日团战/极速软柿子把 bossN 垫到临近再切主力闪神`;
+    }
+    const res = {
+      curN, scanLimit, pShiny, pLegend, pLegRazz, pRoam,
+      nextShiny, shinyHits, nextLegend, nextLegRazz, nextRoam, action, advice
+    };
+    bossCatchCache = { sig, res };
+    return res;
+  }
+  function tbBossBrakeCheck(save, data = state.data) {
+    const thr = Math.max(0, Math.min(20, Math.floor(+(state.tbBossBrakeN || 0))));
+    if (!thr || !save) return { active: false, thr, dist: Infinity, targetN: 0, radar: null };
+    const radar = bossCatchRadar(save, data);
+    const ns = radar?.nextShiny;
+    if (!ns) return { active: false, thr, dist: Infinity, targetN: 0, radar };
+    return { active: ns.dist <= thr, thr, dist: ns.dist, targetN: ns.n, radar };
+  }
+  function tbIsBossBrakeFodderBattle(save) {
+    if (!save?.adv) return '';
+    if (save.adv.event?.raid && save.adv.event.date !== 'fete15') return 'raid';
+    const z = save.adv.zone;
+    if (z && !z.chroma && !z.mcap && !z.mch && !z.elite && !z.wb && !z.riddle && +z.id !== 493) return 'legend';
+    return '';
   }
   function underAwayDice(save, data, label) {
     const y = [0, 1, 2, 3].map(H => Math.floor(underFixedRoll(save, data, 'away', label, H) * 4294967296) | 0);
@@ -18851,7 +19078,9 @@
           return true;
         }
       } else if (act.kind === 'raid') {
-        if (raidSt.done) {
+        if (tbBossBrakeCheck(save).active) {
+          state.tbDailyActive = null;
+        } else if (raidSt.done) {
           state.tbDailyActive = null;
           tbPlayBeep();
           tbAddLog('✨ 每日团体战(' + capText(act.reg) + ')已出闪通关！');
@@ -18869,10 +19098,17 @@
 
     if (!state.tbDailyAuto && !force) return false;
 
-    // 2. 按顺序调度未完成的日常：方块Boss → 糖果工厂 → 已手动确认抽签的每日团体战
+    // 2. 按顺序调度未完成的日常：方块Boss → 糖果工厂 → 已手动确认抽签的每日团体战（闪球刹车激活时仅暂缓团战，方块/糖果照常）
+    const br = tbBossBrakeCheck(save);
     const needBloc = state.tbDailyBloc && blocQ.unlocked && blocQ.left > 0 && (state.tbDailySkipUntil.bloc || 0) <= now;
     const needCandy = state.tbDailyCandy && candyQ.unlocked && (candyQ.left > 0 || candyQ.running) && (state.tbDailySkipUntil.candy || 0) <= now;
-    const needRaid = state.tbDailyRaid && raidSt.ready && (state.tbDailySkipUntil.raid || 0) <= now;
+    const raidBraked = !!(state.tbDailyRaid && raidSt.ready && br.active);
+    const needRaid = state.tbDailyRaid && raidSt.ready && !br.active && (state.tbDailySkipUntil.raid || 0) <= now;
+    if (raidBraked && !needBloc && !needCandy && state.tbBossBrakeHitN !== br.targetN) {
+      state.tbBossBrakeHitN = br.targetN;
+      tbPlayBeep();
+      tbAddLog(`🛑 闪球自动刹车：距 #${br.targetN} 仅差 ${br.dist} 发（≤${br.thr}），已暂缓启动每日团体战（方块/糖果照常运行）`, { cat: 'elite', lvl: 'warn' });
+    }
 
     if (!needBloc && !needCandy && !needRaid) {
       // 全部日常已打完：如果先前是从某个普通章切出来的，安全切回原挂机章继续练级
@@ -18913,6 +19149,17 @@
 
   function tbTickLegendQueue(save, now, force = false) {
     if ((!state.tbLegRunning && !force) || state.tbLegBusy) return false;
+    const br = tbBossBrakeCheck(save);
+    if (br.active) {
+      if (state.tbLegRunning) { state.tbLegRunning = false; tbSaveLegRunning(); }
+      if (state.tbBossBrakeHitN !== br.targetN) {
+        state.tbBossBrakeHitN = br.targetN;
+        tbPlayBeep();
+        tbAddLog(`🛑 闪球自动刹车：距 #${br.targetN} 仅差 ${br.dist} 发（≤${br.thr}），已暂停普通传说洞窟队列`, { cat: 'elite', lvl: 'warn' });
+      }
+      refreshUi();
+      return false;
+    }
     const beforeLen = state.tbLegQueue.length;
     const caughtNow = state.tbLegQueue.filter(id => tbIsCaught(save, id));
     state.tbLegQueue = state.tbLegQueue.filter(id => !tbIsCaught(save, id));
@@ -18990,21 +19237,27 @@
     }
     if (id === 'daily') {
       const bq = tbBlocQuota(save, now), cq = tbCandyQuota(save, now), rs = tbDailyRaidStatus(save, now);
+      const br = tbBossBrakeCheck(save);
       const inBloc = state.tbDailyActive?.kind === 'bloc';
-      const active = !!(state.tbDailyActive || cq.running || rs.running);
+      const raidAct = !!(state.tbDailyActive?.kind === 'raid' || rs.running);
+      const active = !!(inBloc || cq.running || (!br.active && raidAct));
       const uninterruptible = !!(inBloc || cq.running);
       const needB = state.tbDailyBloc && bq.unlocked && bq.left > 0 && (state.tbDailySkipUntil.bloc || 0) <= now;
       const needC = state.tbDailyCandy && cq.unlocked && (cq.left > 0 || cq.running) && (state.tbDailySkipUntil.candy || 0) <= now;
-      const needR = state.tbDailyRaid && rs.ready && (state.tbDailySkipUntil.raid || 0) <= now;
+      const raidBraked = !!(state.tbDailyRaid && rs.ready && br.active);
+      const needR = state.tbDailyRaid && rs.ready && !br.active && (state.tbDailySkipUntil.raid || 0) <= now;
       const todo = [];
       if (needB) todo.push('方块' + bq.done + '/' + bq.perDay);
       if (needC) todo.push('糖果' + cq.done + '/' + cq.perDay);
       if (needR) todo.push('团战(' + capText(rs.reg) + ')');
       if (active) return { ok: true, active: true, uninterruptible, badge: '🟢 执行中：' + (inBloc ? '方块Boss' : (cq.running ? '糖果工厂' : '每日团战')) };
-      if (todo.length) return { ok: true, active: false, uninterruptible: false, badge: '🟢 待打：' + todo.join(' · ') };
+      if (todo.length) return { ok: true, active: false, uninterruptible: false, badge: '🟢 待打：' + todo.join(' · ') + (raidBraked ? `（团战已刹车·差${br.dist}发）` : '') };
+      if (raidBraked) return { ok: false, active: false, uninterruptible: false, badge: `🛑 闪球刹车暂停团战(差${br.dist}发)` };
       return { ok: false, active: false, uninterruptible: false, badge: (!rs.drawn && state.tbDailyRaid) ? '✅ 方块/糖果已满(团战待手动抽签)' : '✅ 今日已全部完成' };
     }
     if (id === 'roam') {
+      const br = tbBossBrakeCheck(save);
+      if (br.active) return { ok: false, active: false, uninterruptible: false, badge: `🛑 闪球刹车待命(差${br.dist}发)` };
       const active = !!state.hunt?.running;
       const actList = (roamList(save, now) || []).filter(r => r.until > now && !tbIsCaught(save, r.id));
       const allowed = state.tbRoamFilter.length ? actList.filter(r => state.tbRoamFilter.includes(+r.id)) : actList;
@@ -19029,6 +19282,8 @@
       return { ok: false, active: false, uninterruptible: false, badge: validQ.length ? '🟡 全队失败冷却中（自动让路）' : '⚪ 队列为空（点⚙配置）' };
     }
     if (id === 'legend') {
+      const br = tbBossBrakeCheck(save);
+      if (br.active) return { ok: false, active: false, uninterruptible: false, badge: `🛑 闪球刹车待命(差${br.dist}发)` };
       const curZ = save.adv?.zone;
       const inNorm = !!(curZ && !curZ.elite && !curZ.chroma && !curZ.mch);
       const uncaught = state.tbLegQueue.filter(zId => !tbIsCaught(save, zId));
@@ -19197,6 +19452,7 @@
         if (inNormalZone) { tbEnterChapterSafe(homeCh); return true; }
         return tbTickDailyQueue(save, now, true);
       case 'roam': {
+        if (tbBossBrakeCheck(save).active) return false;
         if (save.adv?.zone) { tbEnterChapterSafe(homeCh); return true; }
         if (state.hunt?.running) return true;
         const active = (roamList(save, now) || []).filter(r => r.until > now && !tbIsCaught(save, r.id));
@@ -19306,6 +19562,58 @@
     return false;
   }
 
+  // 🛑 防吃闪球自动刹车执行器：撤出每日团战(保留保底)、撤出普通传说洞窟、停掉游走追猎（绝不碰异色✦/周二Mega/世界首领/Ch101）
+  async function tbExecuteBossBrake(save, br, kind) {
+    if (state.tbBossBrakeBusy) return false;
+    const now = Date.now();
+    if (now - (state.tbBossBrakeLastTryAt || 0) < 15000) return false;
+    state.tbBossBrakeBusy = true;
+    state.tbBossBrakeLastTryAt = now;
+    try {
+      const stopped = [];
+      if (state.hunt?.running) {
+        state.hunt.stop('闪球刹车保护');
+        stopped.push('游走追猎');
+      }
+      if (kind === 'raid') {
+        if (state.tbDailyActive?.kind === 'raid') state.tbDailyActive = null;
+        let leftOk = false;
+        await tbWithLock('🛑 闪球刹车·撤出每日团战', async () => {
+          if (await tbOpenRaidSubPage('chroma')) {
+            const lb = await tbWaitFor(() => document.querySelector('button[data-raid-leave]'), 2400, 100);
+            if (lb && tbClickable(lb)) {
+              lb.click();
+              await sleep(380);
+              leftOk = true;
+            }
+          }
+          await tbGoAdventure();
+        }, 20000);
+        if (!readSave()?.adv?.event?.raid) leftOk = true;
+        stopped.push(leftOk ? '每日团体战(已撤出·保底保留)' : '每日团体战(请手动点击离开团战)');
+      } else if (kind === 'legend') {
+        if (state.tbLegRunning) { state.tbLegRunning = false; tbSaveLegRunning(); }
+        state.tbLegEnteredId = null;
+        state.tbLegOutSince = 0;
+        const homeCh = state.tbSchedHomeCh >= 0
+          ? Math.min(state.tbSchedHomeCh, save?.adv?.unlocked ?? state.tbSchedHomeCh)
+          : 101;
+        await tbEnterChapterSafe(homeCh);
+        stopped.push('普通传说洞窟');
+      }
+      if (stopped.length) {
+        state.tbBossBrakeHitN = br.targetN;
+        tbPlayBeep();
+        tbAddLog(`🛑 闪球自动刹车触发！距下发 1% 闪球 #${br.targetN} 仅差 ${br.dist} 发（阈值 ≤${br.thr}），已急停：${stopped.join('、')}。请立即切目标闪神✦（可在 bossN 雷达改「关闭」放行）`, { cat: 'elite', lvl: 'warn', ctx: { targetN: br.targetN, dist: br.dist, kind } });
+        refreshUi();
+        return true;
+      }
+      return false;
+    } finally {
+      state.tbBossBrakeBusy = false;
+    }
+  }
+
   // 主稳定协调心跳（看门狗 + 清弹窗 + 宝石雷达 + 自动作息暂停 + 自动续树果 + 后台零打扰服务 + 总控优先级调度/独立模式）
   function tbTick() {
     const now = Date.now();
@@ -19323,7 +19631,7 @@
     if (state.tbLock) {
       if (!state.tbLockSince) state.tbLockSince = now;
       else if (now - state.tbLockSince > 35000) {
-        state.tbLock = ''; state.tbLockSince = 0; state.tbLegBusy = false; state.tbEliteBusy = false; state.tbMegaRaidBusy = false; state.tbDailyBusy = false; state.tbRedGyaraBusy = false; state.tbFarmBusy = false;
+        state.tbLock = ''; state.tbLockSince = 0; state.tbLegBusy = false; state.tbEliteBusy = false; state.tbMegaRaidBusy = false; state.tbDailyBusy = false; state.tbRedGyaraBusy = false; state.tbFarmBusy = false; state.tbBossBrakeBusy = false;
         tbAddLog('🛡️ 看门狗：检测到挂机锁超时(35s)，已自动释放');
         refreshUi();
       }
@@ -19340,6 +19648,18 @@
     try { tbRecordBattlePace(save, now); } catch {}
     tbUpdateTabTitle(save);
     try { tbCheckUnderShop(save); } catch {}
+
+    // 0.4 🛑 闪球防冲过头自动刹车（即使手动进每日团战/普通传说洞窟，临近 1% 闪球阈值也会立刻急停撤出；绝不误杀异色✦/周二Mega/世界首领/Ch101）
+    const bossBr = tbBossBrakeCheck(save);
+    if (bossBr.active) {
+      const fodderKind = tbIsBossBrakeFodderBattle(save);
+      if (fodderKind || state.hunt?.running) {
+        tbExecuteBossBrake(save, bossBr, fodderKind).catch(() => { state.tbBossBrakeBusy = false; });
+        return;
+      }
+    } else if (state.tbBossBrakeHitN && bossBr.targetN && state.tbBossBrakeHitN !== bossBr.targetN) {
+      state.tbBossBrakeHitN = 0;
+    }
 
     const inBlocFight = state.tbDailyActive?.kind === 'bloc';
     const inCriticalMode = !!(save.adv?.event || save.adv?.league || save.adv?.tower || save.adv?.zone?.elite || save.adv?.zone?.chroma || inBlocFight);
@@ -19446,10 +19766,12 @@
       tbTickMegaStoneQueue(save, now);
     }
     if (state.tbRoamAuto && !state.tbLegRunning && !state.hunt?.running && !state.loop?.running && !state.poke?.running) {
+      const brRoam = tbBossBrakeCheck(save);
       const blocked = !!(save.adv?.event || save.adv?.zone || save.adv?.league || save.adv?.tower);
       const active = (roamList(save, now) || []).filter(r => r.until > now && !tbIsCaught(save, r.id));
       const allowed = state.tbRoamFilter.length ? active.filter(r => state.tbRoamFilter.includes(+r.id)) : active;
-      if (blocked) state.tbRoamStatus = '暂停（当前在活动/洞窟/联盟/塔内）';
+      if (brRoam.active) state.tbRoamStatus = `🛑 闪球刹车待命（距 #${brRoam.targetN} 仅差 ${brRoam.dist} 发）`;
+      else if (blocked) state.tbRoamStatus = '暂停（当前在活动/洞窟/联盟/塔内）';
       else if (!allowed.length) state.tbRoamStatus = active.length ? '刷新的游走不在白名单内' : '待命中（无未捕获游走刷新）';
       else if (now - (state.tbRoamLastTryAt || 0) >= 30000) {
         const next = allowed[0];
@@ -20570,7 +20892,38 @@
             : '<div class="pcopt-mut" style="font-size:11px">当前筛选无命中目标</div>')
         : '<div class="pcopt-mut" style="font-size:11px">扫描当前 Box 在全图未通精英关的真实胜率，按属性筛选一键覆盖入队。</div>';
       const activeRoamCnt = liveRoamList.filter(r => r.until > nowMs).length;
+      const bossR = bossCatchRadar(save, state.data);
+      const bossBrThr = Math.max(0, Math.floor(+(state.tbBossBrakeN || 0)));
+      const bossBrHit = !!(bossBrThr > 0 && bossR?.nextShiny && bossR.nextShiny.dist <= bossBrThr);
+      const bossCardHtml = bossR ? (() => {
+        const bCol = (bossBrHit || bossR.action === 'sniper') ? '#fb7185' : (bossR.action === 'near' ? '#fbbf24' : '#94a3b8');
+        const fmtHit = h => h ? `<b style="color:${h.dist <= 5 ? '#fde047' : 'inherit'}">+${h.dist}</b><span class="pcopt-mut">(#${h.n})</span>` : '—';
+        const sh3 = bossR.shinyHits.map(h => `#${h.n}(+${h.dist})`).join(' / ') || '无';
+        return `<div class="pcopt-tb-card" style="border-color:${(bossBrHit || bossR.action === 'sniper') ? '#f43f5e' : (bossR.action === 'near' ? '#f59e0b' : 'var(--line)')}">
+          <div class="pcopt-tb-h">
+            <span>🎯 bossN 捕获狙击雷达</span>
+            <span class="pcopt-tag ${(bossBrHit || bossR.action === 'sniper') ? 'hot' : (bossR.action === 'near' ? 'warn' : '')}">${bossBrHit ? `🛑 刹车触发 · #${bossR.curN}` : `当前 #${bossR.curN}`}</span>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;line-height:1.5">
+            <span>异色✦/团战(1%)：${fmtHit(bossR.nextShiny)}</span>
+            <span>普神(1.18%)：${fmtHit(bossR.nextLegend)}</span>
+            <span>普神+金蔓莓(1.76%)：${fmtHit(bossR.nextLegRazz)}</span>
+            <span>游走(4%)：${fmtHit(bossR.nextRoam)}</span>
+          </div>
+          <div class="pcopt-tb-opts" style="gap:6px 10px;align-items:center;margin-top:4px">
+            <label title="距下一发 1% 闪球达到设定球数时，自动叫停并撤出每日团体战(保留保底)、普通传说洞窟与游走追猎，防止误吃闪球；绝不打断异色✦、周二Mega、世界首领或Ch101挂机">🛑 防吃闪球刹车：
+              <select data-tb="boss-brake" style="padding:1px 4px;font-size:11.5px">
+                ${[[0, '关闭'], [1, '差1球停'], [2, '差2球停'], [3, '差3球停(推荐)'], [5, '差5球停']].map(([v, t]) => `<option value="${v}"${bossBrThr === v ? ' selected' : ''}>${t}</option>`).join('')}
+              </select>
+            </label>
+            <span class="pcopt-mut" style="font-size:10.5px">${bossBrThr > 0 ? '仅拦每日团战/普神/游走，不打断异色✦与周二Mega' : '已关闭（垫刀不会自动停手）'}</span>
+          </div>
+          <div style="font-size:11.5px;color:${bCol};margin-top:2px">${esc(bossR.advice)}</div>
+          <div class="pcopt-mut" style="font-size:10.5px;margin-top:2px">后续 1% 闪球：${esc(sh3)} · 共用队列：异色✦/普神/周二Mega/每日团战/游走/定点怪（普通野外与天气超级石不推进）</div>
+        </div>`;
+      })() : '';
       tabContent = `
+        ${bossCardHtml}
         <div class="pcopt-tb-card" style="border-color:${state.tbEliteRunning ? '#22c55e' : 'var(--line)'}">
           <div class="pcopt-tb-h" title="首通拿宝石自动切下关，被踢 8s 自动重进；连续失败达上限自动记冷却换下一关">
             <span>⚔️ 精英首通接力 (${state.tbEliteQueue.length})</span>
@@ -20830,7 +21183,7 @@
       inLegNoRazz, state.tbAutoDismiss, state.tbAutoReturnAdv, state.tbIdleReturnSec, state.tbAutoUnder, state.tbAutoUnderOpt, state.tbAutoHatch, state.tbAutoBuddy, state.tbBuddyMode,
       state.tbDailyAuto, state.tbDailyBloc, state.tbDailyCandy, state.tbDailyRaid, state.tbDailyActive?.kind, blocQ.done, candyQ.done, raidSt.drawn, raidSt.done, raidSt.pity,
       state.tbAutoBerryRazz, state.tbAutoBerryPinap, state.tbAutoBerryLansat, state.tbAutoBerryStarf, state.tbAutoBerryRowap, state.tbAutoBerryPomeg, state.tbBerryMinStock,
-      (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key, elActFails, elMaxF, state.tbEliteSkipCoolMin, elCooledCnt,
+      (state.tbGemWish || []).join(','), state.tbEliteRunning, state.tbEliteQueue.join(','), state.tbEliteActive?.key, elActFails, elMaxF, state.tbEliteSkipCoolMin, elCooledCnt, +(save.bossN || 0), state.tbBossBrakeN,
       state.tbEliteMinesBusy, state.tbEliteMinesProg, state.tbEliteMines?.at, state.tbEliteMinesFilter, state.tbEliteMinesType,
       state.tbAutoTrainSwap, state.tbTrainQueue.join(','),
       state.tbFarmRunning, state.tbFarmBusy, state.tbFarmMode, state.tbFarmCh, state.tbFarmCarry1, state.tbFarmCarry2,
@@ -21204,6 +21557,15 @@
       if (bResetSafe) bResetSafe.onclick = () => tbSafeResetClock();
       bindCb('leg-auto-opt', 'tbLegAutoOpt', 'pcopt-leg-auto-opt');
       bindCb('leg-beep', 'tbLegBeep', 'pcopt-leg-beep');
+      const selBossBrake = el.querySelector('[data-tb="boss-brake"]');
+      if (selBossBrake) selBossBrake.onchange = () => {
+        const v = Math.max(0, Math.min(20, Math.floor(+selBossBrake.value || 0)));
+        state.tbBossBrakeN = v;
+        state.tbBossBrakeHitN = 0;
+        try { localStorage.setItem('pcopt-boss-brake', String(v)); } catch {}
+        tbAddLog(v > 0 ? `🛑 防吃闪球自动刹车已设为：差 ≤${v} 球自动叫停每日团战/普神/游走` : '🛑 已关闭防吃闪球自动刹车（垫刀将不再自动停手）', { cat: 'elite', lvl: 'info' });
+        refreshUi();
+      };
       const selIdle = el.querySelector('[data-tb="idle-sec"]');
       if (selIdle) selIdle.onchange = () => {
         state.tbIdleReturnSec = +selIdle.value || 60;
@@ -21689,6 +22051,7 @@
     readFriendLentMap, friendLentOffers, friendPtsAndLevel, friendLootBonusOf, regionDoneBySave, raidLentPicks, markScores, markRecommended, currentPickerKey,
     underBestOf, normalizeWeatherKey, tbUnderReceiptBtn, tbJournalSample, tbJournalDiff, tbJirachiWishDue,
     underFixedRoll, underAwayDice, underKCurrentN, underKVerifyServerSeed, underKModeAvailable, underKLootTable, underKFloorPlan, underKOptimizeBay, underKScanIdleSummary,
+    bossCatchCheck, bossCatchRadar, tbBossBrakeCheck, tbIsBossBrakeFodderBattle, tbExecuteBossBrake, arceusPlateFormId,
     tbSelectBestMegaStone, tbSimTuesdayBoss,
     templateCandidates, runTemplateTest,
     eliteLeaguePlan, eliteLeagueFoes, summarizeEliteLeagueSim, runEliteLeagueOptimizer,
