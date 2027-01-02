@@ -1,7 +1,7 @@
 {
-  "version": "1.20.9-lite.56",
-  "updatedAt": "2027-01-02T13:36:40.297Z",
-  "note": "v56: 修复地下通道误推1层起步缺陷(解锁25层排除1层/同至尊优先最高起跑层/显示预计耗时)",
+  "version": "1.20.9-lite.57",
+  "updatedAt": "2027-01-02T13:51:35.891Z",
+  "note": "v57: 手机端今日一屏驾驶舱 / 地下官方层数×晶洞实时合体 / 培育屋蓝靛果贴标与换槽 / 闪球×团战150联动直达 / 盒内升阶闹钟",
   "url": "https://youfulaai-code.github.io/pokecatch-helper/pokecatch-optimizer-lite.user.js",
   "fallbackUrl": "https://raw.githubusercontent.com/youfulaai-code/pokecatch-helper/main/version.json"
 }
